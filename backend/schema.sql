@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at timestamptz NOT NULL DEFAULT now() + interval '7 days'
 );
 
+CREATE TABLE IF NOT EXISTS api_tokens (
+    user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash text UNIQUE NOT NULL,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '90 days'
+);
+
 CREATE TABLE IF NOT EXISTS projects (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,

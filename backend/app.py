@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 import psycopg
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints
@@ -70,6 +71,10 @@ class CommentInput(BaseModel):
     body: CommentText
 
 
+class TokenRequest(BaseModel):
+    pass
+
+
 def connect():
     return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row)
 
@@ -106,7 +111,7 @@ def start_session(db, response, user_id):
     )
 
 
-def current_user(request: Request):
+def session_user(request: Request):
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "로그인이 필요합니다.")
@@ -121,7 +126,29 @@ def current_user(request: Request):
     return user
 
 
+bearer = HTTPBearer(auto_error=False, scheme_name="TasklineToken")
+
+
+def current_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+):
+    if "authorization" not in request.headers:
+        return session_user(request)
+    if credentials is not None:
+        with connect() as db:
+            user = db.execute(
+                """SELECT u.id, u.name, u.email FROM api_tokens t JOIN users u ON u.id = t.user_id
+                WHERE t.token_hash = %s AND t.expires_at > now()""",
+                (token_digest(credentials.credentials),),
+            ).fetchone()
+        if user is not None:
+            return user
+    raise HTTPException(401, "유효한 API 토큰이 필요합니다.", headers={"WWW-Authenticate": "Bearer"})
+
+
 User = Annotated[dict, Depends(current_user)]
+SessionUser = Annotated[dict, Depends(session_user)]
 
 
 @app.get("/api/health")
@@ -185,6 +212,37 @@ def logout(request: Request):
     response = Response(status_code=204)
     response.delete_cookie(COOKIE)
     return response
+
+
+@app.get("/api/auth/token")
+def token_status(user: SessionUser):
+    with connect() as db:
+        token = db.execute(
+            "SELECT expires_at FROM api_tokens WHERE user_id = %s AND expires_at > now()",
+            (user["id"],),
+        ).fetchone()
+    return {"expires_at": token["expires_at"] if token else None}
+
+
+@app.post("/api/auth/token", status_code=201)
+def issue_token(_data: TokenRequest, user: SessionUser, response: Response):
+    token = "tl_" + secrets.token_urlsafe(32)
+    with connect() as db:
+        saved = db.execute(
+            """INSERT INTO api_tokens (user_id, token_hash) VALUES (%s, %s)
+            ON CONFLICT (user_id) DO UPDATE SET
+                token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+            RETURNING expires_at""",
+            (user["id"], token_digest(token)),
+        ).fetchone()
+    response.headers["Cache-Control"] = "no-store"
+    return {"token": token, "expires_at": saved["expires_at"]}
+
+
+@app.delete("/api/auth/token", status_code=204)
+def revoke_token(user: SessionUser):
+    with connect() as db:
+        db.execute("DELETE FROM api_tokens WHERE user_id = %s", (user["id"],))
 
 
 @app.get("/api/projects")

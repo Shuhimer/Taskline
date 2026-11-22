@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, BarChart3, Check, CheckCircle2, ChevronDown, ChevronRight, Circle,
-  CircleHelp, ClipboardList, Clock3, Folder, FolderOpen, GitBranch, Layers3, MessageSquare, Paperclip, Archive, Ban, Menu,
-  LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
+  CircleHelp, ClipboardList, Clock3, Folder, FolderOpen, GitBranch, Layers3, MessageSquare, Paperclip, Ban, Menu,
+  GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
 import { api, readImport } from './api'
 import './styles.css'
@@ -16,11 +16,11 @@ const statuses = [
 ]
 const priorityLabels = { high: '높음', normal: '보통', low: '낮음' }
 const tabItems = [
+  { id: 'tasks', label: '전체 태스크', icon: ClipboardList },
   { id: 'board', label: '칸반 보드', icon: LayoutGrid },
   { id: 'tree', label: '태스크 트리', icon: GitBranch },
   { id: 'wbs', label: 'WBS', icon: BarChart3 },
   { id: 'team', label: '팀 작업', icon: UsersRound },
-  { id: 'archive', label: '태스크 조회', icon: Archive },
 ]
 const taskCode = (id) => 'TASK-' + String(id).padStart(3, '0')
 
@@ -144,12 +144,14 @@ function NewProject({ close, onCreate }) {
   )
 }
 
-function Sidebar({ projects, projectId, selectProject, openProject, user, logout, mobileOpen, closeMobile }) {
+function Sidebar({ projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label="프로젝트 탐색 닫기" onClick={closeMobile} />}
       <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
         <Brand />
+        <button className={'project-link home-link' + (projectId === null ? ' current' : '')}
+          aria-current={projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />홈</button>
         <nav className="project-nav" aria-label="프로젝트">
           <div className="section-label"><span>프로젝트</span><button className="nav-add" aria-label="새 프로젝트" title="새 프로젝트" onClick={openProject}><Plus size={18} /></button></div>
           {!projects.length && <p className="nav-empty">등록된 프로젝트가 없습니다.</p>}
@@ -163,6 +165,7 @@ function Sidebar({ projects, projectId, selectProject, openProject, user, logout
           <button className="new-project-link" onClick={openProject}><Plus size={16} />프로젝트 추가</button>
         </nav>
         <div className="sidebar-footer">
+          <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} /> API 토큰</button>
           <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} /> API 문서</a>
           <div className="profile">
             <Avatar name={user.name} id={user.id} />
@@ -217,11 +220,25 @@ function ActionButtons({ task, user, onAction, busy, detail = false }) {
   return null
 }
 
-function TaskCard({ task, parent, user, onAction, busy, openTask }) {
+function canDropTask(task, user, status) {
+  if (!task?.is_leaf) return false
+  const ownWork = task.status === 'doing' && task.assignee_id === user.id
+  return status === 'done' ? ownWork : task.status === 'todo' || ownWork
+}
+
+function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragging, startDrag, endDrag }) {
   return (
-    <article className="task-card">
+    <article className={'task-card' + (dragging ? ' dragging' : '')} draggable={canDrag}
+      onDragStart={(event) => {
+        if (!canDrag) { event.preventDefault(); return }
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', taskCode(task.id))
+        startDrag(task.id)
+      }}
+      onDragEnd={endDrag}>
       <div className="card-meta"><span className="task-code">{taskCode(task.id)}</span>
-        <span className={'priority ' + task.priority}><i />{priorityLabels[task.priority]}</span>
+        <span className="card-badges"><span className={'priority ' + task.priority}><i />{priorityLabels[task.priority]}</span>
+          {canDrag && <GripVertical className="drag-grip" size={16} aria-hidden="true" />}</span>
       </div>
       <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
       {parent && <div className="card-parent"><GitBranch size={14} /><span>{parent.title}</span></div>}
@@ -236,17 +253,39 @@ function TaskCard({ task, parent, user, onAction, busy, openTask }) {
   )
 }
 
-function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openArchive }) {
+function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTasks }) {
   const [search, setSearch] = useState('')
   const [mine, setMine] = useState(false)
+  const [dragging, setDragging] = useState(null)
+  const [hoverTarget, setHoverTarget] = useState(null)
+  const draggedId = useRef(null)
   const query = search.trim().toLocaleLowerCase()
   const leaves = tasks.filter((task) => task.is_leaf && (!mine || task.assignee_id === user.id) &&
     [task.title, task.description, task.assignee_name, taskCode(task.id)].some((value) => value?.toLocaleLowerCase().includes(query)))
 
+  function startDrag(id) {
+    draggedId.current = id
+    setDragging(id)
+  }
+
+  function endDrag() {
+    draggedId.current = null
+    setDragging(null)
+    setHoverTarget(null)
+  }
+
+  function drop(event, status) {
+    const task = byId.get(draggedId.current)
+    if (busyId !== null || !canDropTask(task, user, status)) return
+    event.preventDefault()
+    endDrag()
+    onAction(task.id, status === 'done' ? 'complete' : 'reject')
+  }
+
   return (
     <>
       <div className="view-heading">
-        <div><h2>작업 보드</h2><p>최하위 태스크를 가져오고 진행 상황을 확인하세요.</p></div>
+        <div><h2>작업 보드</h2><p>카드를 오른쪽 완료 또는 반려 영역으로 옮겨 상태를 바꿀 수 있습니다.</p></div>
         <div className="board-controls">
           <label className="search"><Search size={17} /><input type="search" aria-label="태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <button className={'button secondary filter' + (mine ? ' filter-on' : '')} aria-pressed={mine} onClick={() => setMine(!mine)}><UsersRound size={16} /> 내 작업</button>
@@ -259,21 +298,37 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openArc
             <div className="column-heading"><Icon size={19} /><h3>{label}</h3><span>{cards.length}</span></div>
             <div className="column-items">
               {cards.map((task) => <TaskCard key={task.id} task={task} parent={byId.get(task.parent_id)} user={user}
-                onAction={onAction} busy={busyId === task.id} openTask={openTask} />)}
+                onAction={onAction} busy={busyId === task.id} openTask={openTask}
+                canDrag={busyId === null && canDropTask(task, user, 'rejected')}
+                dragging={dragging === task.id} startDrag={startDrag} endDrag={endDrag} />)}
               {!cards.length && <div className="column-empty">{query || mine ? '검색 조건에 맞는 작업이 없습니다.' : id === 'todo' ? '대기 중인 작업이 없습니다.' : '진행 중인 작업이 없습니다.'}</div>}
               {id === 'todo' && !query && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />태스크 추가</button>}
             </div>
           </section>
         })}
-        <aside className="board-archive" aria-label="보관된 태스크">
-          {statuses.slice(2).map(({ id, label, icon: Icon }) => (
-            <button className={'archive-link ' + id} key={id} onClick={() => openArchive(id)}>
-              <span className="archive-icon"><Icon size={19} /></span>
-              <span className="archive-label"><strong>{label}</strong><small>태스크 조회</small></span>
-              <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
-              <ChevronRight className="archive-arrow" size={16} />
-            </button>
-          ))}
+        <aside className="board-archive" aria-label="완료·반려">
+          {statuses.slice(2).map(({ id, label, icon: Icon }) => {
+            const eligible = dragging !== null && canDropTask(byId.get(dragging), user, id)
+            const targetClass = eligible ? (hoverTarget === id ? ' drop-over' : ' drop-ready') : dragging !== null ? ' drop-blocked' : ''
+            return (
+              <button className={'archive-link ' + id + targetClass} key={id} onClick={() => openTasks(id)}
+                onDragOver={(event) => {
+                  if (busyId !== null || !canDropTask(byId.get(draggedId.current), user, id)) return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'move'
+                  setHoverTarget(id)
+                }}
+                onDragLeave={(event) => {
+                  if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setHoverTarget(null)
+                }}
+                onDrop={(event) => drop(event, id)}>
+                <span className="archive-icon"><Icon size={19} /></span>
+                <span className="archive-label"><strong>{label}</strong><small>{eligible ? '여기에 놓기' : '태스크 조회'}</small></span>
+                <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
+                <ChevronRight className="archive-arrow" size={16} />
+              </button>
+            )
+          })}
         </aside>
       </div>
     </>
@@ -409,33 +464,40 @@ function Team({ tasks, members, user, openTask }) {
   )
 }
 
-function ArchiveView({ tasks, byId, filter, setFilter, openTask }) {
+function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openTask }) {
   const [search, setSearch] = useState('')
   const query = search.trim().toLocaleLowerCase()
-  const matches = tasks.filter((task) => task.is_leaf && ['done', 'rejected'].includes(task.status)
+  const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
     && (!filter || task.status === filter)
     && [task.title, task.description, task.assignee_name, taskCode(task.id)].some((value) => value?.toLocaleLowerCase().includes(query)))
 
   return <>
-    <div className="view-heading"><div><h2>태스크 조회</h2><p>완료되거나 반려된 태스크의 세부 내역을 확인하세요.</p></div>
-      <label className="search"><Search size={17} /><input type="search" aria-label="보관된 태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+    <div className="view-heading">
+      <div><h2>전체 태스크</h2><p>상위 태스크와 최하위 태스크를 검색하고 조회하세요.</p></div>
+      <label className="search"><Search size={17} /><input type="search" aria-label="전체 태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
-    <div className="archive-filters" aria-label="태스크 상태">
-      {[['', '전체'], ['done', '완료'], ['rejected', '반려']].map(([key, label]) => (
-        <button key={key} className={'button secondary filter' + (filter === key ? ' filter-on' : '')} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>
-      ))}
+    <div className="task-list-controls">
+      <div className="task-filters" aria-label="태스크 상태">
+        {[{ id: '', label: '전체' }, ...statuses].map(({ id, label }) => (
+          <button key={id} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+        ))}
+      </div>
+      <label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />최하위 태스크만</label>
     </div>
-    {matches.length ? <div className="member-grid">
-      {matches.map((task) => (
-        <article key={task.id} className="task-card">
-          <div className="card-meta"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} /></div>
-          <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
-          {byId.has(task.parent_id) && <div className="card-parent"><GitBranch size={14} /><span>{byId.get(task.parent_id).title}</span></div>}
-          {task.description && <p className="card-description">{task.description}</p>}
-          {task.assignee_name && <div className="card-footer assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div>}
-        </article>
-      ))}
-    </div> : <Empty icon={Archive} title="조회할 태스크가 없습니다." text="검색어와 상태 필터를 확인하세요." />}
+    {matches.length ? <div className="table-card">
+      <table className="task-list-table">
+        <thead><tr><th scope="col">태스크</th><th scope="col">상위 태스크</th><th scope="col">상태</th><th scope="col">담당자</th></tr></thead>
+        <tbody>{matches.map((task) => (
+          <tr key={task.id}>
+            <td><div className="task-list-name"><span className="task-code">{taskCode(task.id)}</span>
+              <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></div></td>
+            <td>{byId.get(task.parent_id)?.title || '없음'}</td>
+            <td><TaskStatus status={task.status} /></td>
+            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? '미배정' : '—'}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div> : <Empty icon={ClipboardList} title="조회할 태스크가 없습니다." text="검색어와 상태 필터를 확인하세요." />}
   </>
 }
 
@@ -591,10 +653,11 @@ function TaskDetails({ task, parent, user, close, newTask, onAction, busy, path,
   )
 }
 
-function Workspace({ project, user, openNavigation, onExpired }) {
+function Workspace({ project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [tab, setTab] = useState('board')
-  const [archiveFilter, setArchiveFilter] = useState('')
+  const [tab, setTab] = useState('tasks')
+  const [taskFilter, setTaskFilter] = useState('')
+  const [leafOnly, setLeafOnly] = useState(false)
   const [dialog, setDialog] = useState(null)
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -656,9 +719,10 @@ function Workspace({ project, user, openNavigation, onExpired }) {
 
   const newTask = (parentId) => setDialog({ kind: 'new', parentId })
   const openTask = (id) => { setNotice(null); setDialog({ kind: 'detail', id }) }
-  function openArchive(status) {
-    setArchiveFilter(status)
-    setTab('archive')
+  function openTasks(status = '') {
+    setTaskFilter(status)
+    setLeafOnly(!!status)
+    setTab('tasks')
   }
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
@@ -668,7 +732,7 @@ function Workspace({ project, user, openNavigation, onExpired }) {
     <main className="main-area">
       <header className="topbar">
         <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
-        <Folder size={17} /><span>프로젝트</span><ChevronRight size={15} /><strong>{project.name}</strong>
+        <Home size={17} /><button className="breadcrumb-home" onClick={openHome}>홈</button><ChevronRight size={15} /><strong>{project.name}</strong>
       </header>
       <div className="workspace">
         <section className="project-heading">
@@ -685,13 +749,14 @@ function Workspace({ project, user, openNavigation, onExpired }) {
           <Stats totals={data.totals} />
           <nav className="view-tabs" aria-label="프로젝트 보기">
             {tabItems.map(({ id, label, icon: Icon }) => (
-              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'archive' ? openArchive('') : setTab(id)}><Icon size={18} />{label}</button>
+              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          {tab === 'board' && <Board tasks={data.tasks} byId={byId} user={user} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openArchive={openArchive} />}
+          {tab === 'board' && <Board tasks={data.tasks} byId={byId} user={user} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree tasks={data.tasks} info={info} openTask={openTask} newTask={newTask} />}
           {tab === 'wbs' && <Wbs tasks={data.tasks} totals={data.totals} info={info} openTask={openTask} />}
-          {tab === 'archive' && <ArchiveView tasks={data.tasks} byId={byId} filter={archiveFilter} setFilter={setArchiveFilter} openTask={openTask} />}
+          {tab === 'tasks' && <TaskList tasks={data.tasks} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
+            leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} />}
           {tab === 'team' && <Team tasks={data.tasks} members={data.members} user={user} openTask={openTask} />}
           {dialog && dialog.kind !== 'detail' && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}
@@ -707,35 +772,158 @@ function Workspace({ project, user, openNavigation, onExpired }) {
   )
 }
 
-function SignedIn({ user, onExpired }) {
-  const [projects, setProjects] = useState(null)
-  const [active, setActive] = useState(() => Number(localStorage.getItem('tasklineProject')))
-  const [creating, setCreating] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
+function ProjectHome({ projects, selectProject, openProject, openNavigation, missingProject, error }) {
+  return <main className="main-area">
+    <header className="topbar">
+      <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
+      <Home size={17} /><strong>홈</strong>
+    </header>
+    <div className="workspace">
+      <section className="project-heading">
+        <span className="project-emblem tone-1"><FolderOpen size={27} /></span>
+        <div className="project-text"><h1>프로젝트</h1><p>새 프로젝트를 만들거나 관리할 프로젝트를 선택하세요.</p></div>
+        <div className="project-actions"><button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button></div>
+      </section>
+      {missingProject && <p className="error home-error" role="alert">프로젝트를 찾을 수 없습니다. 아래 목록에서 선택하세요.</p>}
+      {projects?.length === 0 && <Empty icon={FolderOpen} title="등록된 프로젝트가 없습니다." text="새 프로젝트를 만들면 태스크를 추가할 수 있습니다." />}
+      {!projects && !error && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
+      {!!projects?.length && <div className="home-projects">
+        {projects.map((project) => (
+          <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
+            <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
+            <span className="home-project-text"><strong>{project.name}</strong>{project.description && <span>{project.description}</span>}</span>
+            <ChevronRight size={17} className="home-project-arrow" />
+          </button>
+        ))}
+      </div>}
+    </div>
+  </main>
+}
+
+function TokenDialog({ close, onExpired }) {
+  const [details, setDetails] = useState(null)
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
-  const load = useCallback(async () => {
+  function handleError(failure) {
+    if (failure.status === 401) onExpired()
+    else setError(failure.message)
+  }
+
+  useEffect(() => {
+    api('/auth/token').then(setDetails).catch((failure) => {
+      if (failure.status === 401) onExpired()
+      else setError(failure.message)
+    })
+  }, [onExpired])
+
+  async function changeToken(method) {
+    const revoking = method === 'DELETE'
+    setBusy(true)
+    setError('')
+    setMessage('')
     try {
-      setProjects(await api('/projects'))
+      const result = await api('/auth/token', revoking ? { method } : { method, body: {} })
+      setDetails({ expires_at: result?.expires_at || null })
+      setToken(result?.token || '')
+      if (revoking) setMessage('API 토큰을 폐기했습니다.')
+    } catch (failure) {
+      handleError(failure)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyToken() {
+    try {
+      await navigator.clipboard.writeText(token)
+      setMessage('API 토큰을 복사했습니다.')
+    } catch {
+      setMessage('토큰 입력란에서 값을 직접 복사하세요.')
+    }
+  }
+
+  return <Dialog title="API 토큰" close={() => { if (!busy) close() }}>
+    <div className="form">
+      <p className="muted">외부 도구의 Authorization 헤더에 Bearer 토큰으로 넣으세요. 발급한 토큰은 90일 동안 사용할 수 있습니다.</p>
+      {details?.expires_at && <p className="muted">만료일 {commentDate.format(new Date(details.expires_at))}. 새 토큰을 발급하면 기존 토큰은 즉시 폐기됩니다.</p>}
+      {token && <div className="token-result">
+        <label>발급된 토큰<input value={token} readOnly onFocus={(event) => event.target.select()} /></label>
+        <button className="button secondary" onClick={copyToken}>복사</button>
+        <p className="muted">이 창을 닫기 전에 복사하여 연동 도구의 비밀 저장소에 보관하세요.</p>
+      </div>}
+      {message && <p className="muted" role="status">{message}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions">
+        {details?.expires_at && <button className="button secondary" disabled={busy} onClick={() => changeToken('DELETE')}>토큰 폐기</button>}
+        {details && <button className="button primary" disabled={busy} onClick={() => changeToken('POST')}>{details.expires_at ? '토큰 재발급' : '토큰 발급'}</button>}
+      </div>
+    </div>
+  </Dialog>
+}
+
+function projectFromLocation() {
+  const match = /^\/projects\/([1-9]\d*)\/?$/.exec(window.location.pathname)
+  return match ? Number(match[1]) : null
+}
+
+function SignedIn({ user, onExpired }) {
+  const [projects, setProjects] = useState(null)
+  const [active, setActive] = useState(projectFromLocation)
+  const [creating, setCreating] = useState(false)
+  const [tokenOpen, setTokenOpen] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [error, setError] = useState('')
+  const projectLoad = useRef(0)
+
+  const load = useCallback(async () => {
+    const request = ++projectLoad.current
+    try {
+      const rows = await api('/projects')
+      if (request !== projectLoad.current) return
+      setProjects(rows)
       setError('')
     } catch (failure) {
+      if (request !== projectLoad.current) return
       if (failure.status === 401) onExpired()
       else setError(failure.message)
     }
   }, [onExpired])
   useEffect(() => { load() }, [load])
 
-  const project = projects?.find(({ id }) => id === active) ?? projects?.[0]
+  useEffect(() => {
+    function onHistory() {
+      setActive(projectFromLocation())
+      setMobileOpen(false)
+    }
+    window.addEventListener('popstate', onHistory)
+    return () => window.removeEventListener('popstate', onHistory)
+  }, [])
+
+  const project = projects?.find(({ id }) => id === active)
   function selectProject(id) {
+    const path = id === null ? '/' : '/projects/' + id
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
     setActive(id)
-    localStorage.setItem('tasklineProject', String(id))
     setMobileOpen(false)
   }
+  function openHome() {
+    selectProject(null)
+    load()
+  }
   function openProject() {
+    if (!projects) return
     setCreating(true)
     setMobileOpen(false)
   }
+  function openToken() {
+    setTokenOpen(true)
+    setMobileOpen(false)
+  }
   function onCreate(created) {
+    projectLoad.current++
     setProjects((existing) => [...(existing ?? []), created])
     selectProject(created.id)
     setCreating(false)
@@ -743,6 +931,7 @@ function SignedIn({ user, onExpired }) {
   async function logout() {
     try {
       await api('/auth/logout', { method: 'POST' })
+      window.history.replaceState(null, '', '/')
       onExpired()
     } catch (failure) {
       setError(failure.message)
@@ -751,19 +940,16 @@ function SignedIn({ user, onExpired }) {
 
   return (
     <div className="app-shell">
-      <Sidebar projects={projects ?? []} projectId={project?.id} selectProject={selectProject} openProject={openProject} user={user} logout={logout}
+      <Sidebar projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
+        openProject={openProject} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>다시 시도</button></div>}
-      {project ? <Workspace key={project.id} project={project} user={user} openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
-        <main className="main-area">
-          <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={() => setMobileOpen(true)} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button><Folder size={17} /><strong>프로젝트</strong></header>
-          <div className="workspace">
-            {projects && <Empty icon={FolderOpen} title="첫 프로젝트를 만들어 보세요." text="프로젝트를 만든 뒤 태스크를 추가하거나 파일에서 가져올 수 있습니다."
-              action={<button className="button primary" onClick={openProject}><Plus size={19} /> 새 프로젝트</button>} />}
-            {!projects && !error && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
-          </div>
-        </main>}
+      {project ? <Workspace key={project.id} project={project} user={user} openHome={openHome}
+        openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
+        <ProjectHome projects={projects} selectProject={selectProject} openProject={openProject} openNavigation={() => setMobileOpen(true)}
+          missingProject={active !== null && !!projects} error={error} />}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
+      {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )
 }

@@ -18,8 +18,9 @@ docker compose up --build -d
 
 [Taskline 사용자 가이드](docs/user-guide.md)에서 첫 프로젝트 만들기부터 샘플 실습까지 확인할 수 있습니다.
 
-- **칸반 보드**에는 할 일과 진행 중인 최하위 태스크만 카드로 표시합니다. 오른쪽 위 **완료**, 아래 **반려**를 누르면 해당 상태의 태스크 조회 화면이 열립니다.
-- 미배정 작업은 누구나 가져오거나 바로 반려할 수 있습니다. 가져온 작업은 진행 중으로 전환되며 담당자는 한 명입니다. 담당자는 완료 처리하거나 반납할 수 있고, 상세 화면에서는 반려도 할 수 있습니다.
+- **홈**에서 프로젝트를 생성하거나 선택합니다. 프로젝트의 **전체 태스크**에는 상위·최하위 태스크가 모두 표시되며, 검색과 상태 필터를 사용할 수 있습니다.
+- **칸반 보드**에는 할 일과 진행 중인 최하위 태스크만 카드로 표시합니다. 오른쪽 **완료**, **반려** 영역에 카드를 끌어 놓아 상태를 바꾸거나, 영역을 눌러 해당 상태의 최하위 태스크를 조회할 수 있습니다.
+- 미배정 작업은 누구나 가져오거나 바로 반려할 수 있습니다. 가져온 작업은 진행 중으로 전환되며 담당자는 한 명입니다. 담당자는 완료 처리하거나 반납할 수 있으며, 칸반에서 끌어 놓거나 상세 화면에서 반려할 수 있습니다.
 - **태스크 트리**에서 계층을 관리합니다. **WBS**는 프로젝트 전체 또는 선택한 상위 태스크의 진행률을 집계합니다. 반려된 최하위 태스크는 집계에서 제외하며, 집계 대상이 모두 완료되면 상위 태스크도 자동으로 완료됩니다. 집계 대상이 전부 반려된 상위 태스크는 반려로 표시됩니다.
 - **팀 작업**에서 계정별 진행 중인 작업을 확인합니다. 로그인한 팀원은 배정 여부나 작업 상태와 관계없이 태스크 상세에서 댓글을 남기고 첨부파일을 올리거나 내려받을 수 있습니다. 첨부파일 크기는 개당 최대 10MiB입니다.
 
@@ -36,14 +37,31 @@ logout,로그아웃,account,로그아웃 기능 구현,normal
 
 `key`와 `title`은 필수입니다. `parent_key`는 같은 파일의 상위 태스크를 가리키며, `description`과 `priority`는 선택 항목입니다. 가져오기 전에 계층 전체를 검사하고 한 트랜잭션으로 저장합니다. 가져오기는 매번 새 태스크를 생성합니다.
 
-외부 시스템에서는 세션 쿠키로 인증한 뒤 `POST /api/projects/{project_id}/tasks`로 한 건씩 등록하거나 `POST /api/projects/{project_id}/tasks/import`로 일괄 등록할 수 있습니다. 일괄 등록 API와 같은 JSON을 화면에서 파일로 가져올 수 있습니다. 선택 필드 `parent_id`를 지정하면 기존 태스크 아래에 전체 묶음을 추가합니다.
+## 외부 도구에서 API로 등록하기
 
-```sh
-curl -fsS -c /tmp/taskline.cookies -H 'Content-Type: application/json' \
-  -d '{"email":"name@company.com","password":"your-password"}' \
-  http://localhost:8080/api/auth/login
+Taskline 왼쪽 아래의 **API 토큰**에서 토큰을 발급하고, 외부 도구의 서버나 자동화에서 `Authorization: Bearer <토큰>` 헤더를 사용합니다. 토큰은 발급한 사용자의 프로젝트·태스크 권한으로 요청을 실행합니다. 로컬 주소는 다른 컴퓨터의 외부 서비스에서 직접 접근할 수 없으므로, 원격 연동에는 외부 서비스가 접근할 수 있는 Taskline 배포 주소가 필요합니다.
 
-curl -fsS -b /tmp/taskline.cookies -H 'Content-Type: application/json' \
-  -d '{"tasks":[{"key":"account","title":"사용자 계정"},{"key":"login","parent_key":"account","title":"로그인 화면"}]}' \
-  http://localhost:8080/api/projects/1/tasks/import
+| 메서드와 경로 | 기능 |
+| --- | --- |
+| `GET /api/projects` | 프로젝트 목록과 ID 조회 |
+| `POST /api/projects` | 프로젝트 생성 |
+| `GET /api/projects/{project_id}` | 프로젝트 전체 태스크, 진행률, 담당 현황 조회 |
+| `POST /api/projects/{project_id}/tasks` | 태스크 한 건 등록. `parent_id`로 기존 상위 태스크를 선택할 수 있습니다. |
+| `POST /api/projects/{project_id}/tasks/import` | `tasks` JSON 배열 일괄 등록. 파일 가져오기와 같은 형식입니다. |
+| `PATCH /api/projects/{project_id}/tasks/{task_id}` | `action`에 `claim`, `complete`, `release`, `reject`를 지정합니다. 칸반과 같은 상태 변경 규칙을 적용합니다. |
+
+```bash
+TASKLINE_URL=http://localhost:8080
+read -rsp "Taskline API 토큰: " TASKLINE_API_TOKEN
+printf '\n'
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  "$TASKLINE_URL/api/projects"
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"로그인 화면","description":"이메일 로그인 UI 구현"}' \
+  "$TASKLINE_URL/api/projects/1/tasks"
 ```
+
+예제의 프로젝트 ID `1`은 조회한 프로젝트 ID로 바꿉니다. 토큰은 도구의 서버에서 보관하고 브라우저에 배포하는 코드에는 넣지 않습니다.
