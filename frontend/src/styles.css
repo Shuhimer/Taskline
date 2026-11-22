@@ -356,3 +356,39 @@ dialog::backdrop { background: #131d30a0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+.cell-progress span { white-space: nowrap; }
+.cell-progress .progress { flex: 1; min-width: 0; }
+.mobile-caption { display: none; }
+@media (max-width: 650px) {
+  .wbs-overview { flex-direction: column; gap: .45rem; }
+  .wbs-overview > div { justify-content: space-between; }
+  .wbs-overview > div:last-child { flex: auto; }
+
+  .task-list-table, .wbs-table, .table-card tbody { display: block; min-width: 0; }
+  .table-card thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table-card tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .45rem .75rem; padding: .85rem; }
+  .table-card tbody tr + tr { border-top: 1px solid var(--border); }
+  .table-card td { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .table-card .card-title { text-align: left; }
+  .task-list-table td:nth-child(3) { grid-area: 1 / 2; }
+  .task-list-table td:nth-child(2), .task-list-table td:nth-child(4) { grid-column: span 2; display: flex; align-items: baseline; gap: .6rem; }
+  .mobile-caption { display: inline; color: var(--muted); font-size: .8rem; flex: 0 0 auto; }
+  .task-list-table .mobile-caption { width: 4.2rem; }
+  .wbs-table td:nth-child(2) { grid-column: 1; }
+  .wbs-table td:nth-child(3) { grid-area: 1 / 2 / 3; }
+  .wbs-table td:last-child { min-width: 5.5rem; }
+}
+@media (max-width: 480px) {
+  .kanban { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+  .kanban-column { min-height: auto; }
+  .column-items { padding: 0 .65rem .65rem; }
+  .task-card { padding: .75rem; }
+  .board-archive { grid-column: 1; }
+  .view-tabs { gap: .2rem; }
+  .view-tabs button { flex: 1; flex-direction: column; justify-content: center; gap: .25rem; padding: .55rem .1rem; font-size: .76rem; }
+  .task-action { min-height: 44px; }
+  .stat-card { min-height: auto; }
+  .stat-label { gap: .4rem; }
+  .board-controls { max-width: 100%; }
+}

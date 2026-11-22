@@ -187,7 +187,7 @@ function Stats({ totals }) {
         <Progress value={totals.progress} label="전체 진행률" />
       </div>
       <div className="stat-card">
-        <div className="stat-label"><span className="stat-icon total-icon"><Layers3 size={18} /></span> 전체 작업</div>
+        <div className="stat-label"><span className="stat-icon total-icon"><Layers3 size={18} /></span> 집계 대상</div>
         <div className="stat-value">{totals.total}<span>개</span></div>
       </div>
       <div className="stat-card">
@@ -285,7 +285,7 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
   return (
     <>
       <div className="view-heading">
-        <div><h2>작업 보드</h2><p>카드를 오른쪽 완료 또는 반려 영역으로 옮겨 상태를 바꿀 수 있습니다.</p></div>
+        <div><h2>작업 보드</h2><p>카드 버튼으로 작업을 맡거나 처리하세요. 완료·반려 영역으로 끌어 놓을 수도 있습니다.</p></div>
         <div className="board-controls">
           <label className="search"><Search size={17} /><input type="search" aria-label="태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <button className={'button secondary filter' + (mine ? ' filter-on' : '')} aria-pressed={mine} onClick={() => setMine(!mine)}><UsersRound size={16} /> 내 작업</button>
@@ -410,7 +410,7 @@ function Wbs({ tasks, totals, info, openTask }) {
   return (
     <>
       <div className="view-heading">
-        <div><h2>WBS 진행률</h2><p>프로젝트 전체 또는 선택한 상위 태스크의 진행률을 확인하세요.</p></div>
+        <div><h2>WBS 진행률</h2><p>진행률은 최하위 태스크 중 완료한 비율입니다. 반려된 태스크는 집계에서 제외됩니다.</p></div>
         <label className="scope-label">조회 범위 <span className="select-wrap"><select value={scope} onChange={(event) => setScope(event.target.value)}>
           <option value="">전체 태스크</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
@@ -421,15 +421,15 @@ function Wbs({ tasks, totals, info, openTask }) {
         <div><Progress value={total.progress} label="조회 범위 진행률" /><strong>{total.progress}%</strong></div>
       </div>
       {!rows.length ? <Empty icon={BarChart3} title="집계할 태스크가 없습니다." text="태스크를 추가하면 WBS에서 진행률을 확인할 수 있습니다." /> :
-        <div className="table-card"><table>
+        <div className="table-card"><table className="wbs-table">
           <thead><tr><th scope="col">WBS</th><th scope="col">태스크</th><th scope="col">상태</th><th scope="col">완료 / 전체</th><th scope="col">진행률</th></tr></thead>
           <tbody>{rows.map((task) => (
             <tr key={task.id}>
               <td className="task-code">{info.positions.get(task.id).number}</td>
               <td><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></td>
               <td><TaskStatus status={task.status} /></td>
-              <td>{task.completed} / {task.total}</td>
-              <td><div className="cell-progress"><Progress value={task.progress} label={task.title + ' 진행률'} /><span>{task.progress}%</span></div></td>
+              <td>{task.total ? <><span className="mobile-caption">완료 / 전체 </span>{task.completed} / {task.total}</> : "집계 제외"}</td>
+              <td>{task.total ? <div className="cell-progress"><Progress value={task.progress} label={task.title + ' 진행률'} /><span>{task.progress}%</span></div> : "—"}</td>
             </tr>
           ))}</tbody>
         </table></div>}
@@ -464,7 +464,7 @@ function Team({ tasks, members, user, openTask }) {
   )
 }
 
-function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openTask }) {
+function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask }) {
   const [search, setSearch] = useState('')
   const query = search.trim().toLocaleLowerCase()
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
@@ -491,13 +491,16 @@ function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openT
           <tr key={task.id}>
             <td><div className="task-list-name"><span className="task-code">{taskCode(task.id)}</span>
               <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></div></td>
-            <td>{byId.get(task.parent_id)?.title || '없음'}</td>
+            <td><span className="mobile-caption">상위 태스크 </span>{byId.get(task.parent_id)?.title || '없음'}</td>
             <td><TaskStatus status={task.status} /></td>
-            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? '미배정' : '—'}</td>
+            <td><span className="mobile-caption">담당자 </span>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? '미배정' : '—'}</td>
           </tr>
         ))}</tbody>
       </table>
-    </div> : <Empty icon={ClipboardList} title="조회할 태스크가 없습니다." text="검색어와 상태 필터를 확인하세요." />}
+    </div> : tasks.length ? <Empty icon={ClipboardList} title="조건에 맞는 태스크가 없습니다." text="다른 검색어나 상태로 다시 조회해 보세요."
+      action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false) }}>조회 조건 초기화</button>} /> :
+      <Empty icon={ClipboardList} title="아직 태스크가 없습니다." text="첫 태스크를 등록하면 이곳에서 상태와 담당자를 확인할 수 있습니다."
+        action={<button className="button primary" onClick={() => newTask(null)}><Plus size={16} />첫 태스크 등록</button>} />}
   </>
 }
 
@@ -608,7 +611,7 @@ function Discussion({ path }) {
     <section className="discussion-section" aria-labelledby="attachments-heading">
       <h3 id="attachments-heading"><Paperclip size={18} /> 첨부파일 <span>{discussion?.attachments.length ?? ''}</span></h3>
       {!!discussion?.attachments.length && <ul className="attachment-list">{discussion.attachments.map((file) => (
-        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{(file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB · {file.uploader_name}</small></li>
+        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small></li>
       ))}</ul>}
       <form className="attachment-form" onSubmit={(event) => submit(event, 'attachments')}>
         <input name="file" type="file" aria-label="첨부할 파일" required />
@@ -756,7 +759,7 @@ function Workspace({ project, user, openHome, openNavigation, onExpired }) {
           {tab === 'tree' && <Tree tasks={data.tasks} info={info} openTask={openTask} newTask={newTask} />}
           {tab === 'wbs' && <Wbs tasks={data.tasks} totals={data.totals} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList tasks={data.tasks} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
-            leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} />}
+            leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'team' && <Team tasks={data.tasks} members={data.members} user={user} openTask={openTask} />}
           {dialog && dialog.kind !== 'detail' && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}
