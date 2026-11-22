@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: taskline
+      POSTGRES_USER: taskline
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskline_dev}
+    volumes:
+      - taskline-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskline -d taskline"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  api:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGDATABASE: taskline
+      PGUSER: taskline
+      PGPASSWORD: ${POSTGRES_PASSWORD:-taskline_dev}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  web:
+    build: ./frontend
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  taskline-data:
