@@ -24,8 +24,7 @@ function CalendarBar({ task, start, end, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ modes, rows, info, collapsed, toggle, openTask }) {
-  const [range, setRange] = useState([thisYear, thisYear])
+export function WbsCalendar({ range, setRange, modes, rows, info, collapsed, toggle, openTask }) {
   const [draft, setDraft] = useState(range.map(String))
   const [first, last] = range
   const yearCount = last - first + 1

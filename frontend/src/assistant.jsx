@@ -93,6 +93,10 @@ export function Assistant({ project, visible, close, changed, openToken, logout 
       <small>{project?.name || '프로젝트 홈'}{config?.model && ' · ' + config.model}</small></div>
       <button className="icon-button" onClick={close} aria-label="AI 패널 닫기"><X size={19} /></button></header>
     <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label="대화 내역">
+      {!turns.length && config?.enabled && <div className="agent-starters" aria-label="추천 요청">
+        {(project ? ['진행 중인 작업을 담당자별로 정리해 줘.', '다가오는 마감 일정을 알려줘.'] : ['접근 가능한 프로젝트를 정리해 줘.']).map(prompt =>
+          <button key={prompt} className="button secondary" onClick={() => send(prompt)}>{prompt}</button>)}
+      </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
         <strong>{turn.role === 'user' ? '나' : 'AI 에이전트'}</strong>
         <p>{turn.content}</p>

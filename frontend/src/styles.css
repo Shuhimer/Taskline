@@ -503,3 +503,19 @@ dialog::backdrop { background: #131d30a0; }
 @media (max-width:1099px) {
   .agent-panel:not([hidden]) { position:fixed; z-index:5; right:0; width:min(24rem,100%); box-shadow:-5px 0 18px #14223a24; }
 }
+
+.result-count { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-starters { display: grid; gap: .5rem; }
+.agent-starters .button { justify-content: flex-start; text-align: left; white-space: normal; }
+.agent-launch[aria-expanded=true] { border-color: #678bb4; background: #dfeafa; }
+@media (min-width: 841px) {
+  .kanban-column { display: flex; flex-direction: column; max-height: max(16rem, calc(100dvh - 17rem)); }
+  .column-items { overflow-y: auto; min-height: 0; scroll-padding-block: .4rem; }
+  .column-items:focus-visible { outline-offset: -2px; }
+  .column-heading { flex-shrink: 0; }
+  .board-archive { position: sticky; top: .75rem; }
+  .calendar-scroll, .table-card:has(.task-list-table, .wbs-table) { max-height: max(16rem, calc(100dvh - 19rem)); overflow: auto; }
+  .calendar-scroll .cal-row:first-child, .table-card thead { position: sticky; top: 0; z-index: 2; }
+}
+.skip-workspace { position: fixed; z-index: 10; top: .5rem; left: .5rem; transform: translateY(-160%); padding: .6rem .85rem; border-radius: .4rem; background: white; color: #26334c; }
+.skip-workspace:focus { transform: none; }
