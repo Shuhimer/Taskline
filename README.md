@@ -10,19 +10,31 @@ Docker와 Docker Compose가 설치된 환경에서 실행합니다. 개발 테�
 docker compose up --build -d
 ```
 
-[http://localhost:8080](http://localhost:8080)에서 팀 계정을 만들고 프로젝트를 추가합니다. [API 문서](http://localhost:8080/api/docs)에서 엔드포인트를 확인할 수 있습니다. PostgreSQL 데이터와 첨부파일은 Compose 볼륨에 저장됩니다.
+[http://localhost:8080](http://localhost:8080)에서 팀 계정을 만듭니다. 아래 절차로 전체 관리자를 지정하면 프로젝트를 만들 수 있습니다. [API 문서](http://localhost:8080/api/docs)에서 엔드포인트를 확인할 수 있습니다. PostgreSQL 데이터와 첨부파일은 Compose 볼륨에 저장됩니다.
 
-서비스 포트나 팀 가입 코드를 설정하려면 `.env.example`을 `.env`로 복사해 값을 수정하세요. 이 앱은 단일 팀 워크스페이스를 사용하며 가입한 계정은 모든 프로젝트를 볼 수 있습니다. 팀이 공유하는 서버에서는 HTTPS를 구성하고 `SIGNUP_CODE`, `COOKIE_SECURE=true`, `POSTGRES_PASSWORD`를 설정하세요. 기본 바인딩은 `127.0.0.1`입니다.
+서비스 포트나 팀 가입 코드를 설정하려면 `.env.example`을 `.env`로 복사해 값을 수정하세요. 홈에는 공개 접수 프로젝트와 자신이 배정된 프로젝트가 표시됩니다. 팀이 공유하는 서버에서는 HTTPS를 구성하고 `SIGNUP_CODE`, `COOKIE_SECURE=true`, `POSTGRES_PASSWORD`를 설정하세요. 기본 바인딩은 `127.0.0.1`입니다.
+
+## 첫 관리자 설정
+
+서버 운영자가 가입을 마친 신뢰할 수 있는 계정의 이메일을 확인한 뒤 한 번 실행합니다.
+
+```sh
+docker compose exec api python grant_admin.py admin@example.com
+```
+
+컨테이너 없이 실행할 때는 API와 같은 PostgreSQL 환경 변수로 저장소 루트에서 `.venv/bin/python backend/grant_admin.py admin@example.com`을 사용합니다. 해당 계정으로 화면을 새로고침하고 홈의 **생성 권한 관리**에서 다른 계정에 생성 권한을 부여합니다. 새 프로젝트의 기본값은 **승인 멤버 전용**입니다.
+
+기존 DB를 업그레이드하면 프로젝트는 멤버 전용으로 전환됩니다. 기존 담당자, 댓글 작성자, 첨부 업로더를 해당 프로젝트 개발자로 이관합니다. 기존 소유자 정보가 없으므로 전체 관리자가 **프로젝트 설정**에서 프로젝트별 관리자를 배정하고 필요에 따라 공개 접수를 켭니다.
 
 ## 사용 방식
 
 [Taskline 사용자 가이드](docs/user-guide.md)에서 첫 프로젝트 만들기부터 샘플 실습까지 확인할 수 있습니다.
 
-- **홈**에서 프로젝트를 생성하거나 선택합니다. 프로젝트의 **전체 태스크**에는 상위·최하위 태스크가 모두 표시되며, 검색과 상태 필터를 사용할 수 있습니다.
+- **홈**에서 프로젝트를 생성하거나 선택합니다. 프로젝트를 열면 **칸반 보드**가 표시됩니다. **전체 태스크**에는 상위·최하위 태스크가 모두 표시되며, 검색과 상태 필터를 사용할 수 있습니다.
 - **칸반 보드**에는 할 일과 진행 중인 최하위 태스크만 카드로 표시합니다. 오른쪽 **완료**, **반려** 영역에 카드를 끌어 놓아 상태를 바꾸거나, 영역을 눌러 해당 상태의 최하위 태스크를 조회할 수 있습니다.
-- 미배정 작업은 누구나 가져오거나 바로 반려할 수 있습니다. 가져온 작업은 진행 중으로 전환되며 담당자는 한 명입니다. 담당자는 완료 처리하거나 반납할 수 있으며, 칸반에서 끌어 놓거나 상세 화면에서 반려할 수 있습니다.
+- 프로젝트 관리자와 개발자는 미배정 작업을 가져오거나 바로 반려할 수 있습니다. 가져온 작업은 진행 중으로 전환되며 담당자는 한 명입니다. 담당자는 완료 처리하거나 반납할 수 있으며, 칸반에서 끌어 놓거나 상세 화면에서 반려할 수 있습니다.
 - **태스크 트리**에서 계층을 관리합니다. **WBS**는 프로젝트 전체 또는 선택한 상위 태스크의 진행률을 집계합니다. 반려된 최하위 태스크는 집계에서 제외하며, 집계 대상이 모두 완료되면 상위 태스크도 자동으로 완료됩니다. 집계 대상이 전부 반려된 상위 태스크는 반려로 표시됩니다.
-- **팀 작업**에서 계정별 진행 중인 작업을 확인합니다. 로그인한 팀원은 배정 여부나 작업 상태와 관계없이 태스크 상세에서 댓글을 남기고 첨부파일을 올리거나 내려받을 수 있습니다. 첨부파일 크기는 개당 최대 10MiB입니다.
+- **작업 현황**에서 계정별 진행 중인 작업을 확인합니다. 프로젝트에 접근 가능한 사용자는 태스크 상세에서 댓글을 남기고 첨부파일을 올리거나 내려받을 수 있습니다. 첨부파일 크기는 개당 최대 10MiB입니다.
 
 ## 태스크 가져오기
 
@@ -35,20 +47,25 @@ login,로그인 화면,account,이메일 로그인 UI 구현,high
 logout,로그아웃,account,로그아웃 기능 구현,normal
 ```
 
-`key`와 `title`은 필수입니다. `parent_key`는 같은 파일의 상위 태스크를 가리키며, `description`과 `priority`는 선택 항목입니다. 가져오기 전에 계층 전체를 검사하고 한 트랜잭션으로 저장합니다. 가져오기는 매번 새 태스크를 생성합니다.
+`key`와 `title`은 필수입니다. `parent_key`는 같은 파일의 상위 태스크를 가리키며, `description`, `priority`, `planned_start`, `due_date`는 선택 항목입니다. 날짜는 YYYY-MM-DD 형식입니다. 가져오기 전에 계층 전체를 검사하고 한 트랜잭션으로 저장합니다. 가져오기는 매번 새 태스크를 생성합니다.
 
 ## 외부 도구에서 API로 등록하기
 
-Taskline 왼쪽 아래의 **API 토큰**에서 토큰을 발급하고, 외부 도구의 서버나 자동화에서 `Authorization: Bearer <토큰>` 헤더를 사용합니다. 토큰은 발급한 사용자의 프로젝트·태스크 권한으로 요청을 실행합니다. 로컬 주소는 다른 컴퓨터의 외부 서비스에서 직접 접근할 수 없으므로, 원격 연동에는 외부 서비스가 접근할 수 있는 Taskline 배포 주소가 필요합니다.
+Taskline 왼쪽 아래의 **API 토큰**에서 토큰을 발급하고, 외부 도구의 서버나 자동화에서 `Authorization: Bearer <토큰>` 헤더를 사용합니다. 토큰은 발급한 사용자의 현재 프로젝트·태스크 권한으로 요청을 실행합니다. 로컬 주소는 다른 컴퓨터의 외부 서비스에서 직접 접근할 수 없으므로, 원격 연동에는 외부 서비스가 접근할 수 있는 Taskline 배포 주소가 필요합니다.
 
 | 메서드와 경로 | 기능 |
 | --- | --- |
 | `GET /api/projects` | 프로젝트 목록과 ID 조회 |
+| `PUT /api/admin/project-creation` | 전체 관리자가 계정 이메일과 allowed 값으로 전역 생성 권한 변경 |
+| `PUT /api/projects/{project_id}/access` | 프로젝트 관리자가 public_intake 값으로 공개 접수 변경 |
+| `POST /api/projects/{project_id}/members` | email과 role(admin 또는 developer)로 배정 또는 역할 변경 |
+| `DELETE /api/projects/{project_id}/members/{member_id}` | 프로젝트 멤버 해제 |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | planned_start와 due_date를 함께 저장. null이면 해당 계획 날짜를 해제 |
 | `POST /api/projects` | 프로젝트 생성 |
-| `GET /api/projects/{project_id}` | 프로젝트 전체 태스크, 진행률, 담당 현황 조회 |
+| `GET /api/projects/{project_id}` | 미종료 태스크와 프로젝트 전체 진행률 조회. 완료·반려 포함은 `?include_closed=true` |
 | `POST /api/projects/{project_id}/tasks` | 태스크 한 건 등록. `parent_id`로 기존 상위 태스크를 선택할 수 있습니다. |
 | `POST /api/projects/{project_id}/tasks/import` | `tasks` JSON 배열 일괄 등록. 파일 가져오기와 같은 형식입니다. |
-| `PATCH /api/projects/{project_id}/tasks/{task_id}` | `action`에 `claim`, `complete`, `release`, `reject`를 지정합니다. 칸반과 같은 상태 변경 규칙을 적용합니다. |
+| `PATCH /api/projects/{project_id}/tasks/{task_id}` | `action`에 `claim`, `complete`, `release`, `reject`, `reopen`를 지정합니다. 칸반과 같은 상태 변경 규칙을 적용합니다. |
 
 ```bash
 TASKLINE_URL=http://localhost:8080

@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS tasks (
     FOREIGN KEY (project_id, parent_id) REFERENCES tasks(project_id, id)
 );
 
+ALTER TABLE tasks
+    ADD COLUMN IF NOT EXISTS planned_start date,
+    ADD COLUMN IF NOT EXISTS due_date date,
+    ADD COLUMN IF NOT EXISTS started_at timestamptz,
+    ADD COLUMN IF NOT EXISTS ended_at timestamptz;
+
 CREATE INDEX IF NOT EXISTS tasks_project_parent ON tasks (project_id, parent_id);
 
 CREATE TABLE IF NOT EXISTS task_comments (
@@ -59,3 +65,28 @@ CREATE TABLE IF NOT EXISTS task_attachments (
 
 CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments (task_id, id);
 CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments (task_id, id);
+
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS can_create boolean NOT NULL DEFAULT false;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS owner_id bigint REFERENCES users(id);
+
+-- Carry over contributors once. Subsequent startups must respect membership removals.
+DO $$
+BEGIN
+    IF to_regclass('project_members') IS NULL THEN
+        CREATE TABLE project_members (
+            project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (project_id, user_id)
+        );
+        INSERT INTO project_members
+        SELECT project_id, assignee_id FROM tasks WHERE assignee_id IS NOT NULL
+        UNION SELECT t.project_id, c.author_id FROM tasks t JOIN task_comments c ON c.task_id = t.id
+        UNION SELECT t.project_id, a.uploaded_by FROM tasks t JOIN task_attachments a ON a.task_id = t.id;
+    END IF;
+END $$;
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS public_intake boolean NOT NULL DEFAULT false;
+ALTER TABLE project_members ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'developer'
+    CHECK (role IN ('admin', 'developer'));
