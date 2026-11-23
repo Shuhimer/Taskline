@@ -67,7 +67,7 @@ export function Assistant({ project, changed, openToken, logout }) {
     <p className="muted">{project?.name || '프로젝트 홈'}{config?.model && ' · ' + config.model}</p>
     {config && !config.enabled && <p role="status">서버의 OPENAI_MODEL을 설정하면 공통 LLM을 사용할 수 있습니다.</p>}
     {!!turns.length && <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label="대화 내역">
-    {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}><strong>{turn.role === 'user' ? '나' : 'AI 도우미'}</strong>
+    {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}><strong>{turn.role === 'user' ? '나' : 'AI 에이전트'}</strong>
       <p>{turn.content}</p>{turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}
         record={content => setTurns(prev => [...prev, { role: 'assistant', content }])} />)}</section>)}
     </div>}

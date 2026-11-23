@@ -478,3 +478,8 @@ dialog::backdrop { background: #131d30a0; }
   .detail-conversation { border-left: 1px solid var(--border); padding-left: 1.25rem; }
   .detail-conversation > :first-child { border-top: 0; padding-top: 0; }
 }
+.topbar .agent-launch { color: #284b75; background: #edf4ff; border: 1px solid #adc4e2; white-space: nowrap; }
+.topbar .agent-launch:hover { background: #dfeafa; }
+@media (max-width: 650px) {
+  .topbar .project-actions { flex-wrap: wrap; }
+}

@@ -154,7 +154,7 @@ function NewProject({ close, onCreate }) {
   )
 }
 
-function Sidebar({ projects, projectId, selectProject, openHome, openProject, openToken, openAgent, user, logout, mobileOpen, closeMobile }) {
+function Sidebar({ projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label="프로젝트 탐색 닫기" onClick={closeMobile} />}
@@ -174,7 +174,6 @@ function Sidebar({ projects, projectId, selectProject, openHome, openProject, op
           ))}
         </nav>
         <div className="sidebar-footer">
-          <button className="sidebar-tool" onClick={openAgent}><MessageSquare size={18} /> AI 도우미</button>
           <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} /> API 토큰</button>
           <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} /> API 문서</a>
           <div className="profile">
@@ -684,7 +683,11 @@ function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close
   )
 }
 
-function Workspace({ project, user, openHome, openNavigation, onExpired }) {
+function AgentButton({ openAgent }) {
+  return <button className="button agent-launch" aria-haspopup="dialog" onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
+}
+
+function Workspace({ openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('board')
   const [summaryOpen, setSummaryOpen] = useState(false)
@@ -773,6 +776,7 @@ function Workspace({ project, user, openHome, openNavigation, onExpired }) {
         <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
         <button className="breadcrumb-home" onClick={openHome}>홈</button><ChevronRight size={15} /><h1>{project.name}</h1>
         <div className="project-actions">
+          <AgentButton openAgent={openAgent} />
           {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>프로젝트 설정</button>}
           <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>가져오기</button>
           <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} /> 새 태스크</button>
@@ -814,14 +818,14 @@ function Workspace({ project, user, openHome, openNavigation, onExpired }) {
   )
 }
 
-function ProjectHome({ openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
+function ProjectHome({ openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
   const [search, setSearch] = useState('')
   const matches = projects?.filter(project => (project.name + ' ' + project.description).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <main className="main-area">
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
       <Home size={17} /><h1>프로젝트</h1>
-      <div className="project-actions">{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
+      <div className="project-actions"><AgentButton openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
     </header>
     <div className="workspace home-workspace">
       {!!projects?.length && <div className="home-toolbar"><strong>프로젝트 {matches.length}개</strong><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
@@ -985,16 +989,16 @@ function SignedIn({ user, onExpired }) {
   return (
     <div className="app-shell">
       <Sidebar projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
-        openProject={user.is_admin || user.can_create ? openProject : null} openAgent={() => { setAgentOpen(true); setMobileOpen(false) }} openToken={openToken} user={user} logout={logout}
+        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>다시 시도</button></div>}
-      {project ? <Workspace key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace openAgent={() => setAgentOpen(true)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
-        <ProjectHome openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
+        <ProjectHome openAgent={() => setAgentOpen(true)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title="생성 권한 관리" close={() => setPermissions(false)}><CreationSettings /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen && <Dialog title="AI 도우미" close={() => setAgentOpen(false)}><Assistant project={project} logout={logout} openToken={() => { setAgentOpen(false); openToken() }} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></Dialog>}
+      {agentOpen && <Dialog title="AI 에이전트" close={() => setAgentOpen(false)}><Assistant project={project} logout={logout} openToken={() => { setAgentOpen(false); openToken() }} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></Dialog>}
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )
