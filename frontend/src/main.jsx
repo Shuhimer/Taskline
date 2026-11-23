@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, BarChart3, Check, CheckCircle2, ChevronDown, ChevronRight, Circle,
@@ -47,8 +47,14 @@ function Progress({ value, label }) {
 
 function Dialog({ title, children, close }) {
   const ref = useRef(null)
-  useEffect(() => {
-    ref.current.showModal()
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    const trigger = document.activeElement
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); close() }}>
@@ -166,7 +172,6 @@ function Sidebar({ projects, projectId, selectProject, openHome, openProject, op
               {projectId === project.id && <ChevronRight size={16} className="project-arrow" />}
             </button>
           ))}
-          {openProject && <button className="new-project-link" onClick={openProject}><Plus size={16} />프로젝트 추가</button>}
         </nav>
         <div className="sidebar-footer">
           <button className="sidebar-tool" onClick={openAgent}><MessageSquare size={18} /> AI 도우미</button>
@@ -412,26 +417,24 @@ function Wbs({ tasks, totals, info, openTask, filters }) {
   const rows = scoped.filter(task => !hidden.has(task.id))
   const [calendar, setCalendar] = useState(true)
 
+  const modes = (
+    <div className="wbs-modes" aria-label="WBS 표시 방식">
+        <button className="button secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>연간 캘린더</button>
+        <button className="button secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>상세 표</button>
+      </div>
+  )
   return (
     <>
       <div className="view-heading">
-        <div><h2>WBS 일정 및 진행률</h2><p>진행률은 최하위 태스크 중 완료한 비율입니다. 반려된 태스크는 집계에서 제외됩니다.</p></div>
+        <div><h2>WBS 일정 및 진행률</h2><div className="scope-progress"><span>{selected?.title || '프로젝트 전체'} · {total.completed} / {total.total}개 완료</span><Progress value={total.progress} label="조회 범위 진행률" /><strong>{total.progress}%</strong></div></div>
         <div className="inline-filters">{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
           <option value="">전체 태스크</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
       </div>
-      <div className="wbs-overview">
-        <div><strong>{selected?.title || '프로젝트 전체'}</strong><span>{total.completed} / {total.total}개 완료</span></div>
-        <div><Progress value={total.progress} label="조회 범위 진행률" /><strong>{total.progress}%</strong></div>
-      </div>
-      <div className="wbs-modes" aria-label="WBS 표시 방식">
-        <button className="button secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>연간 캘린더</button>
-        <button className="button secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>상세 표</button>
-      </div>
       {!rows.length ? <Empty icon={BarChart3} title="표시할 태스크가 없습니다." text="조회 범위를 바꾸거나 완료·반려 포함을 켜세요." /> :
-        calendar ? <WbsCalendar rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
-        <div className="table-card"><table className="wbs-table">
+        calendar ? <WbsCalendar modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
+        <>{modes}<div className="table-card"><table className="wbs-table">
           <thead><tr><th scope="col">WBS</th><th scope="col">태스크</th><th scope="col">상태</th><th scope="col">계획 시작</th><th scope="col">마감일</th><th scope="col">실제 시작 / 종료</th><th scope="col">완료 / 전체</th><th scope="col">진행률</th></tr></thead>
           <tbody>{rows.map((task) => (
             <tr key={task.id}>
@@ -445,7 +448,7 @@ function Wbs({ tasks, totals, info, openTask, filters }) {
               <td>{task.total ? <div className="cell-progress"><Progress value={task.progress} label={task.title + ' 진행률'} /><span>{task.progress}%</span></div> : "—"}</td>
             </tr>
           ))}</tbody>
-        </table></div>}
+        </table></div></>}
     </>
   )
 }
@@ -660,7 +663,7 @@ function Discussion({ path }) {
 function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
   return (
     <Dialog title={task.title} close={close}>
-      <div className="details">
+      <div className="task-detail-layout"><div className="details detail-main">
         <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} /></div>
         {parent && <div className="card-parent"><GitBranch size={16} /><span>{parent.title}</span></div>}
         {task.description && <p className="detail-description">{task.description}</p>}
@@ -674,7 +677,8 @@ function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}
-        <Discussion key={task.id} path={path + '/tasks/' + task.id} />
+        </div>
+        <div className="details detail-conversation"><Discussion key={task.id} path={path + '/tasks/' + task.id} /></div>
       </div>
     </Dialog>
   )
@@ -683,6 +687,7 @@ function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close
 function Workspace({ project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('board')
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [leafOnly, setLeafOnly] = useState(false)
@@ -777,12 +782,17 @@ function Workspace({ project, user, openHome, openNavigation, onExpired }) {
         {loadError && <div className="load-error"><p role="alert">{loadError}</p><button className="button secondary" onClick={refresh}>다시 시도</button></div>}
         {!data && !loadError && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
         {data && <>
-          <details className="compact-summary"><summary>프로젝트 요약 · 진행률 {data.totals.progress}%</summary><p>{project.description} · 집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p></details>
-          <nav className="view-tabs" aria-label="프로젝트 보기">
+
+          <div className="workspace-navigation"><nav className="view-tabs" aria-label="프로젝트 보기">
             {tabItems.map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
+          <button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
+            {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}프로젝트 요약 · 진행률 {data.totals.progress}%
+          </button>
+          <p id="workspace-summary" hidden={!summaryOpen}>{project.description && project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p>
+          </div>
           {tab === 'board' && <Board tasks={data.tasks} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
           {tab === 'wbs' && <Wbs filters={closedFilter} tasks={visibleTasks} totals={data.totals} info={info} openTask={openTask} />}
@@ -805,22 +815,22 @@ function Workspace({ project, user, openHome, openNavigation, onExpired }) {
 }
 
 function ProjectHome({ openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
+  const [search, setSearch] = useState('')
+  const matches = projects?.filter(project => (project.name + ' ' + project.description).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <main className="main-area">
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
-      <Home size={17} /><strong>홈</strong>
+      <Home size={17} /><h1>프로젝트</h1>
+      <div className="project-actions">{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
     </header>
-    <div className="workspace">
-      <section className="project-heading">
-        <span className="project-emblem tone-1"><FolderOpen size={27} /></span>
-        <div className="project-text"><h1>프로젝트</h1><p>참여할 프로젝트를 선택하세요.</p></div>
-        <div className="project-actions">{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
-      </section>
+    <div className="workspace home-workspace">
+      {!!projects?.length && <div className="home-toolbar"><strong>프로젝트 {matches.length}개</strong><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
+      {!!projects?.length && !matches.length && <Empty icon={Search} title="일치하는 프로젝트가 없습니다." action={<button className="button secondary" onClick={() => setSearch('')}>검색 초기화</button>} />}
       {missingProject && <p className="error home-error" role="alert">프로젝트를 찾을 수 없습니다. 아래 목록에서 선택하세요.</p>}
       {projects?.length === 0 && <Empty icon={FolderOpen} title="등록된 프로젝트가 없습니다." text={openProject ? "새 프로젝트를 만들어 시작하세요." : "프로젝트 관리자에게 멤버 배정을 요청하세요."} />}
       {!projects && !error && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
-      {!!projects?.length && <div className="home-projects">
-        {projects.map((project) => (
+      {!!matches?.length && <div className="home-projects">
+        {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
             <span className="home-project-text"><strong>{project.name}</strong>{project.description && <span>{project.description}</span>}</span>

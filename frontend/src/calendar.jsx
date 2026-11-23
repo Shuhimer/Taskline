@@ -24,7 +24,7 @@ function CalendarBar({ task, start, end, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ rows, info, collapsed, toggle, openTask }) {
+export function WbsCalendar({ modes, rows, info, collapsed, toggle, openTask }) {
   const [range, setRange] = useState([thisYear, thisYear])
   const [draft, setDraft] = useState(range.map(String))
   const [first, last] = range
@@ -52,12 +52,13 @@ export function WbsCalendar({ rows, info, collapsed, toggle, openTask }) {
     setDraft([String(firstYear), String(lastYear)])
   }
   return <section aria-label="WBS 연간 캘린더">
+    <div className="calendar-controls">{modes}
     <form className="calendar-toolbar" onSubmit={e => { e.preventDefault(); apply(Number(draft[0]), Number(draft[1])) }}>
       <label>시작 연도<input type="number" min="1" max="9999" required value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} /></label>
       <label>종료 연도<input type="number" min={Number(draft[0]) || 1} max="9999" required value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} /></label>
       <button className="button secondary">기간 적용</button>
       <button type="button" className="date-link" onClick={() => apply(thisYear, thisYear)}>올해</button>
-    </form>
+    </form></div>
     <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label="월별 일정표" tabIndex={0}>
       <div className="calendar-content" style={{ '--years': yearCount }}>
         <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>

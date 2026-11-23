@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 
 const labels = {
@@ -42,6 +42,11 @@ export function Assistant({ project, changed, openToken, logout }) {
   const [config, setConfig] = useState(null)
   const [message, setMessage] = useState('')
   const [turns, setTurns] = useState([])
+  const historyRef = useRef(null)
+  useEffect(() => {
+    const history = historyRef.current
+    if (history) history.scrollTop = history.scrollHeight
+  }, [turns])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { api('/agent/status').then(setConfig).catch(f => setError(f.message)) }, [])
@@ -61,9 +66,11 @@ export function Assistant({ project, changed, openToken, logout }) {
   return <div className="details">
     <p className="muted">{project?.name || '프로젝트 홈'}{config?.model && ' · ' + config.model}</p>
     {config && !config.enabled && <p role="status">서버의 OPENAI_MODEL을 설정하면 공통 LLM을 사용할 수 있습니다.</p>}
+    {!!turns.length && <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label="대화 내역">
     {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}><strong>{turn.role === 'user' ? '나' : 'AI 도우미'}</strong>
       <p>{turn.content}</p>{turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}
         record={content => setTurns(prev => [...prev, { role: 'assistant', content }])} />)}</section>)}
+    </div>}
     <form onSubmit={submit} className="form">
       <label>요청<textarea required maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)} placeholder="이번 달 마감할 작업을 담당자별로 정리해 줘." /></label>
       <button className="button primary" disabled={!config?.enabled || busy || !message.trim()}>{busy ? '처리 중…' : '보내기'}</button>

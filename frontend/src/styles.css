@@ -449,3 +449,32 @@ dialog::backdrop { background: #131d30a0; }
 .agent-proposal small,.agent-proposal pre { overflow-wrap:anywhere; white-space:pre-wrap; }
 .agent-proposal pre { max-height:12rem; overflow:auto; padding:.5rem; background:#f3f5f9; }
 .agent-proposal button { justify-self:start; }
+
+.workspace-navigation, .home-toolbar, .calendar-controls, .scope-progress {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem;
+}
+.workspace-navigation { border-bottom: 1px solid var(--border); }
+.workspace-navigation .view-tabs { border: 0; min-width: 0; }
+.summary-toggle { display: inline-flex; align-items: center; gap: .2rem; border: 0; padding: .5rem .2rem; background: transparent; color: #53627a; font-size: .83rem; }
+#workspace-summary { flex-basis: 100%; padding-bottom: .5rem; font-size: .85rem; color: #53627a; }
+.agent-history { display: grid; gap: .55rem; max-height: min(46vh,30rem); overflow: auto; overscroll-behavior: contain; }
+
+.project-workspace .view-heading { margin: 1rem 0 .75rem; }
+.home-workspace { padding-top: 1.1rem; }
+.home-toolbar { margin-bottom: .8rem; }
+.scope-progress { justify-content: flex-start; gap: .45rem; color: var(--muted); font-size: .85rem; margin-top: .3rem; }
+.scope-progress .progress { width: 5rem; }
+.scope-progress strong { color: #33425a; }
+.calendar-controls { margin-bottom: .6rem; }
+.calendar-controls .wbs-modes, .calendar-controls .calendar-toolbar { margin: 0; }
+.task-detail-layout { display: grid; gap: 1rem; }
+.detail-main, .detail-conversation { min-width: 0; align-content: start; }
+@media (min-width: 841px) {
+  .kanban { grid-template-columns: repeat(2,minmax(0,1fr)) clamp(10.5rem,14vw,13rem); }
+  .kanban-column { min-height: 12rem; }
+  .member-grid { grid-template-columns: repeat(auto-fill,minmax(17rem,1fr)); }
+  dialog:has(.task-detail-layout) { width: min(58rem,calc(100% - 3rem)); }
+  .task-detail-layout { grid-template-columns: minmax(0,1.12fr) minmax(0,1fr); gap: 1.25rem; }
+  .detail-conversation { border-left: 1px solid var(--border); padding-left: 1.25rem; }
+  .detail-conversation > :first-child { border-top: 0; padding-top: 0; }
+}
