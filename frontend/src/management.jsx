@@ -80,3 +80,46 @@ export function ScheduleForm({ task, path, refresh }) {
     await refresh()
   }}><ScheduleFields task={task} /></SaveForm>
 }
+
+export function TaskRelations({ task, tasks, info, base, editable, refresh, openTask }) {
+  const related = new Set(task.related_ids)
+  const others = tasks.filter(item => item.id !== task.id)
+  const prefix = info.positions.get(task.id).number + '.'
+  const parents = others.filter(item => !info.positions.get(item.id).number.startsWith(prefix) &&
+    !(item.is_leaf && ['doing', 'rejected'].includes(item.status)))
+  const options = others.filter(item => !related.has(item.id))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function update(endpoint, method, body) {
+    setBusy(true)
+    setError('')
+    try { await api(base + endpoint, { method, body }); await refresh() }
+    catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
+  return <details className="relation-panel">
+    <summary>태스크 관계 · 연관 {related.size}개</summary>
+    {editable && <form className="relation-form" onSubmit={e => {
+      e.preventDefault()
+      const parent = new FormData(e.currentTarget).get('parent')
+      update('/parent', 'PUT', { parent_id: parent ? Number(parent) : null })
+    }}>
+      <label>상위 태스크<select aria-label="상위 태스크" key={task.parent_id} name="parent" defaultValue={task.parent_id ?? ''}>
+        <option value="">없음 · 최상위로 이동</option>
+        {parents.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}
+      </select></label><button className="button secondary" disabled={busy}>상위 변경</button>
+    </form>}
+    {others.filter(item => related.has(item.id)).map(item => <div key={item.id} className="member-setting">
+      <button className="date-link" onClick={() => openTask(item.id)}>{item.title}</button>
+      {editable && <button className="date-link" disabled={busy} aria-label={item.title + ' 연결 해제'} onClick={() => update('/related/' + item.id, 'DELETE')}>연결 해제</button>}
+    </div>)}
+    {editable && options.length > 0 && <form className="relation-form" onSubmit={e => {
+      e.preventDefault()
+      update('/related/' + new FormData(e.currentTarget).get('related'), 'PUT')
+    }}>
+      <label>연관 태스크<select aria-label="연관 태스크" name="related" required defaultValue=""><option value="">태스크 선택</option>{options.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}</select></label>
+      <button className="button secondary" disabled={busy}>연결</button>
+    </form>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </details>
+}

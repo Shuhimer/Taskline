@@ -82,3 +82,29 @@ curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
 ```
 
 예제의 프로젝트 ID `1`은 조회한 프로젝트 ID로 바꿉니다. 토큰은 도구의 서버에서 보관하고 브라우저에 배포하는 코드에는 넣지 않습니다.
+
+## WBS와 태스크 관계 API
+
+연간 캘린더의 기본 범위는 올해입니다. 시작·종료 연도로 다년 일정을 조회할 수 있습니다. 상위 변경과 연관 연결은 프로젝트 관리자와 개발자가 수행합니다. 다음 경로는 `/api/projects/{project_id}/tasks/{task_id}` 아래에 있습니다.
+
+| 요청 | 동작 |
+| --- | --- |
+| `PUT /parent` | `{"parent_id":123}`으로 하위 트리 전체 이동. null은 최상위 |
+| `PUT /related/{other_id}` | 같은 프로젝트의 두 태스크를 양방향 연결 |
+| `DELETE /related/{other_id}` | 어느 쪽에서나 연결 해제 |
+
+프로젝트 조회 응답의 각 태스크에 `parent_id`와 `related_ids`가 포함됩니다.
+
+## 공통 LLM과 외부 에이전트
+
+`.env` 또는 API 프로세스 환경에 OpenAI 호환 설정을 지정하고 API를 재시작합니다. `OPENAI_BASE_URL`은 API 루트(예: https://provider.example.com/v1), `OPENAI_MODEL`은 공급자의 모델 ID, `OPENAI_API_KEY`는 서버 전용 키입니다. 키가 필요 없는 사내 모델은 키를 비워둘 수 있습니다. 모델은 Chat Completions의 function calling을 지원해야 합니다. 모델 ID를 비워 두면 AI만 비활성화됩니다. 질문, 대화 이력, 조회한 업무 데이터가 설정한 공급자로 전송됩니다.
+
+`GET /api/agent/status`에서 활성 여부와 모델명을 확인합니다. 웹 세션 또는 개인 Bearer 토큰으로 `POST /api/agent/chat`을 호출합니다.
+
+```json
+{"project_id": 1, "message": "진행 중인 작업과 마감 일정을 요약해 줘", "apply_changes": false}
+```
+
+응답은 `message`, `proposals`(method, path, body), `receipts`(실행한 변경과 HTTP 결과)를 제공합니다. 프로젝트 ID를 생략하면 홈 범위입니다. 후속 대화는 `history`에 user/assistant 메시지를 전달합니다. 기본 모드는 변경을 제안합니다. 외부 에이전트가 `apply_changes: true`를 명시하면 현재 사용자의 권한으로 업무 API 변경을 직접 실행합니다. 동일 요청 내 중복 도구 호출은 재사용합니다. 별도의 채팅 요청은 새로운 실행이므로 POST 결과를 확인한 뒤 재시도하세요.
+
+에이전트는 OpenAPI에서 프로젝트, 권한, 멤버, 작업, 일정, 관계, 댓글, 첨부 도구의 입력 계약을 읽습니다. 파일 전송, 토큰 발급·폐기, 로그아웃은 클라이언트로 넘겨 파일과 자격증명을 모델 응답에서 분리합니다. 가입·로그인은 기존 인증 API를 사용합니다. 외부 에이전트가 도구를 직접 구성할 때는 `/api/openapi.json`과 기존 REST API를 그대로 사용할 수 있습니다.

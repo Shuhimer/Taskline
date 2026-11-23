@@ -90,3 +90,13 @@ END $$;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS public_intake boolean NOT NULL DEFAULT false;
 ALTER TABLE project_members ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'developer'
     CHECK (role IN ('admin', 'developer'));
+
+CREATE TABLE IF NOT EXISTS task_relations (
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    first_id bigint NOT NULL,
+    second_id bigint NOT NULL,
+    PRIMARY KEY (project_id, first_id, second_id),
+    CHECK (first_id < second_id),
+    FOREIGN KEY (project_id, first_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (project_id, second_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
+);

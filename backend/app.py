@@ -76,6 +76,10 @@ class TaskImport(BaseModel):
     tasks: list[ImportTask] = Field(min_length=1, max_length=500)
 
 
+class ParentChange(BaseModel):
+    parent_id: TaskId | None
+
+
 class TaskAction(BaseModel):
     action: Literal["claim", "complete", "release", "reject", "reopen"]
 
@@ -397,7 +401,7 @@ def prepare_parent(db, project_id, parent_id):
         raise HTTPException(409, "진행 중인 작업을 먼저 완료하거나 반납하세요.")
     if parent["status"] == "rejected":
         raise HTTPException(409, "반려된 태스크에는 하위 태스크를 추가할 수 없습니다.")
-    db.execute("UPDATE tasks SET status = 'todo', assignee_id = NULL WHERE id = %s", (parent_id,))
+    db.execute("UPDATE tasks SET status = 'todo', assignee_id = NULL, started_at=NULL, ended_at=NULL WHERE id = %s", (parent_id,))
 
 
 def insert_task(db, project_id, parent_id, data):
@@ -461,6 +465,12 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
             WHERE t.project_id = %s ORDER BY t.id""",
             (project_id,),
         ).fetchall()
+        links = defaultdict(list)
+        for edge in db.execute("SELECT first_id, second_id FROM task_relations WHERE project_id=%s ORDER BY first_id, second_id", (project_id,)):
+            links[edge["first_id"]].append(edge["second_id"])
+            links[edge["second_id"]].append(edge["first_id"])
+        for task in tasks:
+            task["related_ids"] = links[task["id"]]
         members = db.execute("""SELECT u.id, u.name, m.role FROM users u JOIN project_members m ON m.user_id=u.id
                                 WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
 
@@ -517,11 +527,58 @@ def import_tasks(project_id: TaskId, data: TaskImport, user: User):
     return {"count": len(ids), "ids": ids}
 
 
+def require_task_editor(db, project_id, user):
+    if get_project(db, project_id, user, lock=True)["role"] == "guest":
+        raise HTTPException(403, "프로젝트 개발자 권한이 필요합니다.")
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/parent", status_code=204)
+def move_task(project_id: TaskId, task_id: TaskId, data: ParentChange, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        get_task(db, project_id, task_id)
+        if data.parent_id is not None:
+            cycle = db.execute("""WITH RECURSIVE ancestors AS (
+                    SELECT id, parent_id FROM tasks WHERE project_id=%s AND id=%s
+                    UNION ALL
+                    SELECT t.id, t.parent_id FROM tasks t JOIN ancestors a ON t.id=a.parent_id
+                ) SELECT 1 FROM ancestors WHERE id=%s""", (project_id, data.parent_id, task_id)).fetchone()
+            if cycle:
+                raise HTTPException(409, "자신이나 하위 태스크로 이동할 수 없습니다.")
+        prepare_parent(db, project_id, data.parent_id)
+        old_parent = db.execute("SELECT parent_id FROM tasks WHERE id=%s", (task_id,)).fetchone()["parent_id"]
+        db.execute("UPDATE tasks SET parent_id=%s WHERE id=%s", (data.parent_id, task_id))
+        if old_parent and not has_children(db, project_id, old_parent):
+            db.execute("UPDATE tasks SET started_at=NULL, ended_at=NULL WHERE id=%s", (old_parent,))
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/related/{other_id}", status_code=204)
+def link_tasks(project_id: TaskId, task_id: TaskId, other_id: TaskId, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        get_task(db, project_id, task_id)
+        get_task(db, project_id, other_id)
+        if task_id == other_id:
+            raise HTTPException(422, "다른 태스크를 선택하세요.")
+        first, second = sorted((task_id, other_id))
+        db.execute("INSERT INTO task_relations VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (project_id, first, second))
+
+
+@app.delete("/api/projects/{project_id}/tasks/{task_id}/related/{other_id}", status_code=204)
+def unlink_tasks(project_id: TaskId, task_id: TaskId, other_id: TaskId, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        get_task(db, project_id, task_id)
+        get_task(db, project_id, other_id)
+        first, second = sorted((task_id, other_id))
+        db.execute("DELETE FROM task_relations WHERE project_id=%s AND first_id=%s AND second_id=%s",
+                   (project_id, first, second))
+
+
 @app.put("/api/projects/{project_id}/tasks/{task_id}/schedule")
 def schedule_task(project_id: TaskId, task_id: TaskId, data: TaskSchedule, user: User):
     with connect() as db:
-        if get_project(db, project_id, user, lock=True)["role"] == "guest":
-            raise HTTPException(403, "프로젝트 개발자 권한이 필요합니다.")
+        require_task_editor(db, project_id, user)
         get_task(db, project_id, task_id)
         return db.execute(
             "UPDATE tasks SET planned_start = %s, due_date = %s WHERE id = %s RETURNING planned_start, due_date",
@@ -532,8 +589,7 @@ def schedule_task(project_id: TaskId, task_id: TaskId, data: TaskSchedule, user:
 @app.patch("/api/projects/{project_id}/tasks/{task_id}")
 def change_task(project_id: TaskId, task_id: TaskId, data: TaskAction, user: User):
     with connect() as db:
-        if get_project(db, project_id, user, lock=True)["role"] == "guest":
-            raise HTTPException(403, "프로젝트 개발자 권한이 필요합니다.")
+        require_task_editor(db, project_id, user)
         task = get_task(db, project_id, task_id)
         if has_children(db, project_id, task_id):
             raise HTTPException(409, "최하위 태스크에서만 작업 상태를 바꿀 수 있습니다.")
@@ -644,3 +700,19 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
             "Cache-Control": "private, no-store",
         },
     )
+
+
+if __package__:
+    from . import agent
+else:
+    import agent
+
+
+@app.get("/api/agent/status")
+def agent_status(user: User):
+    return agent.status()
+
+
+@app.post("/api/agent/chat")
+async def agent_chat(request: Request, data: agent.Chat, user: User):
+    return await agent.run_chat(request, data, user)

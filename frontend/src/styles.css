@@ -415,8 +415,37 @@ dialog::backdrop { background: #131d30a0; }
   .topbar .project-actions { justify-content: flex-end; }
   .wbs-table td:nth-child(6) { grid-column: span 2; }
 }
-.timeline-toggle { margin: .6rem 0; width: fit-content; }
-.timeline-col { min-width: 12rem; }
-.timeline-col small { display: block; font-weight: 400; }
-.timeline-track { height: .8rem; position: relative; background: repeating-linear-gradient(90deg,#f1f3f8 0 24%,#e2e7ef 24% 25%); border-radius: .3rem; }
-.timeline-track i { position: absolute; top: 2px; bottom: 2px; background: #547799; border-radius: .25rem; }
+.wbs-modes, .calendar-toolbar, .relation-form { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; margin:.7rem 0; }
+.wbs-modes button[aria-pressed=true] { background:#26364f; color:white; }
+.calendar-toolbar label { display:flex; gap:.4rem; align-items:center; font-size:.85rem; color:#45516a; }
+.calendar-toolbar input, .relation-form select { border:1px solid var(--border); border-radius:.4rem; padding:.4rem; background:white; color:inherit; }
+.calendar-toolbar input { width:5rem; }
+.calendar-scroll { overflow:auto; border:1px solid var(--border); border-radius:.7rem; background:white; }
+.calendar-content { --label:clamp(10rem,17vw,15rem); min-width:calc(var(--label) + var(--years) * 30rem); }
+.cal-row { display:grid; grid-template-columns:var(--label) 1fr; border-bottom:1px solid var(--border); }
+.cal-row:last-child { border:0; }
+.cal-label { position:sticky; left:0; z-index:1; background:white; border-right:1px solid var(--border); padding:.45rem .6rem; display:flex; align-items:center; }
+.cal-head,.cal-years { background:#f1f4f8; }
+.cal-title { background:none; border:0; color:#27354c; font-weight:650; text-align:left; overflow-wrap:anywhere; }
+.cal-title small { display:block; color:#596780; font-size:.72rem; font-weight:500; }
+.cal-years { display:grid; grid-template-columns:repeat(var(--years),1fr); text-align:center; color:#33435c; }
+.cal-years strong { display:block; padding:.4rem; border-bottom:1px solid var(--border); }
+.cal-months { display:grid; grid-template-columns:repeat(12,1fr); font-size:.76rem; }
+.cal-months span { padding:.3rem 0; border-right:1px solid var(--border); }
+.cal-track { position:relative; display:flex; align-items:center; background:linear-gradient(to left,#e1e6ee 1px,transparent 1px); background-size:calc(100% / (12 * var(--years))) 100%; }
+.cal-bar { position:absolute; height:1rem; border:0; border-radius:.3rem; min-width:2px; background:#527493; }
+.cal-bar.doing { background:#a04c30; }
+.cal-bar.done { background:#34745b; }
+.cal-note { margin-left:.5rem; color:#65728a; }
+.relation-panel { padding:.6rem 0; border-block:1px solid var(--border); }
+.relation-panel summary { cursor:pointer; font-weight:650; }
+.relation-form { align-items:flex-end; }
+.relation-form label { flex:1; min-width:0; display:grid; gap:.25rem; font-size:.88rem; }
+.relation-form select { min-width:0; max-width:100%; }
+.agent-turn { padding:.7rem .85rem; border:1px solid var(--border); border-radius:.65rem; }
+.agent-turn.user { background:#f5f7fa; }
+.agent-turn p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.agent-proposal { display:grid; gap:.4rem; margin-top:.6rem; }
+.agent-proposal small,.agent-proposal pre { overflow-wrap:anywhere; white-space:pre-wrap; }
+.agent-proposal pre { max-height:12rem; overflow:auto; padding:.5rem; background:#f3f5f9; }
+.agent-proposal button { justify-self:start; }
