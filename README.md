@@ -105,6 +105,8 @@ curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
 {"project_id": 1, "message": "진행 중인 작업과 마감 일정을 요약해 줘", "apply_changes": false}
 ```
 
+오른쪽 대화 패널은 프로젝트 화면과 함께 열립니다. 모델은 `ask_user` 도구로 필요한 정보를 질문할 수 있습니다. 응답의 `question`에는 질문과 선택지가, `tools`에는 실행된 도구명과 HTTP 상태가 담깁니다. API 클라이언트는 원래 요청과 질문을 `history`에 포함하고 다음 `message`에 답변을 보내 대화를 이어갑니다.
+
 응답은 `message`, `proposals`(method, path, body), `receipts`(실행한 변경과 HTTP 결과)를 제공합니다. 프로젝트 ID를 생략하면 홈 범위입니다. 후속 대화는 `history`에 user/assistant 메시지를 전달합니다. 기본 모드는 변경을 제안합니다. 외부 에이전트가 `apply_changes: true`를 명시하면 현재 사용자의 권한으로 업무 API 변경을 직접 실행합니다. 동일 요청 내 중복 도구 호출은 재사용합니다. 별도의 채팅 요청은 새로운 실행이므로 POST 결과를 확인한 뒤 재시도하세요.
 
 에이전트는 OpenAPI에서 프로젝트, 권한, 멤버, 작업, 일정, 관계, 댓글, 첨부 도구의 입력 계약을 읽습니다. 파일 전송, 토큰 발급·폐기, 로그아웃은 클라이언트로 넘겨 파일과 자격증명을 모델 응답에서 분리합니다. 가입·로그인은 기존 인증 API를 사용합니다. 외부 에이전트가 도구를 직접 구성할 때는 `/api/openapi.json`과 기존 REST API를 그대로 사용할 수 있습니다.

@@ -684,7 +684,7 @@ function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close
 }
 
 function AgentButton({ openAgent }) {
-  return <button className="button agent-launch" aria-haspopup="dialog" onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
+  return <button className="button agent-launch" aria-controls="task-agent-panel" onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
 }
 
 function Workspace({ openAgent, project, user, openHome, openNavigation, onExpired }) {
@@ -920,7 +920,7 @@ function SignedIn({ user, onExpired }) {
   const [active, setActive] = useState(projectFromLocation)
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [agentOpen, setAgentOpen] = useState(false)
+  const [agentOpen, setAgentOpen] = useState(null)
   const [tokenOpen, setTokenOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
@@ -987,7 +987,7 @@ function SignedIn({ user, onExpired }) {
   }
 
   return (
-    <div className="app-shell">
+    <div className={'app-shell' + (agentOpen ? ' with-agent' : '')}>
       <Sidebar projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
@@ -998,7 +998,9 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title="생성 권한 관리" close={() => setPermissions(false)}><CreationSettings /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen && <Dialog title="AI 에이전트" close={() => setAgentOpen(false)}><Assistant project={project} logout={logout} openToken={() => { setAgentOpen(false); openToken() }} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></Dialog>}
+      {agentOpen !== null && <Assistant key={'agent-' + (project?.id ?? 'home')} project={project} visible={agentOpen}
+        close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
+        logout={logout} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )
