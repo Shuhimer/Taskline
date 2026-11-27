@@ -367,7 +367,7 @@ def create_project(data: ProjectInput, user: User):
 
 def get_project(db, project_id, user, *, lock=False):
     db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
-    query = "SELECT id, name, description, owner_id, public_intake FROM projects WHERE id=%s"
+    query = "SELECT id, name, description, owner_id, public_intake, roster_enabled FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
     member = db.execute("SELECT role FROM project_members WHERE project_id=%s AND user_id=%s",
                         (project_id, user["id"])).fetchone()
@@ -1046,3 +1046,53 @@ def team_availability(project_id: TaskId, day: date, user: User):
         return db.execute("""SELECT u.id,u.name,coalesce(a.capacity,%s) AS capacity FROM project_members m
                 JOIN users u ON u.id=m.user_id LEFT JOIN availability a ON a.user_id=u.id AND a.day=%s
                 WHERE m.project_id=%s ORDER BY u.name,u.id""",(100 if day.weekday()<5 else 0,day,project_id)).fetchall()
+
+
+class RosterFeature(BaseModel):
+    roster_enabled: bool
+
+
+@app.put("/api/projects/{project_id}/features", status_code=204)
+def set_project_features(project_id: TaskId, data: RosterFeature, user: User):
+    with connect() as db:
+        require_manager(db, project_id, user)
+        db.execute("UPDATE projects SET roster_enabled=%s WHERE id=%s", (data.roster_enabled, project_id))
+
+
+def roster_project(db, project_id, user):
+    project = get_project(db, project_id, user)
+    if not project["roster_enabled"]:
+        raise HTTPException(404, "이 프로젝트의 근무표가 비활성화되어 있습니다.")
+    return project
+
+
+@app.get("/api/projects/{project_id}/roster")
+def monthly_roster(project_id: TaskId, month: date, user: User):
+    with connect() as db:
+        roster_project(db, project_id, user)
+        return db.execute("""SELECT a.user_id,a.day,a.capacity FROM availability a
+            JOIN project_members m ON m.user_id=a.user_id AND m.project_id=%s
+            WHERE a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
+            (project_id, month.replace(day=1), month.replace(day=1))).fetchall()
+
+
+class RosterRange(BaseModel):
+    user_id: TaskId
+    start: date
+    end: date
+    capacity: int = Field(ge=0, le=100)
+
+
+@app.put("/api/projects/{project_id}/roster", status_code=204)
+def update_roster(project_id: TaskId, data: RosterRange, user: User):
+    if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
+        raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
+    with connect() as db:
+        project = roster_project(db, project_id, user)
+        if project["role"] != "admin" and (project["role"] == "guest" or data.user_id != user["id"]):
+            raise HTTPException(403, "다른 멤버의 근무표는 관리자만 수정할 수 있습니다.")
+        project_member(db, project_id, data.user_id)
+        db.execute("""INSERT INTO availability(user_id,day,capacity)
+            SELECT %s,%s::date+n,%s FROM generate_series(0,%s::date-%s::date) AS n
+            ON CONFLICT(user_id,day) DO UPDATE SET capacity=excluded.capacity""",
+            (data.user_id, data.start, data.capacity, data.end, data.start))

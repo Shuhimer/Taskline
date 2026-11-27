@@ -1,0 +1,123 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { api } from './api'
+
+const presets = [{value:100, label:'근무'}, {value:50, label:'반일'}, {value:0, label:'휴무'}]
+const weekday = '일월화수목금토'
+const iso = date => date.toLocaleDateString('sv-SE')
+const monthAt = offset => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth() + offset, 1)
+}
+
+function MonthGrid({offset, navigate, editable, capacity, members, project, user, path, notify}) {
+  const month = monthAt(offset)
+  const first = iso(month)
+  const days = Array.from({length:new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()},
+    (_,i) => new Date(month.getFullYear(), month.getMonth(), i+1))
+  const today = iso(new Date())
+  const title = month.toLocaleDateString('ko-KR', {year:'numeric',month:'long'})
+  const [saved, setSaved] = useState(null)
+  const [error, setError] = useState('')
+  const [revision,setRevision] = useState(0)
+  const [busy,setBusy] = useState(false)
+  const [selection,setSelection] = useState(null)
+  const pending = useRef(false)
+  useEffect(() => {
+    let current = true
+    setError('')
+    api(path+'/roster?month='+first).then(rows=>{
+      if (current) setSaved(new Map(rows.map(row=>[row.user_id+'/'+row.day,row.capacity])))
+    }).catch(e=>{if(current)setError(e.message)})
+    return () => {current=false}
+  },[path,first,revision])
+  useEffect(()=>{
+    const cancel=()=>setSelection(null)
+    window.addEventListener('pointerup',cancel)
+    window.addEventListener('pointercancel',cancel)
+    window.addEventListener('blur',cancel)
+    return ()=>{
+      window.removeEventListener('pointerup',cancel)
+      window.removeEventListener('pointercancel',cancel)
+      window.removeEventListener('blur',cancel)
+    }
+  },[])
+
+  async function apply(memberId, from, to, value) {
+    if(pending.current) return
+    pending.current=true
+    setBusy(true)
+    setError('')
+    const [start,end]=[from,to].sort()
+    try {
+      await api(path+'/roster',{method:'PUT',body:{user_id:memberId,start,end,capacity:value}})
+      setSaved(previous=>{
+        const next=new Map(previous)
+        for(const date of days) {
+          const day=iso(date)
+          if(day>=start && day<=end) next.set(memberId+'/'+day,value)
+        }
+        return next
+      })
+      notify(start+(start===end?'':' ~ '+end)+' 일정을 저장했습니다.')
+    } catch(e){setError(e.message)}
+    finally {pending.current=false;setBusy(false)}
+  }
+  const [selectionStart, selectionEnd] = selection ? [selection.from,selection.to].sort() : []
+  function attrs(date) {
+    const day=date.getDay()
+    return {'data-weekend':day===6?'sat':day===0?'sun':undefined,'data-today':iso(date)===today || undefined}
+  }
+  return <section className="roster-month" aria-label={title+' 근무표'}>
+    <header><h3>{title}</h3><div>
+      <button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={18}/></button>
+      <button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={18}/></button>
+    </div></header>
+    {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>다시 조회</button></p>}
+    {saved ? <div className="roster-scroll"><table className="roster-grid">
+      <thead><tr><th scope="col">멤버</th>{days.map(date=><th key={date.getDate()} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
+        {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
+      <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small></th>
+        {days.map(date=>{
+          const day=iso(date)
+          const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
+          const text=presets.find(p=>p.value===value)?.label ?? value+'%'
+          const label=member.name+' '+day+' '+text
+          const edit=editable && (project.role==='admin' || user.id===member.id)
+          const selected=selection?.id===member.id && day>=selectionStart && day<=selectionEnd
+          return <td key={day} {...attrs(date)} data-selected={selected || undefined} data-capacity={value}>
+            {edit ? <button type="button" disabled={busy} aria-label={label} title={label}
+              onPointerDown={e=>{if(e.button===0)setSelection({id:member.id,from:day,to:day})}}
+              onPointerEnter={()=>setSelection(s=>s?.id===member.id?{...s,to:day}:s)}
+              onPointerUp={()=>{if(selection?.id===member.id)apply(member.id,selection.from,day,capacity)}}
+              onClick={e=>{if(e.detail===0)apply(member.id,day,day,capacity)}}
+              onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-roster-capacity'))e.preventDefault()}}
+              onDrop={e=>{e.preventDefault();const raw=e.dataTransfer.getData('application/x-roster-capacity')
+                if(presets.some(p=>String(p.value)===raw))apply(member.id,day,day,Number(raw))}}>
+              {text}</button> : <span title={label}>{text}</span>}
+          </td>
+        })}</tr>)}</tbody>
+    </table></div> : !error && <p role="status">근무표를 불러오는 중입니다.</p>}
+  </section>
+}
+
+export function Roster({path,members,project,user}) {
+  const [edit,setEdit]=useState(false)
+  const [left,setLeft]=useState(0)
+  const [right,setRight]=useState(1)
+  const [capacity,setCapacity]=useState(100)
+  const [notice,setNotice]=useState('')
+  const changeMode=value=>{setEdit(value);setNotice('')}
+  const props={path,members,project,user,capacity,notify:setNotice}
+  return <div className="roster">
+    <header className="roster-heading"><div><h2>근무표</h2><p>멤버 {members.length}명 · 개인별 일정은 참여 프로젝트에 공통으로 반영됩니다.</p></div>
+      <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>조회 모드</button>
+      {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
+    {edit && <div className="roster-tools"><div>{presets.map(p=><button key={p.value} draggable className="button secondary" aria-pressed={capacity===p.value}
+      onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label} {p.value}%</button>)}</div>
+      <p>근무 유형을 선택한 뒤 한 멤버의 날짜 범위를 드래그하거나, 유형을 날짜 칸에 끌어 놓으세요.</p></div>}
+    <MonthGrid key={'a'+left+edit} offset={left} navigate={setLeft} editable={edit} {...props}/>
+    {!edit && <MonthGrid key={'b'+right} offset={right} navigate={setRight} editable={false} {...props}/>}
+    {notice && <p role="status">{notice}</p>}
+  </div>
+}

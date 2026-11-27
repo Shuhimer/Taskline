@@ -126,7 +126,7 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label="프로젝트 설정 항목" className="settings-navigation">
-      {[['general','기본 정보'],['members','멤버 및 권한']].map(([id,label]) =>
+      {[['general','기본 정보'],['members','멤버 및 권한'],['features','기능관리']].map(([id,label]) =>
         <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
@@ -170,6 +170,13 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
         </div>}</td>
       </tr>)}</tbody>
     </table>
+    </section>
+    <section hidden={section !== 'features'} className="roster-feature">
+      <h3>프로젝트 기능</h3>
+      <SaveForm button="기능 설정 저장" submit={v => request('/features', 'PUT', {roster_enabled: v.roster === 'on'})}>
+        <label><input type="checkbox" name="roster" defaultChecked={project.roster_enabled}/> 근무표 활성화</label>
+        <small>프로젝트 마지막 탭에서 멤버별 월간 근무 일정을 확인하고 입력합니다.</small>
+      </SaveForm>
     </section>
     <footer className="project-settings-footer">
       {section === 'general' && <>

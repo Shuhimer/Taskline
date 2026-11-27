@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client'
 import {
   ArrowDown, BarChart3, Check, CheckCircle2, ChevronDown, ChevronRight, Circle,
   CircleHelp, ClipboardList, Clock3, Folder, FolderOpen, GitBranch, Layers3, MessageSquare, Paperclip, Ban, Menu,
-  GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
+  CalendarDays, GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
 import { api, readImport } from './api'
 import { Availability, Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
+import { Roster } from './roster'
 import { WbsCalendar } from './calendar'
 import { SaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
 import './styles.css'
@@ -695,7 +696,7 @@ function AgentButton({ openAgent, expanded }) {
 
 function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [tab, setTab] = useState('wbs')
+  const [selectedTab, setTab] = useState('wbs')
   const [tagIds,setTagIds] = useState([])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
@@ -769,6 +770,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
     setLeafOnly(!!status)
     setTab('tasks')
   }
+  const tab = selectedTab === 'roster' && !data?.project.roster_enabled ? 'wbs' : selectedTab
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
   const matches = tagMatches(data?.tasks ?? [],selectedTags)
@@ -804,22 +806,23 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
         {data && <>
 
           <div className="workspace-navigation"><nav className="view-tabs" aria-label="프로젝트 보기">
-            {tabItems.map(({ id, label, icon: Icon }) => (
+            {(data.project.roster_enabled ? [...tabItems, {id:'roster',label:'근무표',icon:CalendarDays}] : tabItems).map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          {tab !== 'wbs' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
+          {tab !== 'roster' && tab !== 'wbs' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}프로젝트 요약 · 진행률 {data.totals.progress}%
           </button>
           <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p></>}
           </div>
-          {tab !== 'insight' && tab !== 'wbs' && <TagFilters tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
+          {tab !== 'roster' && tab !== 'insight' && tab !== 'wbs' && <TagFilters tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
           {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
+          {tab === 'roster' && <Roster path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}

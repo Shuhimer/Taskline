@@ -55,7 +55,7 @@ def catalog(app, user, project_id, role):
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
             if role and role != "admin" and name in ("project_access", "assign_member", "remove_member", "member_role",
-                                                        "project_settings", "create_tag", "rename_tag", "delete_project_tag",
+                                                        "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
                                                         "transfer_owner", "reassign_task", "delete_task"):
                 continue
             if role == "guest" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):

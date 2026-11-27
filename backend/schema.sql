@@ -201,3 +201,5 @@ CREATE OR REPLACE TRIGGER audit_links AFTER INSERT OR DELETE ON task_relations F
 CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT OR UPDATE ON task_comments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('comment');
 CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT OR UPDATE ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;

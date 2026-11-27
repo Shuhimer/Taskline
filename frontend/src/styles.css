@@ -637,3 +637,33 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
 @media(max-width:699px) {
  .creation-grant {grid-template-columns:1fr}
 }
+
+.roster {display:grid;gap:1rem;margin:1.1rem 0}
+.roster-heading,.roster-month header,.roster-tools {display:flex;align-items:center;justify-content:space-between;gap:.8rem;flex-wrap:wrap}
+.roster-heading h2,.roster-month h3 {margin:0}
+.roster-heading p,.roster-tools p {margin:.3rem 0;color:#526078;font-size:.85rem}
+.roster-month {min-width:0;background:white;border:1px solid var(--border);border-radius:.75rem;overflow:hidden}
+.roster-month header,.roster-tools {padding:.65rem 1rem}
+.roster-month h3 {font-size:1rem}
+.roster-tools {background:#f1f5fa;border-radius:.55rem}
+.roster-tools > div {display:flex;gap:.45rem}
+.roster-tools button[aria-pressed=true] {background:#26364f;color:white}
+.roster-feature .settings-form label {display:flex;gap:.5rem;align-items:center}
+.roster-feature input {width:auto}
+.roster-scroll {overflow-x:auto}
+table.roster-grid {width:100%;min-width:57rem;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+.roster-grid :is(th,td) {text-align:center;padding:.45rem 0;border-top:1px solid var(--border);border-bottom:0;border-right:1px solid #e4e9ef;font-size:.75rem}
+.roster-grid tr > th:first-child {width:7.6rem;text-align:left;padding-left:.65rem;position:sticky;left:0;z-index:1;background:#f8fafc;overflow-wrap:anywhere}
+.roster-grid small {display:block;font-size:.65rem;color:inherit}
+.roster-grid td {height:2.5rem;color:#345b53;background:#f7faf9}
+.roster-grid [data-weekend=sat] {background:#edf3fc;color:#345b94}
+.roster-grid [data-weekend=sun] {background:#fff0ed;color:#95483f}
+.roster-grid td[data-capacity="50"] {color:#744ca4}
+.roster-grid td button {border:0;background:transparent;color:inherit;font:inherit;width:100%;min-height:2rem;padding:0;user-select:none;touch-action:none}
+.roster-grid td:has(button) {padding:0}
+.roster-grid [data-selected=true] {background:#c5d9fa}
+.roster-grid [data-today=true] {font-weight:800;box-shadow:inset 2px 0 #c33235,inset -2px 0 #c33235}
+.roster-grid thead [data-today=true] {border-top:2px solid #c33235}
+.roster-grid tbody tr:last-child [data-today=true] {border-bottom:2px solid #c33235}
+
+.roster .button[aria-pressed=true], .roster .button[aria-pressed=true]:hover {background:#26364f;color:white;border-color:#26364f}
