@@ -50,12 +50,20 @@ export function CreationSettings() {
   </div>
 }
 
-export function MemberSettings({ user, path, project, members, refresh }) {
+export function MemberSettings({ tags, user, path, project, members, refresh }) {
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="details">
-    <SaveForm button="공개 범위 저장" submit={v => request('/access', 'PUT', { public_intake: v.public_intake === 'true' })}>
+    <SaveForm button="프로젝트 정보 저장" submit={v => request('/settings', 'PUT', {...v, public_intake:v.public_intake==='true'})}>
+      <label>프로젝트 이름<input name="name" required maxLength={120} defaultValue={project.name}/></label>
+      <label>설명<textarea name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect value={project.public_intake} />
     </SaveForm>
+    <h3>프로젝트 태그</h3>
+    <SaveForm button="태그 추가" submit={v=>request('/tags','POST',v)}><label>새 태그 이름<input name="name" required maxLength={50}/></label></SaveForm>
+    {tags.map(tag=><details key={tag.id}><summary>{tag.name}</summary>
+      <SaveForm button="태그 이름 저장" submit={v=>request('/tags/'+tag.id,'PUT',v)}><input aria-label="태그 이름" name="name" required maxLength={50} defaultValue={tag.name}/></SaveForm>
+      <SaveForm button="태그 삭제" submit={async()=>{if(!window.confirm('연결된 작업에서도 이 태그를 해제하고 삭제할까요?')) throw new Error('삭제를 취소했습니다.'); await request('/tags/'+tag.id,'DELETE')}}/>
+    </details>)}
     <SaveForm button="멤버 배정 · 권한 변경" submit={v => request('/members', 'POST', v)}>
       <label>가입한 계정 이메일<input type="email" name="email" required /></label>
       <label>프로젝트 역할<select name="role"><option value="developer">개발자</option><option value="admin">프로젝트 관리자</option></select></label>

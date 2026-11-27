@@ -311,6 +311,28 @@ def projects(user: User):
             ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["is_admin"], user["id"])).fetchall()
 
 
+@app.put("/api/projects/{project_id}/settings", status_code=204)
+def project_settings(project_id: TaskId, data: ProjectInput, user: User):
+    with connect() as db:
+        require_manager(db, project_id, user)
+        db.execute("UPDATE projects SET name=%s, description=%s, public_intake=%s WHERE id=%s",
+                   (data.name, data.description, data.public_intake, project_id))
+
+
+class TaskText(BaseModel):
+    title: Name
+    description: Description
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/text", status_code=204)
+def edit_task_text(project_id: TaskId, task_id: TaskId, data: TaskText, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        get_task(db, project_id, task_id)
+        db.execute("UPDATE tasks SET title=%s, description=%s WHERE id=%s",
+                   (data.title, data.description, task_id))
+
+
 @app.post("/api/projects", status_code=201)
 def create_project(data: ProjectInput, user: User):
     if not (user["is_admin"] or user["can_create"]):
@@ -660,7 +682,7 @@ def task_discussion(project_id: TaskId, task_id: TaskId, user: User):
             (task_id,),
         ).fetchall()
         attachments = db.execute(
-            """SELECT a.id, a.filename, a.size_bytes, a.created_at, u.name AS uploader_name
+            """SELECT a.id, a.uploaded_by, a.filename, a.size_bytes, a.created_at, u.name AS uploader_name
             FROM task_attachments a JOIN users u ON u.id = a.uploaded_by
             WHERE a.task_id = %s ORDER BY a.id""",
             (task_id,),
@@ -680,16 +702,44 @@ def add_comment(project_id: TaskId, task_id: TaskId, comment: CommentInput, user
         ).fetchone()
 
 
-@app.post("/api/projects/{project_id}/tasks/{task_id}/attachments", status_code=201)
-def add_attachment(
-    project_id: TaskId, task_id: TaskId, user: User, file: Annotated[UploadFile, File()],
-):
+@app.put("/api/projects/{project_id}/tasks/{task_id}/comments/{comment_id}", status_code=204)
+def edit_comment(project_id: TaskId, task_id: TaskId, comment_id: TaskId, data: CommentInput, user: User):
+    with connect() as db:
+        get_project(db, project_id, user)
+        get_task(db, project_id, task_id)
+        if not db.execute("UPDATE task_comments SET body=%s WHERE id=%s AND task_id=%s AND author_id=%s",
+                          (data.body, comment_id, task_id, user["id"])).rowcount:
+            raise HTTPException(404, "수정 가능한 댓글을 찾을 수 없습니다.")
+
+
+def read_attachment(file):
     filename = re.split(r"[/\\]", file.filename or "")[-1].strip()
     if not filename or len(filename) > 255 or any(ord(char) < 32 for char in filename):
         raise HTTPException(422, "첨부파일 이름을 확인하세요.")
     content = file.file.read(MAX_ATTACHMENT + 1)
     if not content or len(content) > MAX_ATTACHMENT:
         raise HTTPException(422, "첨부파일은 1바이트 이상 10MB 이하여야 합니다.")
+    return filename, content
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}", status_code=204)
+def replace_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User,
+                       file: Annotated[UploadFile, File()]):
+    filename, content = read_attachment(file)
+    with connect() as db:
+        get_project(db, project_id, user)
+        get_task(db, project_id, task_id)
+        if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s
+                            WHERE id=%s AND task_id=%s AND uploaded_by=%s""",
+                          (filename, len(content), content, attachment_id, task_id, user["id"])).rowcount:
+            raise HTTPException(404, "교체 가능한 첨부를 찾을 수 없습니다.")
+
+
+@app.post("/api/projects/{project_id}/tasks/{task_id}/attachments", status_code=201)
+def add_attachment(
+    project_id: TaskId, task_id: TaskId, user: User, file: Annotated[UploadFile, File()],
+):
+    filename, content = read_attachment(file)
     with connect() as db:
         get_project(db, project_id, user)
         get_task(db, project_id, task_id)
@@ -801,9 +851,29 @@ def order_task(project_id: TaskId, task_id: TaskId, data: OrderInput, user: User
 @app.post("/api/projects/{project_id}/tags")
 def create_tag(project_id: TaskId, data: TagInput, user: User):
     with connect() as db:
-        require_task_editor(db,project_id,user)
+        require_manager(db,project_id,user)
         return db.execute("""INSERT INTO project_tags(project_id,name) VALUES(%s,%s) ON CONFLICT(project_id,name)
                           DO UPDATE SET name=excluded.name RETURNING id,name""",(project_id,data.name)).fetchone()
+
+
+@app.put("/api/projects/{project_id}/tags/{tag_id}", status_code=204)
+def rename_tag(project_id: TaskId, tag_id: TaskId, data: TagInput, user: User):
+    with connect() as db:
+        require_manager(db, project_id, user)
+        try:
+            result = db.execute("UPDATE project_tags SET name=%s WHERE project_id=%s AND id=%s",
+                                (data.name, project_id, tag_id))
+        except UniqueViolation:
+            raise HTTPException(409, "이미 사용 중인 태그 이름입니다.") from None
+        if not result.rowcount:
+            raise HTTPException(404, "태그를 찾을 수 없습니다.")
+
+
+@app.delete("/api/projects/{project_id}/tags/{tag_id}", status_code=204)
+def delete_project_tag(project_id: TaskId, tag_id: TaskId, user: User):
+    with connect() as db:
+        require_manager(db, project_id, user)
+        db.execute("DELETE FROM project_tags WHERE project_id=%s AND id=%s", (project_id, tag_id))
 
 
 @app.put("/api/projects/{project_id}/tasks/{task_id}/tags/{tag_id}", status_code=204)
@@ -872,12 +942,13 @@ def member_role(project_id: TaskId, member_id: TaskId, data: RoleInput, user: Us
 
 
 @app.get("/api/projects/{project_id}/history")
-def project_history(project_id: TaskId, user: User, task_id: TaskId | None=None, before: TaskId | None=None):
+def project_history(project_id: TaskId, user: User, task_id: TaskId | None=None, before: TaskId | None=None,
+                    limit: Annotated[int, Field(ge=1, le=100)] = 100):
     with connect() as db:
         get_project(db,project_id,user)
         return db.execute("""SELECT h.*,u.name AS actor FROM task_history h LEFT JOIN users u ON u.id=h.actor_id
                 WHERE project_id=%s AND (%s::bigint IS NULL OR task_id=%s) AND (%s::bigint IS NULL OR h.id<%s)
-                ORDER BY h.id DESC LIMIT 100""",(project_id,task_id,task_id,before,before)).fetchall()
+                ORDER BY h.id DESC LIMIT %s""",(project_id,task_id,task_id,before,before,limit)).fetchall()
 
 
 @app.get("/api/projects/{project_id}/trend")
@@ -896,6 +967,11 @@ def completion_trend(project_id: TaskId, user: User):
 def admin_dashboard(user: User):
     if not user["is_admin"]:
         raise HTTPException(403,"전체 관리자 권한이 필요합니다.")
+    return dashboard(user)
+
+
+@app.get("/api/dashboard")
+def dashboard(user: User):
     with connect() as db:
         return db.execute("""WITH leaves AS (SELECT t.* FROM tasks t WHERE NOT EXISTS
                         (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id))
@@ -903,7 +979,9 @@ def admin_dashboard(user: User):
             count(t.id) FILTER(WHERE status='doing') AS doing,
             count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date<current_date) AS overdue,
             count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date BETWEEN current_date AND current_date+7) AS soon
-            FROM projects p LEFT JOIN leaves t ON t.project_id=p.id GROUP BY p.id ORDER BY overdue DESC,soon DESC,p.name""").fetchall()
+            FROM projects p LEFT JOIN leaves t ON t.project_id=p.id
+            WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
+            GROUP BY p.id ORDER BY overdue DESC,soon DESC,p.name""", (user["is_admin"], user["id"])).fetchall()
 
 
 class CapacityInput(BaseModel):

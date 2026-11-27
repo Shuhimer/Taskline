@@ -540,5 +540,10 @@ dialog::backdrop { background: #131d30a0; }
 .agent-markdown table{min-width:auto;}
 .member-setting{flex-wrap:wrap;}
 .cal-track{background-size:calc(100% / var(--divisions)) 100%;}
-.cal-row .cal-bar{background:var(--group-color);}
+.cal-row .cal-bar{background:var(--group-color,#527493);}
 .cal-row .cal-label:has(.cal-title){border-left:3px solid var(--group-color);}
+
+.cal-row .cal-label:has(.cal-title), .cal-track, .wbs-table tbody tr {background-color:var(--row-color,white)}
+.auto-ticks {display:grid; align-items:center; text-align:left; font-size:.78rem; min-height:3rem}
+.auto-ticks span {padding-left:.3rem}
+@media print { .calendar-content,.wbs-table {print-color-adjust:exact} }

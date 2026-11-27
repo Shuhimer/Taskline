@@ -48,16 +48,17 @@ def catalog(app, user, project_id, role):
     for path, methods in spec["paths"].items():
         if project_id is not None and not path.startswith("/api/projects/{project_id}"):
             continue
-        if not (path in ("/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
+        if not (path in ("/api/dashboard", "/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
             continue
         for method, op in methods.items():
             name = op["operationId"].split("_api_")[0]
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
             if role and role != "admin" and name in ("project_access", "assign_member", "remove_member", "member_role",
+                                                        "project_settings", "create_tag", "rename_tag", "delete_project_tag",
                                                         "transfer_owner", "reassign_task", "delete_task"):
                 continue
-            if role == "guest" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment"):
+            if role == "guest" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):
                 continue
             properties, required = {}, []
             for param in op.get("parameters", []):
@@ -158,7 +159,7 @@ async def run_chat(request: Request, data: Chat, user):
                         raise ValueError
                     action = {"name": name, "method": method, "path": path, "body": args.get("body")}
                     fingerprint = json.dumps(action, sort_keys=True)
-                    client_action = name in ("add_attachment", "download_attachment", "issue_token", "revoke_token", "logout")
+                    client_action = name in ("add_attachment", "replace_attachment", "download_attachment", "issue_token", "revoke_token", "logout")
                     if client_action or (method != "GET" and not data.apply_changes):
                         if action not in proposals:
                             proposals.append(action)

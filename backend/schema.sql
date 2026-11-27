@@ -165,7 +165,8 @@ BEGIN
         FOR entry IN SELECT * FROM (VALUES
             ('status', 'status'),('assignee_id','assignee'),('manual_progress','progress'),
             ('sort_position','reorder'),('parent_id','parent'),('planned_start','schedule'),
-            ('due_date','schedule')) AS fields(col,kind) LOOP
+            ('due_date','schedule'),('title','title'),('description','description'),
+            ('started_at','actual_start'),('ended_at','actual_end')) AS fields(col,kind) LOOP
             IF to_jsonb(OLD)->entry.col IS DISTINCT FROM to_jsonb(NEW)->entry.col THEN
                 PERFORM taskline_history(NEW.project_id,NEW.id,entry.kind,jsonb_build_object(
                     'field',entry.col,'from',to_jsonb(OLD)->entry.col,'to',to_jsonb(NEW)->entry.col,'title',NEW.title));
@@ -188,12 +189,15 @@ BEGIN
         PERFORM taskline_history(r.project_id,r.second_id,'relation',jsonb_build_object('operation',TG_OP,'related_id',r.first_id));
     ELSE
         SELECT project_id INTO pid FROM tasks WHERE id=r.task_id;
-        PERFORM taskline_history(pid,r.task_id,TG_ARGV[0],jsonb_build_object('id',r.id));
+        PERFORM taskline_history(pid,r.task_id,TG_ARGV[0],CASE WHEN TG_OP='UPDATE' AND TG_TABLE_NAME='task_comments' THEN
+            jsonb_build_object('id',r.id,'from',to_jsonb(OLD)->>'body','to',to_jsonb(NEW)->>'body')
+            WHEN TG_OP='UPDATE' THEN jsonb_build_object('id',r.id,'from',to_jsonb(OLD)->>'filename','to',to_jsonb(NEW)->>'filename')
+            ELSE jsonb_build_object('id',r.id) END);
     END IF;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER audit_tags AFTER INSERT OR DELETE ON task_tags FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux();
 CREATE OR REPLACE TRIGGER audit_links AFTER INSERT OR DELETE ON task_relations FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux();
-CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT ON task_comments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('comment');
-CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
+CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT OR UPDATE ON task_comments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('comment');
+CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT OR UPDATE ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;

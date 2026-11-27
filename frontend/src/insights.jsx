@@ -3,7 +3,7 @@ import { api } from './api'
 import { SaveForm } from './management'
 
 const today = () => new Date().toLocaleDateString('sv-SE')
-const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글 등록',attachment:'첨부 등록',legacy_complete:'기존 완료'}
+const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글',attachment:'첨부파일',title:'태스크 이름',description:'설명',actual_start:'실제 시작',actual_end:'실제 종료',legacy_complete:'기존 완료'}
 
 function useRows(path, revision=0) {
   const [state,setState] = useState({rows:[],error:''})
@@ -65,16 +65,16 @@ export function orderProps(task,tasks,move) {
     }}
 }
 
-export function History({path,revision=0}) {
+export function History({path,revision=0,limit=100}) {
   const [before,setBefore]=useState([])
   const endpoint=before.length?path+(path.includes('?')?'&':'?')+'before='+before.at(-1):path
-  const {rows,error}=useRows(endpoint,revision)
-  return <section className="history"><h3>변경 이력</h3>{error && <p role="alert">{error}</p>}
+  const {rows,error}=useRows(endpoint+(endpoint.includes('?')?'&':'?')+'limit='+limit,revision)
+  return <section className="history"><h3>{limit===10 ? '최근 변경 이력 · 최대 10건' : '전체 변경 이력'}</h3>{error && <p role="alert">{error}</p>}
     {rows.length===0 && <p>기록된 변경이 없습니다.</p>}
     <ol>{rows.map(row=><li key={row.id}><strong>{actionLabels[row.action] || row.action}</strong> · #{row.task_id} · {row.actor || '이관'} · {new Date(row.created_at).toLocaleString('ko-KR')}
       <details><summary>변경 내용</summary><pre>{JSON.stringify(row.detail,null,2)}</pre><small>트랜잭션 {row.transaction_id}</small></details></li>)}</ol>
     {before.length>0 && <button className="button secondary" onClick={()=>setBefore(before.slice(0,-1))}>이전 페이지</button>}
-    {rows.length===100 && <button className="button secondary" onClick={()=>setBefore([...before,rows.at(-1).id])}>더 오래된 이력</button>}
+    {limit===100 && rows.length===100 && <button className="button secondary" onClick={()=>setBefore([...before,rows.at(-1).id])}>더 오래된 이력</button>}
   </section>
 }
 
@@ -97,16 +97,13 @@ export function TaskControls({task,path,data,user,refresh,close}) {
     {admin && task.is_leaf && task.status==='doing' && <SaveForm button="재배정" submit={v=>change(base+'/assignee','PUT',{user_id:Number(v.assignee)})}>
       <label>작업 담당자<select name="assignee" key={task.assignee_id} defaultValue={task.assignee_id}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
     </SaveForm>}
-    <details><summary>태그 · {task.tag_ids.length}개</summary><div className="tag-filters">
+    <details><summary>태그 · {data.tags.filter(tag=>task.tag_ids.includes(tag.id)).map(tag=>tag.name).join(', ') || '없음'}</summary><div className="tag-filters">
       {data.tags.map(tag=><button className="button secondary" key={tag.id} disabled={!editor} aria-pressed={task.tag_ids.includes(tag.id)}
         onClick={()=>change(base+'/tags/'+tag.id,task.tag_ids.includes(tag.id)?'DELETE':'PUT').catch(e=>setError(e.message))}>{tag.name}</button>)}</div>
-      {editor && <SaveForm button="태그 생성 및 연결" submit={async v=>{
-        const tag=await api(path+'/tags',{method:'POST',body:{name:v.tag}})
-        await change(base+'/tags/'+tag.id,'PUT')
-      }}><label>새 태그<input maxLength={50} required name="tag"/></label></SaveForm>}
+      {!data.tags.length && <p>프로젝트 설정에서 태그를 추가할 수 있습니다.</p>}
     </details>
-    <button className="date-link" aria-expanded={history} onClick={()=>setHistory(!history)}>변경 이력 {history?'닫기':'보기'}</button>
-    {history && <History path={path+'/history?task_id='+task.id} revision={data}/>}
+    <History key={String(history)} limit={history?100:10} path={path+'/history?task_id='+task.id} revision={data}/>
+    <button className="date-link" onClick={()=>setHistory(!history)}>{history?'최근 10건만 보기':'전체 변경 이력 보기'}</button>
     {admin && task.is_leaf && ['done','rejected'].includes(task.status) && (confirm?<div><p>이 작업과 댓글·첨부파일을 삭제할까요?</p>
       <button className="button secondary" onClick={()=>setConfirm(false)}>취소</button> <button className="button secondary" onClick={async()=>{
         try {await change(base,'DELETE');close()} catch(e){setError(e.message)}
@@ -132,8 +129,8 @@ export function ProjectInsight({path,data,openTask}) {
 }
 
 export function Dashboard({selectProject}) {
-  const {rows,error}=useRows('/admin/dashboard')
-  return <section><h3>전체 프로젝트 현황</h3>{error && <p role="alert">{error}</p>}<div className="table-card"><table><thead><tr>{['프로젝트','날씨','할 일','진행 중','지연','7일 내 마감'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
+  const {rows,error}=useRows('/dashboard')
+  return <section><h2>프로젝트 현황</h2>{error && <p role="alert">{error}</p>}<div className="table-card"><table><thead><tr>{['프로젝트','날씨','할 일','진행 중','지연','7일 내 마감'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
     {rows.map(r=><tr key={r.id}><td><button className="card-title" onClick={()=>selectProject(r.id)}>{r.name}</button></td><td>{r.overdue?'🌧 비':r.soon?'☁ 구름':'☀ 맑음'}</td>{['todo','doing','overdue','soon'].map(k=><td key={k}>{r[k]}</td>)}</tr>)}
   </tbody><tfoot><tr><th colSpan={2}>합계</th>{['todo','doing','overdue','soon'].map(k=><td key={k}>{rows.reduce((n,r)=>n+r[k],0)}</td>)}</tr></tfoot></table></div></section>
 }

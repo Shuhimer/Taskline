@@ -8,8 +8,8 @@ import {
 import { api, readImport } from './api'
 import { Availability, Badges, Dashboard, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
-import { WbsCalendar } from './calendar'
-import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
+import { WbsCalendar, rowColors } from './calendar'
+import { SaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
 import './styles.css'
 
 const statuses = [
@@ -20,12 +20,12 @@ const statuses = [
 ]
 const priorityLabels = { high: '높음', normal: '보통', low: '낮음' }
 const tabItems = [
+  { id: 'insight', label: '요약', icon: BarChart3 },
   { id: 'board', label: '칸반 보드', icon: LayoutGrid },
   { id: 'tree', label: '태스크 트리', icon: GitBranch },
-  { id: 'wbs', label: 'WBS', icon: BarChart3 },
+  { id: 'wbs', label: '간트 차트 (WBS)', icon: BarChart3 },
   { id: 'team', label: '작업 현황', icon: UsersRound },
   { id: 'tasks', label: '전체 태스크', icon: ClipboardList },
-  { id: 'insight', label: '프로젝트 요약', icon: BarChart3 },
 ]
 const taskCode = (id) => 'TASK-' + String(id).padStart(3, '0')
 
@@ -156,14 +156,15 @@ function NewProject({ close, onCreate }) {
   )
 }
 
-function Sidebar({ projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
+function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label="프로젝트 탐색 닫기" onClick={closeMobile} />}
       <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
         <Brand />
-        <button className={'project-link home-link' + (projectId === null ? ' current' : '')}
-          aria-current={projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />홈</button>
+        <button className={'project-link home-link' + (!dashboard && projectId === null ? ' current' : '')}
+          aria-current={!dashboard && projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />홈</button>
+        <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />대시보드</button>
         <nav className="project-nav" aria-label="프로젝트">
           <div className="section-label"><span>프로젝트</span>{openProject && <button className="nav-add" aria-label="새 프로젝트" title="새 프로젝트" onClick={openProject}><Plus size={18} /></button>}</div>
           {!projects.length && <p className="nav-empty">등록된 프로젝트가 없습니다.</p>}
@@ -419,6 +420,7 @@ function Wbs({ move, tasks, totals, info, openTask, filters }) {
   }) : tasks
   const { collapsed, toggle, hidden } = useBranches(scoped)
   const rows = scoped.filter(task => !hidden.has(task.id))
+  const [colored, setColored] = useState(false)
   const [calendar, setCalendar] = useState(true)
   const [range, setRange] = useState(() => Array(2).fill(new Date().getFullYear()))
 
@@ -432,17 +434,17 @@ function Wbs({ move, tasks, totals, info, openTask, filters }) {
     <>
       <div className="view-heading">
         <div><h2>WBS 일정 및 진행률</h2><div className="scope-progress"><span>{selected?.title || '프로젝트 전체'} · {total.completed} / {total.total}개 완료</span><Progress value={total.progress} label="조회 범위 진행률" /><strong>{total.progress}%</strong></div></div>
-        <div className="inline-filters">{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
+        <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={colored} onChange={e=>setColored(e.target.checked)}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
           <option value="">전체 태스크</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
       </div>
       {!rows.length ? <Empty icon={BarChart3} title="표시할 태스크가 없습니다." text="조회 범위를 바꾸거나 완료·반려 포함을 켜세요." /> :
-        calendar ? <WbsCalendar scoped={scoped} move={move} range={range} setRange={setRange} modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
+        calendar ? <WbsCalendar colored={colored} move={move} range={range} setRange={setRange} modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
         <>{modes}<div className="table-card"><table className="wbs-table">
           <thead><tr><th scope="col">WBS</th><th scope="col">태스크</th><th scope="col">상태</th><th scope="col">계획 시작</th><th scope="col">마감일</th><th scope="col">실제 시작 / 종료</th><th scope="col">완료 / 전체</th><th scope="col">진행률</th></tr></thead>
           <tbody>{rows.map((task) => (
-            <tr key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)}>
+            <tr key={task.id} style={rowColors(info.positions.get(task.id),colored)} data-overdue={task.overdue} {...orderProps(task,rows,move)}>
               <td className="task-code">{!task.is_leaf && <button className="icon-button" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>{collapsed.has(task.id) ? <ChevronRight size={15} /> : <ChevronDown size={15} />}</button>}{info.positions.get(task.id).number}</td>
               <td><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></td>
               <td><TaskStatus status={task.status} /><Badges task={task} /></td>
@@ -593,7 +595,7 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
 
 const commentDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 
-function Discussion({ path }) {
+function Discussion({ path, user, refresh }) {
   const [discussion, setDiscussion] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -629,6 +631,7 @@ function Discussion({ path }) {
       })
       form.reset()
       await load()
+      await refresh()
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -640,7 +643,13 @@ function Discussion({ path }) {
     <section className="discussion-section" aria-labelledby="attachments-heading">
       <h3 id="attachments-heading"><Paperclip size={18} /> 첨부파일 <span>{discussion?.attachments.length ?? ''}</span></h3>
       {!!discussion?.attachments.length && <ul className="attachment-list">{discussion.attachments.map((file) => (
-        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small></li>
+        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
+          {file.uploaded_by === user.id && <details><summary>파일 교체</summary><form onSubmit={async e=>{
+            e.preventDefault()
+            const form=e.currentTarget
+            try { await api(path+'/attachments/'+file.id,{method:'PUT',body:new FormData(form)}); form.reset(); await load(); await refresh() }
+            catch(failure){setError(failure.message)}
+          }}><input type="file" name="file" required aria-label="교체할 파일"/><button className="button secondary">교체 저장</button></form></details>}</li>
       ))}</ul>}
       <form className="attachment-form" onSubmit={(event) => submit(event, 'attachments')}>
         <input name="file" type="file" aria-label="첨부할 파일" required />
@@ -654,6 +663,9 @@ function Discussion({ path }) {
           <li key={comment.id}><Avatar name={comment.author_name} id={comment.author_id} /><div>
             <div className="comment-meta"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{commentDate.format(new Date(comment.created_at))}</time></div>
             <p>{comment.body}</p>
+            {comment.author_id === user.id && <details><summary>댓글 수정</summary><SaveForm button="댓글 저장" submit={async v=>{
+              await api(path+'/comments/'+comment.id,{method:'PUT',body:{body:v.body}}); await load(); await refresh()
+            }}><textarea name="body" aria-label="수정할 댓글" defaultValue={comment.body} required maxLength={2000}/></SaveForm></details>}
           </div></li>
         ))}</ul>)}
       <form className="form comment-form" onSubmit={(event) => submit(event, 'comments')}>
@@ -672,6 +684,10 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
         <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} /></div>
         {parent && <div className="card-parent"><GitBranch size={16} /><span>{parent.title}</span></div>}
         {task.description && <p className="detail-description">{task.description}</p>}
+        {!user.guest && <details><summary>이름·설명 수정</summary><SaveForm button="태스크 정보 저장" submit={async v=>{
+          await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
+        }}><label>태스크 이름<input name="title" required maxLength={120} defaultValue={task.title}/></label>
+        <label>설명<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></SaveForm></details>}
         {task.status !== 'rejected' && <div className="detail-progress"><span>{task.completed} / {task.total}개 완료</span><Progress value={task.progress} label="태스크 진행률" /><strong>{task.progress}%</strong></div>}
         <div className="assignee">{task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</> : task.is_leaf && <span>미배정</span>}</div>
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
@@ -684,7 +700,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
-        <div className="details detail-conversation"><Discussion key={task.id} path={path + '/tasks/' + task.id} /></div>
+        <div className="details detail-conversation"><Discussion user={user} refresh={refresh} key={task.id} path={path + '/tasks/' + task.id} /></div>
       </div>
     </Dialog>
   )
@@ -694,9 +710,9 @@ function AgentButton({ openAgent, expanded }) {
   return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
 }
 
-function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [tab, setTab] = useState('board')
+  const [tab, setTab] = useState('wbs')
   const [tagIds,setTagIds] = useState([])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
@@ -771,7 +787,8 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
     setTab('tasks')
   }
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
-  const matches = tagMatches(data?.tasks ?? [],tagIds)
+  const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
+  const matches = tagMatches(data?.tasks ?? [],selectedTags)
   const visibleTasks = matches.tree.filter(task => includeClosed || !isClosed(task))
   async function move(id,target_id,after) {
     try {
@@ -779,7 +796,7 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
       await refresh()
     } catch(e) {setNotice({message:e.message,error:true})}
   }
-  useEffect(() => { api(path+'/visit',{method:'POST'}).catch(e=>setLoadError(e.message)) },[path])
+  useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const guest = data?.project.role === 'guest'
   const actor = { ...user, guest }
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
@@ -790,7 +807,7 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
     <main id="workspace-content" className="main-area" tabIndex={-1}>
       <header className="topbar">
         <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
-        <button className="breadcrumb-home" onClick={openHome}>홈</button><ChevronRight size={15} /><h1>{project.name}</h1>
+        <button className="breadcrumb-home" onClick={openHome}>홈</button><ChevronRight size={15} /><h1>{data?.project.name || project.name}</h1>
         <div className="project-actions">
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
           {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>프로젝트 설정</button>}
@@ -811,9 +828,9 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
           <button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}프로젝트 요약 · 진행률 {data.totals.progress}%
           </button>
-          <p id="workspace-summary" hidden={!summaryOpen}>{project.description && project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p>
+          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p>
           </div>
-          {tab !== 'insight' && <TagFilters tags={data.tags} selected={tagIds} setSelected={setTagIds} />}
+          {tab !== 'insight' && <TagFilters tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
@@ -823,7 +840,7 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
           {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings user={user} path={path} project={data.project} members={data.members} refresh={refresh} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
             close={() => setDialog(null)} newTask={newTask} />}
         </>}
@@ -848,8 +865,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
     </header>
     <div className="workspace home-workspace">
       <div className="home-tools"><button className="button secondary" aria-expanded={panel==='availability'} onClick={()=>setPanel(panel==='availability'?'':'availability')}>내 근무 일정</button>
-      {admin && <button className="button secondary" aria-expanded={panel==='dashboard'} onClick={()=>setPanel(panel==='dashboard'?'':'dashboard')}>전체 관리자 대시보드</button>}</div>
-      {panel==='dashboard' && admin && <Dashboard selectProject={selectProject}/>}
+      </div>
       {panel==='availability' && <Availability/>}
       {!!projects?.length && <div className="home-toolbar"><strong>프로젝트 {matches.length}개</strong><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
       {!!projects?.length && !matches.length && <Empty icon={Search} title="일치하는 프로젝트가 없습니다." action={<button className="button secondary" onClick={() => setSearch('')}>검색 초기화</button>} />}
@@ -941,6 +957,7 @@ function projectFromLocation() {
 function SignedIn({ user, onExpired }) {
   const [projects, setProjects] = useState(null)
   const [active, setActive] = useState(projectFromLocation)
+  const [dashboard, setDashboard] = useState(() => location.pathname === '/dashboard')
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
   const [agentOpen, setAgentOpen] = useState(null)
@@ -966,16 +983,19 @@ function SignedIn({ user, onExpired }) {
 
   useEffect(() => {
     function onHistory() {
+      setDashboard(location.pathname === '/dashboard')
+      load()
       setActive(projectFromLocation())
       setMobileOpen(false)
     }
     window.addEventListener('popstate', onHistory)
     return () => window.removeEventListener('popstate', onHistory)
-  }, [])
+  }, [load])
 
   const project = projects?.find(({ id }) => id === active)
-  function selectProject(id) {
-    const path = id === null ? '/' : '/projects/' + id
+  function selectProject(id, showDashboard = false) {
+    setDashboard(showDashboard)
+    const path = showDashboard ? '/dashboard' : id === null ? '/' : '/projects/' + id
     if (window.location.pathname !== path) window.history.pushState(null, '', path)
     setActive(id)
     setMobileOpen(false)
@@ -1015,12 +1035,15 @@ function SignedIn({ user, onExpired }) {
         e.preventDefault()
         document.getElementById('workspace-content')?.focus()
       }}>본문으로 이동</a>
-      <Sidebar projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
+      <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>다시 시도</button></div>}
-      {project ? <Workspace agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
+        dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
+          <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label="프로젝트 탐색 열기"><Menu size={20}/></button><BarChart3 size={17}/><h1>대시보드</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
+          <div className="workspace"><Dashboard selectProject={selectProject}/></div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title="생성 권한 관리" close={() => setPermissions(false)}><CreationSettings /></Dialog>}
