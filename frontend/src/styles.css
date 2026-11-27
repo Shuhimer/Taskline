@@ -564,12 +564,13 @@ dialog:has(.project-settings) {width:min(52rem,calc(100% - 2rem));padding:1.5rem
 .settings-members th,.settings-members td {text-align:left;padding:.7rem .55rem;border-bottom:1px solid var(--border)}
 .settings-members thead {background:#f5f7fa}
 .member-role {display:inline-block;background:#edf2f8;color:#35445e;border-radius:.45rem;padding:.25rem .5rem}
-.member-actions {display:flex;align-items:flex-start;gap:.65rem;flex-wrap:wrap}
+.settings-members :is(th,td):last-child {text-align:right}
+.member-actions {display:flex;justify-content:flex-end;align-items:flex-start;gap:.65rem;flex-wrap:wrap}
 .member-actions .form {padding:0;border:0}
 @media(min-width:700px) {
  .member-invite .form {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;align-items:end}
  .member-invite .form p {grid-column:1/-1}
- .settings-members th:first-child {width:30%}
+ .settings-members th:first-child {width:38%}
  .settings-members td:nth-child(2) {width:16%}
 }
 
