@@ -823,7 +823,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
           {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings close={() => setDialog(null)} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
             close={() => setDialog(null)} newTask={newTask} />}
         </>}

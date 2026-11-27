@@ -50,8 +50,35 @@ export function CreationSettings() {
   </div>
 }
 
-export function MemberSettings({ tags, user, path, project, members, refresh }) {
+export function MemberSettings({ close, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState(null)
+  function updateDirty(event) {
+    const values = new FormData(event.currentTarget)
+    setDirty(values.get('name') !== project.name || values.get('description') !== project.description ||
+      (values.get('public_intake') === 'true') !== project.public_intake)
+    setNotice(null)
+  }
+  async function saveGeneral(event) {
+    event.preventDefault()
+    if (!dirty || saving) return
+    const form = event.currentTarget
+    const values = Object.fromEntries(new FormData(form))
+    setSaving(true)
+    try {
+      await request('/settings', 'PUT', {...values, public_intake: values.public_intake === 'true'})
+      form.elements.name.value = values.name.trim()
+      form.elements.description.value = values.description.trim()
+      setDirty(false)
+      setNotice({text:'기본 정보를 저장했습니다.'})
+    } catch (error) {
+      setNotice({text:error.message, error:true})
+    } finally {
+      setSaving(false)
+    }
+  }
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label="프로젝트 설정 항목" className="settings-navigation">
@@ -60,11 +87,13 @@ export function MemberSettings({ tags, user, path, project, members, refresh }) 
     </nav>
     <section hidden={section !== 'general'}>
       <div className="general-settings-grid">
-    <SaveForm button="프로젝트 정보 저장" submit={v => request('/settings', 'PUT', {...v, public_intake:v.public_intake==='true'})}>
+    <form id="project-general-settings" className="form" onChange={updateDirty} onSubmit={saveGeneral}>
+      <fieldset disabled={saving} className="general-fields">
       <label>프로젝트 이름<input name="name" required maxLength={120} defaultValue={project.name}/></label>
-      <label>설명<textarea name="description" maxLength={2000} defaultValue={project.description}/></label>
+      <label>설명<textarea aria-label="설명" name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect value={project.public_intake} />
-    </SaveForm>
+      </fieldset>
+    </form>
     <section className="general-tags" aria-label="프로젝트 태그">
     <h3>프로젝트 태그 <small>{tags.length}개</small></h3>
     <SaveForm button="태그 추가" submit={v=>request('/tags','POST',v)}><label>새 태그 이름<input name="name" required maxLength={50}/></label></SaveForm>
@@ -98,6 +127,13 @@ export function MemberSettings({ tags, user, path, project, members, refresh }) 
       </tr>)}</tbody>
     </table>
     </section>
+    <footer className="project-settings-footer">
+      {section === 'general' && <>
+        {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
+        <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? '저장 중…' : '저장'}</button>
+      </>}
+      <button type="button" className="button secondary" onClick={close}>닫기</button>
+    </footer>
   </div>
 }
 
