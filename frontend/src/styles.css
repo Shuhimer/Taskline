@@ -426,8 +426,8 @@ dialog::backdrop { background: #131d30a0; }
 .cal-row:last-child { border:0; }
 .cal-label { position:sticky; left:0; z-index:1; background:white; border-right:1px solid var(--border); padding:.45rem .6rem; display:flex; align-items:center; }
 .cal-head,.cal-years { background:#f1f4f8; }
-.cal-title { font-size:.84rem; background:none; border:0; color:#27354c; font-weight:650; text-align:left; overflow-wrap:anywhere; }
-.cal-title small { display:block; color:#596780; font-size:.72rem; font-weight:500; }
+.cal-title { font-size:.78rem; background:none; border:0; color:#27354c; font-weight:650; text-align:left; overflow-wrap:anywhere; }
+.cal-title small { margin-right:.35rem; color:#596780; font-size:.72rem; font-weight:500; }
 .cal-years { display:grid; grid-template-columns:repeat(var(--years),1fr); text-align:center; color:#33435c; }
 .cal-years strong { display:block; padding:.4rem; border-bottom:1px solid var(--border); }
 .cal-months { display:grid; grid-template-columns:repeat(12,1fr); font-size:.76rem; }

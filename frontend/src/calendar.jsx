@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Badges, orderProps } from './insights'
+import { orderProps } from './insights'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
@@ -94,7 +94,14 @@ export function WbsCalendar({ move, colored, options, rows, info, collapsed, tog
           <div className="cal-years">{auto ? <div className="auto-ticks" style={{gridTemplateColumns:'repeat('+Math.min(5,end-start)+',1fr)'}}>
             {Array.from({length:Math.min(5,end-start)},(_,i)=><span key={i}>{new Date((start+Math.floor(i*(end-start)/Math.min(5,end-start)))*86400000).toISOString().slice(0,10)}</span>)}
           </div> : monthly ? <div><strong>{yearNumber}년 {monthNumber}월</strong>
-            <div className="cal-months" style={{gridTemplateColumns:'repeat('+days+',1fr)'}}>{Array.from({length:days},(_,i)=><span key={i}>{i+1}</span>)}</div></div> : years.map(year => <div key={year} style={{ gridColumn: year - first + 1 }}><strong>{year}년</strong><div className="cal-months">{months.map(m => <span key={m}>{m}월</span>)}</div></div>)}</div>
+            <div className="cal-months" style={{gridTemplateColumns:'repeat('+days+',1fr)'}}>{Array.from({length:days},(_,i)=><span key={i}>{i+1}</span>)}</div></div> : years.map(year => (
+              <React.Fragment key={year}>
+                <strong style={{gridColumn: year - first + 1, gridRow: 1}}>{year}년</strong>
+                <div className="cal-months" style={{gridColumn: year - first + 1, gridRow: 2}}>
+                  {months.map(m => <span key={m}>{m}월</span>)}
+                </div>
+              </React.Fragment>
+            ))}</div>
         </div>
         {!rows.length && <p className="muted calendar-empty">표시할 태스크가 없습니다. 조회 범위나 완료·반려 포함 설정을 확인하세요.</p>}
         {rows.map(task => {
@@ -104,7 +111,9 @@ export function WbsCalendar({ move, colored, options, rows, info, collapsed, tog
               {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
-              <button className="cal-title" onClick={() => openTask(task.id)}><small>{position.number} · {task.progress}%</small>{task.title}<Badges task={task}/></button>
+              <button className="cal-title" title={task.title + ' · ' + (task.overdue ? '마감 지연 · ' : '') + task.progress + '%'} onClick={() => openTask(task.id)}>
+                <small>{position.number}</small>{task.title}
+              </button>
             </div>
             <div className="cal-track"><CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>
