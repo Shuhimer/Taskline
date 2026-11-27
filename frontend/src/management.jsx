@@ -87,13 +87,11 @@ export function MemberSettings({ tags, user, path, project, members, refresh }) 
         <td><span className="member-role">{m.id === project.owner_id ? '소유자' : m.role === 'admin' ? '관리자' : '개발자'}</span></td>
         <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
           <SaveForm button={m.role==='admin'?'개발자로 변경':'관리자로 변경'} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
-          <details><summary aria-label={m.name+' 추가 관리'}>더보기</summary>
-            {(user.is_admin || user.id===project.owner_id) && <SaveForm button="소유권 이전" submit={async()=>{
-              if (!window.confirm(m.name+'에게 프로젝트 소유권을 이전할까요?')) throw new Error('이전을 취소했습니다.')
-              await request('/owner','PUT',{user_id:m.id})
-            }}/>}
-            <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} />
-          </details>
+          {(user.is_admin || user.id===project.owner_id) && <SaveForm button="소유권 이전" submit={async()=>{
+            if (!window.confirm(m.name+'에게 프로젝트 소유권을 이전할까요?')) throw new Error('이전을 취소했습니다.')
+            await request('/owner','PUT',{user_id:m.id})
+          }}/>}
+          <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} />
         </div>}</td>
       </tr>)}</tbody>
     </table>
