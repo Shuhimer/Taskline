@@ -450,7 +450,7 @@ dialog::backdrop { background: #131d30a0; }
 .agent-proposal pre { max-height:12rem; overflow:auto; padding:.5rem; background:#f3f5f9; }
 .agent-proposal button { justify-self:start; }
 
-.workspace-navigation, .home-toolbar, .calendar-controls, .scope-progress {
+.workspace-navigation, .calendar-controls, .scope-progress {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem;
 }
 .workspace-navigation { border-bottom: 1px solid var(--border); }
@@ -461,7 +461,7 @@ dialog::backdrop { background: #131d30a0; }
 
 .project-workspace .view-heading { margin: 1rem 0 .75rem; }
 .home-workspace { padding-top: 1.1rem; }
-.home-toolbar { margin-bottom: .8rem; }
+.home-toolbar { display:flex; justify-content:flex-start; margin-bottom: .8rem; }
 .scope-progress { justify-content: flex-start; gap: .45rem; color: var(--muted); font-size: .85rem; margin-top: .3rem; }
 .scope-progress .progress { width: 5rem; }
 .scope-progress strong { color: #33425a; }
@@ -524,8 +524,8 @@ dialog::backdrop { background: #131d30a0; }
 }
 .skip-workspace { position: fixed; z-index: 10; top: .5rem; left: .5rem; transform: translateY(-160%); padding: .6rem .85rem; border-radius: .4rem; background: white; color: #26334c; }
 .skip-workspace:focus { transform: none; }
-.tag-filters,.home-tools,.work-badges { display:flex;align-items:center;flex-wrap:wrap;gap:.4rem; }
-.tag-filters,.home-tools {margin:.7rem 0;}
+.tag-filters,.work-badges { display:flex;align-items:center;flex-wrap:wrap;gap:.4rem; }
+.tag-filters {margin:.7rem 0;}
 .tag-filters button[aria-pressed=true]{background:#294365;color:white;}
 .work-badges:empty{display:none;}
 .work-badges small,.work-badges em{font-size:.73rem;font-style:normal;color:#44546a;}

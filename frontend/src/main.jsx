@@ -838,7 +838,6 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
 
 function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
   const [search, setSearch] = useState('')
-  const [panel,setPanel]=useState('')
   const matches = projects?.filter(project => (project.name + ' ' + project.description).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
@@ -847,10 +846,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
       <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
     </header>
     <div className="workspace home-workspace">
-      <div className="home-tools"><button className="button secondary" aria-expanded={panel==='availability'} onClick={()=>setPanel(panel==='availability'?'':'availability')}>내 근무 일정</button>
-      </div>
-      {panel==='availability' && <Availability/>}
-      {!!projects?.length && <div className="home-toolbar"><strong>프로젝트 {matches.length}개</strong><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
+      {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
       {!!projects?.length && !matches.length && <Empty icon={Search} title="일치하는 프로젝트가 없습니다." action={<button className="button secondary" onClick={() => setSearch('')}>검색 초기화</button>} />}
       {missingProject && <p className="error home-error" role="alert">프로젝트를 찾을 수 없습니다. 아래 목록에서 선택하세요.</p>}
       {projects?.length === 0 && <Empty icon={FolderOpen} title="등록된 프로젝트가 없습니다." text={openProject ? "새 프로젝트를 만들어 시작하세요." : "프로젝트 관리자에게 멤버 배정을 요청하세요."} />}
