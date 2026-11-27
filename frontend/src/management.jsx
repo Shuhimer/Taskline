@@ -55,23 +55,25 @@ export function MemberSettings({ tags, user, path, project, members, refresh }) 
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label="프로젝트 설정 항목" className="settings-navigation">
-      {[['general','기본 정보'],['tags','태그 관리'],['members','멤버 및 권한']].map(([id,label]) =>
+      {[['general','기본 정보'],['members','멤버 및 권한']].map(([id,label]) =>
         <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
+      <div className="general-settings-grid">
     <SaveForm button="프로젝트 정보 저장" submit={v => request('/settings', 'PUT', {...v, public_intake:v.public_intake==='true'})}>
       <label>프로젝트 이름<input name="name" required maxLength={120} defaultValue={project.name}/></label>
       <label>설명<textarea name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect value={project.public_intake} />
     </SaveForm>
-    </section>
-    <section hidden={section !== 'tags'}>
-    <h3>프로젝트 태그</h3>
+    <section className="general-tags" aria-label="프로젝트 태그">
+    <h3>프로젝트 태그 <small>{tags.length}개</small></h3>
     <SaveForm button="태그 추가" submit={v=>request('/tags','POST',v)}><label>새 태그 이름<input name="name" required maxLength={50}/></label></SaveForm>
     {tags.map(tag=><details key={tag.id}><summary>{tag.name}</summary>
       <SaveForm button="태그 이름 저장" submit={v=>request('/tags/'+tag.id,'PUT',v)}><input aria-label="태그 이름" name="name" required maxLength={50} defaultValue={tag.name}/></SaveForm>
       <SaveForm button="태그 삭제" submit={async()=>{if(!window.confirm('연결된 작업에서도 이 태그를 해제하고 삭제할까요?')) throw new Error('삭제를 취소했습니다.'); await request('/tags/'+tag.id,'DELETE')}}/>
     </details>)}
+    </section>
+      </div>
     </section>
     <section hidden={section !== 'members'}>
     <h3>멤버 배정</h3>

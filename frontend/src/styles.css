@@ -580,3 +580,17 @@ dialog[open]:has(.project-settings), .project-settings {display:flex;flex-direct
 dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink:0}
 .project-settings > section {min-height:0;overflow:auto;overscroll-behavior:contain}
 .project-settings summary, .settings-members th {overflow-wrap:anywhere}
+
+.general-settings-grid {display:grid;gap:1.25rem;padding:.2rem .25rem}
+.general-settings-grid .settings-form {border:0;padding:0}
+.general-tags {min-width:0;border-top:1px solid var(--border);padding-top:1rem}
+.general-tags h3 {margin:0 0 .8rem}
+.general-tags > .form {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+.general-tags > .form p {grid-column:1/-1}
+.general-tags details {border-bottom:1px solid var(--border);padding:.55rem 0}
+.general-tags summary {cursor:pointer;color:#35445e;font-weight:600}
+.general-tags details[open] .form {margin-top:.65rem}
+@media(min-width:760px) {
+ .general-settings-grid {grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start;gap:1.5rem}
+ .general-tags {border-top:0;border-left:1px solid var(--border);padding:0 0 0 1.5rem}
+}
