@@ -51,31 +51,53 @@ export function CreationSettings() {
 }
 
 export function MemberSettings({ tags, user, path, project, members, refresh }) {
+  const [section, setSection] = useState('members')
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
-  return <div className="details">
+  return <div className="project-settings">
+    <nav aria-label="프로젝트 설정 항목" className="settings-navigation">
+      {[['members','멤버 및 권한'],['general','기본 정보'],['tags','태그 관리']].map(([id,label]) =>
+        <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>)}
+    </nav>
+    <section hidden={section !== 'general'}>
     <SaveForm button="프로젝트 정보 저장" submit={v => request('/settings', 'PUT', {...v, public_intake:v.public_intake==='true'})}>
       <label>프로젝트 이름<input name="name" required maxLength={120} defaultValue={project.name}/></label>
       <label>설명<textarea name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect value={project.public_intake} />
     </SaveForm>
+    </section>
+    <section hidden={section !== 'tags'}>
     <h3>프로젝트 태그</h3>
     <SaveForm button="태그 추가" submit={v=>request('/tags','POST',v)}><label>새 태그 이름<input name="name" required maxLength={50}/></label></SaveForm>
     {tags.map(tag=><details key={tag.id}><summary>{tag.name}</summary>
       <SaveForm button="태그 이름 저장" submit={v=>request('/tags/'+tag.id,'PUT',v)}><input aria-label="태그 이름" name="name" required maxLength={50} defaultValue={tag.name}/></SaveForm>
       <SaveForm button="태그 삭제" submit={async()=>{if(!window.confirm('연결된 작업에서도 이 태그를 해제하고 삭제할까요?')) throw new Error('삭제를 취소했습니다.'); await request('/tags/'+tag.id,'DELETE')}}/>
     </details>)}
-    <SaveForm button="멤버 배정 · 권한 변경" submit={v => request('/members', 'POST', v)}>
+    </section>
+    <section hidden={section !== 'members'}>
+    <h3>멤버 배정</h3>
+    <div className="member-invite"><SaveForm button="멤버 배정" submit={v => request('/members', 'POST', v)}>
       <label>가입한 계정 이메일<input type="email" name="email" required /></label>
       <label>프로젝트 역할<select name="role"><option value="developer">개발자</option><option value="admin">프로젝트 관리자</option></select></label>
-    </SaveForm>
-    <h3>배정된 멤버</h3>
-    {members.map(m => <div className="member-setting" key={m.id}><span>{m.name} · {m.role === 'admin' ? '관리자' : '개발자'}</span>
-      {m.id === project.owner_id ? <small>소유자</small> : <><SaveForm button={m.role==='admin'?'개발자로 변경':'관리자로 변경'} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
-      {(user.is_admin || user.id===project.owner_id) && <SaveForm button="소유권 이전" submit={async()=>{
-        if (!window.confirm(m.name+'에게 프로젝트 소유권을 이전할까요?')) throw new Error('이전을 취소했습니다.')
-        await request('/owner','PUT',{user_id:m.id})
-      }}/>}
-      <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} /></>}</div>)}
+    </SaveForm></div>
+    <h3>프로젝트 멤버 <small>{members.length}명</small></h3>
+    <table className="settings-members">
+      <thead><tr><th scope="col">이름</th><th scope="col">현재 권한</th><th scope="col">관리</th></tr></thead>
+      <tbody>{members.map(m => <tr key={m.id}>
+        <th scope="row">{m.name}{m.id === user.id && <small> (나)</small>}</th>
+        <td><span className="member-role">{m.id === project.owner_id ? '소유자' : m.role === 'admin' ? '관리자' : '개발자'}</span></td>
+        <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
+          <SaveForm button={m.role==='admin'?'개발자로 변경':'관리자로 변경'} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
+          <details><summary aria-label={m.name+' 추가 관리'}>더보기</summary>
+            {(user.is_admin || user.id===project.owner_id) && <SaveForm button="소유권 이전" submit={async()=>{
+              if (!window.confirm(m.name+'에게 프로젝트 소유권을 이전할까요?')) throw new Error('이전을 취소했습니다.')
+              await request('/owner','PUT',{user_id:m.id})
+            }}/>}
+            <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} />
+          </details>
+        </div>}</td>
+      </tr>)}</tbody>
+    </table>
+    </section>
   </div>
 }
 

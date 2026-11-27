@@ -552,3 +552,24 @@ dialog::backdrop { background: #131d30a0; }
 .auto-ticks {display:grid; align-items:center; text-align:left; font-size:.78rem; min-height:3rem}
 .auto-ticks span {padding-left:.3rem}
 @media print { .calendar-content,.wbs-table {print-color-adjust:exact} }
+
+dialog:has(.project-settings) {width:min(52rem,calc(100% - 2rem));padding:1.5rem}
+.settings-navigation {display:flex;gap:1.25rem;border-bottom:1px solid var(--border);margin-bottom:1.4rem}
+.settings-navigation button {background:transparent;border:0;border-bottom:2px solid transparent;padding:.65rem .1rem;color:#516079;font-weight:600}
+.settings-navigation button[aria-current=page] {color:#9f371f;border-bottom-color:currentColor}
+.project-settings h3 {font-size:1rem;margin:.65rem 0}
+.project-settings h3 small,.settings-members th small {font-weight:400;color:#526078}
+.member-invite .form {background:#f5f7fa;padding:1rem;border:1px solid var(--border);border-radius:.65rem;margin:.75rem 0 1.5rem}
+.settings-members {width:100%;min-width:0;border-collapse:collapse;font-size:.88rem}
+.settings-members th,.settings-members td {text-align:left;padding:.7rem .55rem;border-bottom:1px solid var(--border)}
+.settings-members thead {background:#f5f7fa}
+.member-role {display:inline-block;background:#edf2f8;color:#35445e;border-radius:.45rem;padding:.25rem .5rem}
+.member-actions {display:flex;align-items:flex-start;gap:.65rem;flex-wrap:wrap}
+.member-actions .form {padding:0;border:0}
+.member-actions summary {cursor:pointer;padding:.48rem .25rem}
+@media(min-width:700px) {
+ .member-invite .form {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;align-items:end}
+ .member-invite .form p {grid-column:1/-1}
+ .settings-members th:first-child {width:38%}
+ .settings-members td:nth-child(2) {width:22%}
+}
