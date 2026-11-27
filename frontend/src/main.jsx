@@ -662,27 +662,33 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
   const [fullHistory, setFullHistory] = useState(false)
   return (
     <Dialog title={task.title} close={close}>
+      <div className="task-detail-body">
+      <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
+        {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
+      </div>
+      <dl className="task-facts">
+        <div><dt>담당자</dt><dd>{task.assignee_name || '미배정'}</dd></div>
+        {task.status !== 'rejected' && <div><dt>진행률</dt><dd><Progress value={task.progress} label="태스크 진행률" />{task.progress}%</dd>
+          {!task.is_leaf && <small>{task.completed} / {task.total}개 완료</small>}</div>}
+        <div><dt>계획 시작일</dt><dd>{task.planned_start || '미정'}</dd></div>
+        <div><dt>마감일</dt><dd>{task.due_date || '미정'}{task.overdue && ' · 지연'}</dd></div>
+      </dl>
       <div className="task-detail-layout"><div className="details detail-main">
-        <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} /></div>
+        <h3>설명</h3>
         {parent && <div className="card-parent"><GitBranch size={16} /><span>{parent.title}</span></div>}
-        {task.description && <p className="detail-description">{task.description}</p>}
+        <p className="detail-description">{task.description || '등록된 설명이 없습니다.'}</p>
         {!user.guest && <details><summary>이름·설명 수정</summary><SaveForm button="태스크 정보 저장" submit={async v=>{
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
         }}><label>태스크 이름<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>설명<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></SaveForm></details>}
         <Attachments user={user} thread={thread} />
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
-        {task.status !== 'rejected' && <div className="detail-progress"><span>{task.completed} / {task.total}개 완료</span><Progress value={task.progress} label="태스크 진행률" /><strong>{task.progress}%</strong></div>}
-        <div className="assignee">{task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</> : task.is_leaf && <span>미배정</span>}</div>
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
-        {user.guest ? <p>계획 시작 {task.planned_start || '—'} · 마감 {task.due_date || '—'}</p> : <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />}
-        <TaskControls task={task} path={path} data={data} user={user} refresh={refresh} close={close} />
+        {!user.guest && <details className="task-edit-panel"><summary>일정 · 작업 설정</summary>
+          <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />
+          <TaskControls task={task} path={path} data={data} user={user} refresh={refresh} close={close} />
+        </details>}
         <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
-        <div className="detail-actions">
-          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} /> 하위 태스크 추가</button>}
-          <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
-        </div>
-        {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
         <div className="details detail-conversation">
           <Comments user={user} thread={thread} />
@@ -690,6 +696,12 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
           <button className="date-link" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? '최근 10건만 보기' : '전체 변경 이력 보기'}</button>
         </div>
       </div>
+      </div>
+        <div className="detail-actions">
+          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} /> 하위 태스크 추가</button>}
+          <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
+        </div>
+        {actionError && <p className="error" role="alert">{actionError}</p>}
     </Dialog>
   )
 }
