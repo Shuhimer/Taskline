@@ -30,23 +30,61 @@ export function SaveForm({ children, submit, button }) {
   </form>
 }
 
-export function CreationSettings() {
-  const [accounts, setAccounts] = useState([])
-  const [error, setError] = useState('')
-  const read = () => api('/admin/project-creation').then(setAccounts)
-  useEffect(() => { read().catch(e => setError(e.message)) }, [])
-  return <div className="details">
-    <SaveForm button="권한 저장" submit={async values => {
-      await api('/admin/project-creation', { method: 'PUT', body: { email: values.email, allowed: values.allowed === 'true' } })
-      await read()
-      setError('')
-    }}>
-      <label>가입한 계정 이메일<input name="email" type="email" required /></label>
-      <label>전역 프로젝트 생성 권한<select name="allowed"><option value="true">허용</option><option value="false">해제</option></select></label>
-    </SaveForm>
-    <h3>생성 권한 보유자</h3>
-    {error && <p role="alert">{error}</p>}
-    {accounts.map(person => <div className="member-setting" key={person.email}><span>{person.name} · {person.email}</span><small>{person.is_admin ? '전체 관리자' : '생성 허용'}</small></div>)}
+export function CreationSettings({ close }) {
+  const endpoint = '/admin/project-creation'
+  const [accounts, setAccounts] = useState(null)
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    api(endpoint).then(rows => { if (active) setAccounts(rows) })
+      .catch(error => { if (active) setNotice({ error: true, text: error.message }) })
+    return () => { active = false }
+  }, [])
+
+  async function changePermission(target, allowed) {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const account = await api(endpoint, { method: 'PUT', body: { email: target, allowed } })
+      setAccounts(await api(endpoint))
+      if (allowed) setEmail('')
+      setNotice({ text: account.name + ' 계정의 생성 권한을 ' + (allowed ? '부여했습니다.' : '해제했습니다.') })
+    } catch (error) {
+      setNotice({ error: true, text: error.message })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="project-settings creation-settings">
+    <section aria-label="프로젝트 생성 권한">
+      <p className="creation-scope">새 프로젝트를 만들 수 있는 계정을 관리합니다. 전체 관리자는 이 권한을 기본으로 갖습니다.</p>
+      <form className="form creation-grant" onSubmit={event => {
+        event.preventDefault()
+        changePermission(email.trim(), true)
+      }}>
+        <label>가입한 계정 이메일<input type="email" required value={email} disabled={busy} onChange={e => setEmail(e.target.value)} /></label>
+        <button className="button primary" disabled={busy}>권한 부여</button>
+      </form>
+      <h3>생성 권한 보유자 {accounts && <small>{accounts.length}명</small>}</h3>
+      {accounts ? <table className="settings-members creation-accounts">
+        <thead><tr><th scope="col">계정</th><th scope="col">현재 권한</th><th scope="col">관리</th></tr></thead>
+        <tbody>{accounts.map(person => <tr key={person.email}>
+          <th scope="row">{person.name}<small>{person.email}</small></th>
+          <td><span className="member-role">{person.is_admin ? '전체 관리자' : '프로젝트 생성'}</span></td>
+          <td>{person.is_admin ? <small className="muted">기본 권한</small> :
+            <button className="button secondary" disabled={busy} aria-label={person.name+' 생성 권한 해제'} onClick={() => changePermission(person.email, false)}>권한 해제</button>}</td>
+        </tr>)}</tbody>
+      </table> : !notice && <p role="status">계정 목록을 불러오는 중입니다.</p>}
+    </section>
+    <footer className="project-settings-footer">
+      {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
+      <button type="button" className="button secondary" onClick={close}>닫기</button>
+    </footer>
   </div>
 }
 

@@ -1025,7 +1025,7 @@ function SignedIn({ user, onExpired }) {
           <div className="workspace"><Dashboard selectProject={selectProject}/></div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
-      {permissions && <Dialog title="생성 권한 관리" close={() => setPermissions(false)}><CreationSettings /></Dialog>}
+      {permissions && <Dialog title="프로젝트 생성 권한 관리" close={() => setPermissions(false)}><CreationSettings close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
       {agentOpen !== null && <Assistant key={'agent-' + (project?.id ?? 'home')} project={project} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}

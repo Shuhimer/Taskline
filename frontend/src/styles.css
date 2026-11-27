@@ -622,3 +622,11 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
 .dashboard-deadlines li {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:1rem;border-top:1px solid var(--border);padding:.65rem 0;font-size:.86rem}
 .dashboard-deadlines small {margin-top:.18rem}
 .dashboard-deadlines time {color:#4b5a70;font-variant-numeric:tabular-nums}
+
+.creation-scope {margin:0 0 1rem;color:#526078;font-size:.9rem}
+.creation-grant {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:.75rem;padding:1rem;margin-bottom:1.4rem;background:#f5f7fa;border:1px solid var(--border);border-radius:.65rem}
+.creation-accounts th small {display:block;margin-top:.2rem;font-size:.8rem}
+@media(min-width:700px) {
+ .creation-accounts th:first-child {width:52%}
+ .creation-accounts td:nth-child(2) {width:25%}
+}
