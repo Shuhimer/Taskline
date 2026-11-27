@@ -674,3 +674,7 @@ table.roster-wide {min-width:calc(7.6rem + var(--days) * 1.2rem)}
 .roster-grid [scope=colgroup] {background:#f1f4f8}
 .roster-grid td {overflow-wrap:anywhere}
 .roster-key {color:#526078}
+
+.roster-members {margin:0;padding:.65rem 1rem .9rem;border:1px solid var(--border);border-radius:.6rem;background:white;display:flex;flex-wrap:wrap;gap:.65rem 1.2rem}
+.roster-members legend {font-size:.85rem;font-weight:650;padding:0 .3rem}
+.roster-members label {display:inline-flex;align-items:center;gap:.4rem;font-size:.88rem}

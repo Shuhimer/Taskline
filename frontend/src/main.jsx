@@ -822,7 +822,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
           {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
-          {tab === 'roster' && <Roster path={path} members={data.members} project={data.project} user={user}/>}
+          {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}

@@ -531,7 +531,7 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
         for task in tasks:
             task["related_ids"] = links[task["id"]]
         tags = db.execute("SELECT id,name FROM project_tags WHERE project_id=%s ORDER BY name", (project_id,)).fetchall()
-        members = db.execute("""SELECT u.id, u.name, m.role FROM users u JOIN project_members m ON m.user_id=u.id
+        members = db.execute("""SELECT u.id, u.name, m.role, m.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id
                                 WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
 
     tasks, totals = summarize(tasks)
@@ -1072,8 +1072,27 @@ def monthly_roster(project_id: TaskId, month: date, user: User):
         roster_project(db, project_id, user)
         return db.execute("""SELECT a.user_id,a.day,CASE WHEN a.capacity > 0 THEN 100 ELSE 0 END AS capacity FROM availability a
             JOIN project_members m ON m.user_id=a.user_id AND m.project_id=%s
-            WHERE a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
+            WHERE m.roster_managed AND a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
             (project_id, month.replace(day=1), month.replace(day=1))).fetchall()
+
+
+class RosterMembership(BaseModel):
+    managed: bool
+
+
+def require_roster_editor(db, project_id, member_id, user):
+    project = roster_project(db, project_id, user)
+    if project["role"] != "admin" and (project["role"] == "guest" or member_id != user["id"]):
+        raise HTTPException(403, "다른 멤버의 근무표는 관리자만 수정할 수 있습니다.")
+
+
+@app.put("/api/projects/{project_id}/roster/members/{member_id}", status_code=204)
+def roster_membership(project_id: TaskId, member_id: TaskId, data: RosterMembership, user: User):
+    with connect() as db:
+        require_roster_editor(db, project_id, member_id, user)
+        if not db.execute("UPDATE project_members SET roster_managed=%s WHERE project_id=%s AND user_id=%s",
+                          (data.managed, project_id, member_id)).rowcount:
+            raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
 
 
 class RosterRange(BaseModel):
@@ -1088,10 +1107,13 @@ def update_roster(project_id: TaskId, data: RosterRange, user: User):
     if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
         raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
     with connect() as db:
-        project = roster_project(db, project_id, user)
-        if project["role"] != "admin" and (project["role"] == "guest" or data.user_id != user["id"]):
-            raise HTTPException(403, "다른 멤버의 근무표는 관리자만 수정할 수 있습니다.")
-        project_member(db, project_id, data.user_id)
+        require_roster_editor(db, project_id, data.user_id, user)
+        member = db.execute("SELECT roster_managed FROM project_members WHERE project_id=%s AND user_id=%s FOR SHARE",
+                            (project_id, data.user_id)).fetchone()
+        if not member:
+            raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
+        if not member["roster_managed"]:
+            raise HTTPException(409, "일정 관리 대상에 포함한 후 입력하세요.")
         db.execute("""INSERT INTO availability(user_id,day,capacity)
             SELECT %s,%s::date+n,%s FROM generate_series(0,%s::date-%s::date) AS n
             ON CONFLICT(user_id,day) DO UPDATE SET capacity=excluded.capacity""",
