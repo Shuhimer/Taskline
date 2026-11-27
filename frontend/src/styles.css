@@ -573,3 +573,10 @@ dialog:has(.project-settings) {width:min(52rem,calc(100% - 2rem));padding:1.5rem
  .settings-members th:first-child {width:38%}
  .settings-members td:nth-child(2) {width:22%}
 }
+
+html:has(dialog[open] .project-settings) {overflow:hidden}
+dialog[open]:has(.project-settings), .project-settings {display:flex;flex-direction:column;overflow:hidden}
+.project-settings {min-height:0}
+dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink:0}
+.project-settings > section {min-height:0;overflow:auto;overscroll-behavior:contain}
+.project-settings summary, .settings-members th {overflow-wrap:anywhere}
