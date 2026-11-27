@@ -17,7 +17,7 @@ function dayPosition(value, exclusiveEnd = false) {
   return Date.parse(value + 'T00:00:00Z') / 86400000 + Number(exclusiveEnd)
 }
 
-export function rowColors(position, enabled) {
+function rowColors(position, enabled) {
   if (!enabled) return {}
   const lightness = 98 - 15 / (1 + position.depth * 0.7)
   return {
@@ -38,7 +38,8 @@ function CalendarBar({ task, start, end, position, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ move, colored, range, setRange, modes, rows, info, collapsed, toggle, openTask }) {
+export function WbsCalendar({ move, colored, options, rows, info, collapsed, toggle, openTask }) {
+  const [range, setRange] = useState([thisYear, thisYear])
   const [draft, setDraft] = useState(range.map(String))
   const [scale,setScale] = useState('year')
   const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0,7))
@@ -76,17 +77,17 @@ export function WbsCalendar({ move, colored, range, setRange, modes, rows, info,
     setDraft([String(firstYear), String(lastYear)])
   }
   return <section aria-label="WBS 일정 캘린더">
-    <div className="calendar-controls">{modes}
-    <label>시간 단위 <select aria-label="시간 단위" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="month">월간</option><option value="auto">자동</option></select></label>
+    <div className="calendar-controls"><div className="calendar-period">
+    <label>보기 방법 <select aria-label="보기 방법" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="month">월간</option><option value="auto">자동</option></select></label>
     {scale==='auto' && <span>{auto ? dates[0]+' ~ '+dates.at(-1) : '표시할 일정이 없습니다.'}</span>}
     {scale==='month' && <label>조회 월 <input type="month" value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value)}}/></label>}
     {scale==='year' &&
     <form className="calendar-toolbar" onSubmit={e => { e.preventDefault(); apply(Number(draft[0]), Number(draft[1])) }}>
-      <label>시작 연도<input type="number" min="1" max="9999" required value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} /></label>
-      <label>종료 연도<input type="number" min={Number(draft[0]) || 1} max="9999" required value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} /></label>
+      <input aria-label="시작 연도" type="number" min="1" max="9999" required value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} />
+      <span aria-hidden="true">–</span><input aria-label="종료 연도" type="number" min={Number(draft[0]) || 1} max="9999" required value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} />
       <button className="button secondary">기간 적용</button>
       <button type="button" className="date-link" onClick={() => apply(thisYear, thisYear)}>올해</button>
-    </form>}</div>
+    </form>}</div>{options}</div>
     <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label={monthly ? '일별 일정표' : '월별 일정표'} tabIndex={0}>
       <div className="calendar-content" style={{ '--years': monthly||auto?1:yearCount, '--divisions':auto?Math.min(5,end-start):monthly?days:yearCount*12 }}>
         <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>
@@ -95,11 +96,12 @@ export function WbsCalendar({ move, colored, range, setRange, modes, rows, info,
           </div> : monthly ? <div><strong>{yearNumber}년 {monthNumber}월</strong>
             <div className="cal-months" style={{gridTemplateColumns:'repeat('+days+',1fr)'}}>{Array.from({length:days},(_,i)=><span key={i}>{i+1}</span>)}</div></div> : years.map(year => <div key={year} style={{ gridColumn: year - first + 1 }}><strong>{year}년</strong><div className="cal-months">{months.map(m => <span key={m}>{m}월</span>)}</div></div>)}</div>
         </div>
+        {!rows.length && <p className="muted calendar-empty">표시할 태스크가 없습니다. 조회 범위나 완료·반려 포함 설정을 확인하세요.</p>}
         {rows.map(task => {
           const position = info.positions.get(task.id)
           return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={rowColors(position,colored)}>
-            <div className="cal-label" style={{ paddingLeft: .55 + Math.min(position.depth, 5) * .5 + 'rem' }}>
-              {!task.is_leaf && <button className="icon-button" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
+            <div className="cal-label" style={{ paddingLeft: 'min(' + (.55 + position.depth * 1.15) + 'rem, 65%)' }}>
+              {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
               <button className="cal-title" onClick={() => openTask(task.id)}><small>{position.number} · {task.progress}%</small>{task.title}<Badges task={task}/></button>

@@ -8,7 +8,7 @@ import {
 import { api, readImport } from './api'
 import { Availability, Badges, Dashboard, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
-import { WbsCalendar, rowColors } from './calendar'
+import { WbsCalendar } from './calendar'
 import { SaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
 import './styles.css'
 
@@ -191,7 +191,6 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
 }
 
 const isClosed = task => ['done', 'rejected'].includes(task.status)
-const actualDate = value => value ? new Date(value).toLocaleDateString('ko-KR') : '—'
 
 function IncludeClosed({ checked, change }) {
   return <label className="leaf-filter"><input type="checkbox" checked={checked} onChange={e => change(e.target.checked)} />완료·반려 포함</label>
@@ -409,10 +408,9 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
   )
 }
 
-function Wbs({ move, tasks, totals, info, openTask, filters }) {
+function Wbs({ move, tasks, info, openTask, filters }) {
   const [scope, setScope] = useState('')
   const selected = tasks.find((task) => task.id === Number(scope))
-  const total = selected || totals
   const scoped = selected ? tasks.filter((task) => {
     const number = info.positions.get(task.id).number
     const prefix = info.positions.get(selected.id).number
@@ -421,43 +419,14 @@ function Wbs({ move, tasks, totals, info, openTask, filters }) {
   const { collapsed, toggle, hidden } = useBranches(scoped)
   const rows = scoped.filter(task => !hidden.has(task.id))
   const [colored, setColored] = useState(false)
-  const [calendar, setCalendar] = useState(true)
-  const [range, setRange] = useState(() => Array(2).fill(new Date().getFullYear()))
-
-  const modes = (
-    <div className="wbs-modes" aria-label="WBS 표시 방식">
-        <button className="button secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>일정 캘린더</button>
-        <button className="button secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>상세 표</button>
-      </div>
-  )
-  return (
-    <>
-      <div className="view-heading">
-        <div><h2>WBS 일정 및 진행률</h2><div className="scope-progress"><span>{selected?.title || '프로젝트 전체'} · {total.completed} / {total.total}개 완료</span><Progress value={total.progress} label="조회 범위 진행률" /><strong>{total.progress}%</strong></div></div>
-        <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={colored} onChange={e=>setColored(e.target.checked)}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
+  const options = (
+    <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={colored} onChange={e=>setColored(e.target.checked)}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
           <option value="">전체 태스크</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
-      </div>
-      {!rows.length ? <Empty icon={BarChart3} title="표시할 태스크가 없습니다." text="조회 범위를 바꾸거나 완료·반려 포함을 켜세요." /> :
-        calendar ? <WbsCalendar colored={colored} move={move} range={range} setRange={setRange} modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
-        <>{modes}<div className="table-card"><table className="wbs-table">
-          <thead><tr><th scope="col">WBS</th><th scope="col">태스크</th><th scope="col">상태</th><th scope="col">계획 시작</th><th scope="col">마감일</th><th scope="col">실제 시작 / 종료</th><th scope="col">완료 / 전체</th><th scope="col">진행률</th></tr></thead>
-          <tbody>{rows.map((task) => (
-            <tr key={task.id} style={rowColors(info.positions.get(task.id),colored)} data-overdue={task.overdue} {...orderProps(task,rows,move)}>
-              <td className="task-code">{!task.is_leaf && <button className="icon-button" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>{collapsed.has(task.id) ? <ChevronRight size={15} /> : <ChevronDown size={15} />}</button>}{info.positions.get(task.id).number}</td>
-              <td><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></td>
-              <td><TaskStatus status={task.status} /><Badges task={task} /></td>
-              <td><span className="mobile-caption">계획 시작 </span>{task.planned_start || '—'}</td>
-              <td><button className="date-link" aria-label={task.title + ' 일정 열기'} onClick={() => openTask(task.id)}>{task.due_date || '일정 설정'}</button></td>
-              <td>{actualDate(task.started_at)} / {actualDate(task.ended_at)}</td>
-              <td>{task.total ? <><span className="mobile-caption">완료 / 전체 </span>{task.completed} / {task.total}</> : "집계 제외"}</td>
-              <td>{task.total ? <div className="cell-progress"><Progress value={task.progress} label={task.title + ' 진행률'} /><span>{task.progress}%</span></div> : "—"}</td>
-            </tr>
-          ))}</tbody>
-        </table></div></>}
-    </>
   )
+  return <WbsCalendar colored={colored} move={move} options={options} rows={rows} info={info}
+    collapsed={collapsed} toggle={toggle} openTask={openTask} />
 }
 
 function Team({ tasks, members, user, openTask, filters }) {
@@ -789,7 +758,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
   const matches = tagMatches(data?.tasks ?? [],selectedTags)
-  const visibleTasks = matches.tree.filter(task => includeClosed || !isClosed(task))
+  const visibleTasks = (tab === 'wbs' ? data?.tasks ?? [] : matches.tree).filter(task => includeClosed || !isClosed(task))
   async function move(id,target_id,after) {
     try {
       await api(path+'/tasks/'+id+'/order',{method:'PUT',body:{target_id,after}})
@@ -825,16 +794,16 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          <button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
+          {tab !== 'wbs' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}프로젝트 요약 · 진행률 {data.totals.progress}%
           </button>
-          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p>
+          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p></>}
           </div>
-          {tab !== 'insight' && <TagFilters tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
+          {tab !== 'insight' && tab !== 'wbs' && <TagFilters tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
-          {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} totals={data.totals} info={info} openTask={openTask} />}
+          {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
