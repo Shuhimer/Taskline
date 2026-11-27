@@ -1096,26 +1096,44 @@ def roster_membership(project_id: TaskId, member_id: TaskId, data: RosterMembers
             raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
 
 
-class RosterRange(BaseModel):
+class RosterDates(BaseModel):
     user_id: TaskId
     start: date
     end: date
+
+
+class RosterRange(RosterDates):
     capacity: Literal[0, 100]
+
+
+def check_roster_range(db, project_id, data, user):
+    if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
+        raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
+    require_roster_editor(db, project_id, data.user_id, user)
+    member = db.execute("SELECT u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s FOR SHARE",
+                        (project_id, data.user_id)).fetchone()
+    if not member:
+        raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
+    if not member["roster_managed"]:
+        raise HTTPException(409, "일정 관리 대상에 포함한 후 입력하세요.")
 
 
 @app.put("/api/projects/{project_id}/roster", status_code=204)
 def update_roster(project_id: TaskId, data: RosterRange, user: User):
-    if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
-        raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
     with connect() as db:
-        require_roster_editor(db, project_id, data.user_id, user)
-        member = db.execute("SELECT u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s FOR SHARE",
-                            (project_id, data.user_id)).fetchone()
-        if not member:
-            raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
-        if not member["roster_managed"]:
-            raise HTTPException(409, "일정 관리 대상에 포함한 후 입력하세요.")
+        check_roster_range(db, project_id, data, user)
         db.execute("""INSERT INTO availability(user_id,day,capacity)
             SELECT %s,%s::date+n,%s FROM generate_series(0,%s::date-%s::date) AS n
             ON CONFLICT(user_id,day) DO UPDATE SET capacity=excluded.capacity""",
             (data.user_id, data.start, data.capacity, data.end, data.start))
+
+@app.post("/api/projects/{project_id}/roster/toggle")
+def toggle_roster(project_id: TaskId, data: RosterDates, user: User):
+    with connect() as db:
+        check_roster_range(db, project_id, data, user)
+        return db.execute("""INSERT INTO availability(user_id, day, capacity)
+            SELECT %s, day, CASE WHEN extract(isodow FROM day) >= 6 THEN 100 ELSE 0 END
+            FROM (SELECT %s::date + n AS day FROM generate_series(0,%s::date-%s::date) AS n) dates
+            ORDER BY day
+            ON CONFLICT(user_id,day) DO UPDATE SET capacity=CASE WHEN availability.capacity>0 THEN 0 ELSE 100 END
+            RETURNING day,capacity""", (data.user_id, data.start, data.end, data.start)).fetchall()

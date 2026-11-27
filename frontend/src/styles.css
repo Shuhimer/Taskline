@@ -676,5 +676,6 @@ table.roster-wide {min-width:calc(7.6rem + var(--days) * 1.2rem)}
 .roster-key {color:#526078}
 
 
-.roster-person-setting {display:flex;align-items:center;gap:.25rem;font-size:.72rem;font-weight:500;margin-top:.3rem}
-.roster-grid td.roster-excluded {text-align:left;padding-left:.8rem;background:#f6f7f9;color:#59677a}
+ .roster-person-settings {margin:0;padding:.65rem 1rem 1rem;display:flex;flex-wrap:wrap;gap:.6rem 1.3rem;border:1px solid var(--border);border-radius:.6rem;background:white}
+.roster-person-settings legend {font-weight:650;padding:0 .35rem}
+.roster-person-settings label {display:inline-flex;align-items:center;gap:.4rem;font-size:.88rem}

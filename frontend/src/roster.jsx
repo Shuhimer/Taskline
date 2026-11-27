@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { api } from './api'
 
-const presets = [{value:100, label:'활성'}, {value:0, label:'비활성'}]
 const weekday = '일월화수목금토'
 const iso = date => date.toLocaleDateString('sv-SE')
 const monthAt = offset => {
@@ -10,7 +9,7 @@ const monthAt = offset => {
   return new Date(now.getFullYear(), now.getMonth() + offset, 1)
 }
 
-function MonthGrid({months, editable, capacity, members, project, user, path, notify, toggleMember, savingMember}) {
+function MonthGrid({months, editable, members, project, user, path, notify}) {
   const groups = months.map(({offset, navigate}) => {
     const month = monthAt(offset)
     const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
@@ -48,20 +47,17 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
     }
   },[])
 
-  async function apply(memberId, from, to, value) {
+  async function apply(memberId, from, to) {
     if(pending.current) return
     pending.current=true
     setBusy(true)
     setError('')
     const [start,end]=[from,to].sort()
     try {
-      await api(path+'/roster',{method:'PUT',body:{user_id:memberId,start,end,capacity:value}})
+      const changed = await api(path+'/roster/toggle',{method:'POST',body:{user_id:memberId,start,end}})
       setSaved(previous=>{
         const next=new Map(previous)
-        for(const date of days) {
-          const day=iso(date)
-          if(day>=start && day<=end) next.set(memberId+'/'+day,value)
-        }
+        for(const row of changed) next.set(memberId+'/'+row.day,row.capacity)
         return next
       })
       notify(start+(start===end?'':' ~ '+end)+' 일정을 저장했습니다.')
@@ -85,11 +81,8 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
       <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small>
-        {editable && <label className="roster-person-setting"><input type="checkbox" aria-label={member.name+' 일정 관리'}
-          checked={savingMember?.id===member.id?savingMember.managed:member.roster_managed}
-          disabled={!!savingMember || (project.role!=='admin' && member.id!==user.id)}
-          onChange={()=>toggleMember(member)}/>일정 관리</label>}</th>
-        {!member.roster_managed ? <td colSpan={days.length} className="roster-excluded">일정 관리 제외</td> : days.map((date,index)=>{
+        </th>
+        {days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
           const text=value>0?'활성':'비활성'
@@ -101,11 +94,8 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
             {edit ? <button type="button" disabled={busy} aria-label={label} title={label}
               onPointerDown={e=>{if(e.button===0)setSelection({id:member.id,from:day,to:day})}}
               onPointerEnter={()=>setSelection(s=>s?.id===member.id?{...s,to:day}:s)}
-              onPointerUp={()=>{if(selection?.id===member.id)apply(member.id,selection.from,day,capacity)}}
-              onClick={e=>{if(e.detail===0)apply(member.id,day,day,capacity)}}
-              onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-roster-capacity'))e.preventDefault()}}
-              onDrop={e=>{e.preventDefault();const raw=e.dataTransfer.getData('application/x-roster-capacity')
-                if(presets.some(p=>String(p.value)===raw))apply(member.id,day,day,Number(raw))}}>
+              onPointerUp={()=>{if(selection?.id===member.id)apply(member.id,selection.from,day)}}
+              onClick={e=>{if(e.detail===0)apply(member.id,day,day)}}>
               {mark}</button> : <span title={label} aria-label={label}>{mark}</span>}
           </td>
         })}</tr>)}</tbody>
@@ -117,7 +107,6 @@ export function Roster({path,members,project,user,refresh}) {
   const [edit,setEdit]=useState(false)
   const [left,setLeft]=useState(0)
   const [right,setRight]=useState(1)
-  const [capacity,setCapacity]=useState(100)
   const [notice,setNotice]=useState('')
   const changeMode=value=>{setEdit(value);setNotice('')}
   const [savingMember,setSavingMember]=useState(null)
@@ -132,19 +121,22 @@ export function Roster({path,members,project,user,refresh}) {
     } catch(e){setError(e.message)}
     finally {setSavingMember(null)}
   }
-  const props={path,members:edit?members:managed,project,user,capacity,notify:setNotice,toggleMember,savingMember}
+  const props={path,members:managed,project,user,notify:setNotice}
   return <div className="roster">
     <header className="roster-heading"><div><h2>근무표</h2><p>관리 대상 {managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.</p></div>
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>조회 모드</button>
       {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {edit && !!managed.length && <div className="roster-tools"><div>{presets.map(p=><button key={p.value} draggable className="button secondary" aria-pressed={capacity===p.value}
-      onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label}</button>)}</div>
-      <p>근무 상태를 선택하고 날짜 범위를 드래그하거나, 상태 버튼을 날짜 칸에 끌어 놓으세요.</p></div>}
-    {(edit ? members.length : managed.length) ? <><small className="roster-key">● 활성　– 비활성</small>
+    {managed.length ? <><small className="roster-key">● 활성　– 비활성{edit && '　·　날짜를 클릭하거나 범위를 드래그하면 각 날짜의 상태가 반전됩니다.'}</small>
     <MonthGrid key={(edit ? 'edit'+left : 'view'+left+':'+right)+'/'+managed.map(m=>m.id).join(',')}
       months={edit ? [{offset:left,navigate:setLeft}] : [{offset:left,navigate:setLeft},{offset:right,navigate:setRight}]}
       editable={edit} {...props}/></> : <p>이 프로젝트의 일정 관리 대상이 없습니다.</p>}
+    {edit && <fieldset className="roster-person-settings"><legend>사용자별 일정 관리</legend>
+      {members.map(member=><label key={member.id}><input type="checkbox" aria-label={member.name+' 일정 관리'}
+        checked={savingMember?.id===member.id?savingMember.managed:member.roster_managed}
+        disabled={!!savingMember || (project.role!=='admin' && member.id!==user.id)}
+        onChange={()=>toggleMember(member)}/>{member.name}</label>)}
+    </fieldset>}
     {notice && <p role="status">{notice}</p>}
   </div>
 }
