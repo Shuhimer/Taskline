@@ -843,7 +843,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
       <Home size={17} /><h1>프로젝트</h1>
-      <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
+      <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>전역 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
     </header>
     <div className="workspace home-workspace">
       {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
@@ -1025,7 +1025,7 @@ function SignedIn({ user, onExpired }) {
           <div className="workspace"><Dashboard selectProject={selectProject}/></div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
-      {permissions && <Dialog title="프로젝트 생성 권한 관리" close={() => setPermissions(false)}><CreationSettings close={() => setPermissions(false)} /></Dialog>}
+      {permissions && <Dialog title="전역 권한 관리" close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
       {agentOpen !== null && <Assistant key={'agent-' + (project?.id ?? 'home')} project={project} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}

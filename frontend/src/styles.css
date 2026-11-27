@@ -630,3 +630,10 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
  .creation-accounts th:first-child {width:52%}
  .creation-accounts td:nth-child(2) {width:25%}
 }
+
+@media(min-width:700px) {
+ .creation-grant {grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto}
+}
+@media(max-width:699px) {
+ .creation-grant {grid-template-columns:1fr}
+}

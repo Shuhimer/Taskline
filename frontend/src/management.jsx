@@ -30,10 +30,11 @@ export function SaveForm({ children, submit, button }) {
   </form>
 }
 
-export function CreationSettings({ close }) {
+export function CreationSettings({ close, user }) {
   const endpoint = '/admin/project-creation'
   const [accounts, setAccounts] = useState(null)
   const [email, setEmail] = useState('')
+  const [role, setRole] = useState('creator')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(null)
 
@@ -44,15 +45,18 @@ export function CreationSettings({ close }) {
     return () => { active = false }
   }, [])
 
-  async function changePermission(target, allowed) {
+  async function changePermission(target, allowed, permission) {
     if (busy) return
+    const admin = permission === 'admin'
+    if (admin && !window.confirm(target + ' 계정의 전체 관리자 권한을 ' + (allowed ? '부여' : '해제') + '할까요?')) return
     setBusy(true)
     setNotice(null)
     try {
-      const account = await api(endpoint, { method: 'PUT', body: { email: target, allowed } })
+      const account = await api(admin ? '/admin/administrators' : endpoint, { method: 'PUT', body: { email: target, allowed } })
+      if (admin && !allowed && account.id === user.id) { window.location.reload(); return }
       setAccounts(await api(endpoint))
       if (allowed) setEmail('')
-      setNotice({ text: account.name + ' 계정의 생성 권한을 ' + (allowed ? '부여했습니다.' : '해제했습니다.') })
+      setNotice({ text: account.name + (admin ? ' 계정의 전체 관리자 권한을 ' : ' 계정의 프로젝트 생성 권한을 ') + (allowed ? '부여했습니다.' : '해제했습니다.') })
     } catch (error) {
       setNotice({ error: true, text: error.message })
     } finally {
@@ -60,24 +64,26 @@ export function CreationSettings({ close }) {
     }
   }
 
+  const adminCount = accounts?.filter(account => account.is_admin).length
   return <div className="project-settings creation-settings">
     <section aria-label="프로젝트 생성 권한">
-      <p className="creation-scope">새 프로젝트를 만들 수 있는 계정을 관리합니다. 전체 관리자는 이 권한을 기본으로 갖습니다.</p>
+      <p className="creation-scope">전체 관리자는 여러 명을 지정할 수 있으며, 모든 프로젝트와 전역 권한을 관리합니다.</p>
       <form className="form creation-grant" onSubmit={event => {
         event.preventDefault()
-        changePermission(email.trim(), true)
+        changePermission(email.trim(), true, role)
       }}>
         <label>가입한 계정 이메일<input type="email" required value={email} disabled={busy} onChange={e => setEmail(e.target.value)} /></label>
+        <label>부여할 권한<select value={role} onChange={e => setRole(e.target.value)} disabled={busy}><option value="creator">프로젝트 생성</option><option value="admin">전체 관리자</option></select></label>
         <button className="button primary" disabled={busy}>권한 부여</button>
       </form>
-      <h3>생성 권한 보유자 {accounts && <small>{accounts.length}명</small>}</h3>
+      <h3>전역 권한 보유자 {accounts && <small>{accounts.length}명</small>}</h3>
       {accounts ? <table className="settings-members creation-accounts">
         <thead><tr><th scope="col">계정</th><th scope="col">현재 권한</th><th scope="col">관리</th></tr></thead>
         <tbody>{accounts.map(person => <tr key={person.email}>
           <th scope="row">{person.name}<small>{person.email}</small></th>
           <td><span className="member-role">{person.is_admin ? '전체 관리자' : '프로젝트 생성'}</span></td>
-          <td>{person.is_admin ? <small className="muted">기본 권한</small> :
-            <button className="button secondary" disabled={busy} aria-label={person.name+' 생성 권한 해제'} onClick={() => changePermission(person.email, false)}>권한 해제</button>}</td>
+          <td>{person.is_admin && adminCount === 1 ? <small className="muted">마지막 전체 관리자</small> :
+            <button className="button secondary" disabled={busy} aria-label={person.name+(person.is_admin ? ' 전체 관리자 해제' : ' 생성 권한 해제')} onClick={() => changePermission(person.email, false, person.is_admin ? 'admin' : 'creator')}>권한 해제</button>}</td>
         </tr>)}</tbody>
       </table> : !notice && <p role="status">계정 목록을 불러오는 중입니다.</p>}
     </section>

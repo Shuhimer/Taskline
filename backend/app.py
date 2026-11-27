@@ -286,6 +286,25 @@ def list_creators(user: User):
         return db.execute("SELECT name, email, is_admin FROM users WHERE is_admin OR can_create ORDER BY name, id").fetchall()
 
 
+@app.put("/api/admin/administrators")
+def administrator_permission(data: CreationPermission, user: User):
+    with connect() as db:
+        # Serialize administrator changes before checking the actor and remaining admins.
+        db.execute("SELECT pg_advisory_xact_lock(78516432)")
+        actor = db.execute("SELECT is_admin FROM users WHERE id=%s", (user["id"],)).fetchone()
+        if not actor or not actor["is_admin"]:
+            raise HTTPException(403, "전체 관리자 권한이 필요합니다.")
+        target = db.execute("SELECT id, is_admin FROM users WHERE email=%s FOR UPDATE", (data.email,)).fetchone()
+        if not target:
+            raise HTTPException(404, "등록된 계정을 찾을 수 없습니다.")
+        if target["is_admin"] and not data.allowed and not db.execute(
+            "SELECT 1 FROM users WHERE is_admin AND id<>%s LIMIT 1", (target["id"],)
+        ).fetchone():
+            raise HTTPException(409, "마지막 전체 관리자 권한은 해제할 수 없습니다.")
+        return db.execute("UPDATE users SET is_admin=%s WHERE id=%s RETURNING id, name, is_admin",
+                          (data.allowed, target["id"])).fetchone()
+
+
 @app.put("/api/admin/project-creation")
 def creation_permission(data: CreationPermission, user: User):
     if not user["is_admin"]:
