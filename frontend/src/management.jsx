@@ -51,11 +51,11 @@ export function CreationSettings() {
 }
 
 export function MemberSettings({ tags, user, path, project, members, refresh }) {
-  const [section, setSection] = useState('members')
+  const [section, setSection] = useState('general')
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label="프로젝트 설정 항목" className="settings-navigation">
-      {[['members','멤버 및 권한'],['general','기본 정보'],['tags','태그 관리']].map(([id,label]) =>
+      {[['general','기본 정보'],['tags','태그 관리'],['members','멤버 및 권한']].map(([id,label]) =>
         <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
