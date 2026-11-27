@@ -10,13 +10,16 @@ const monthAt = offset => {
   return new Date(now.getFullYear(), now.getMonth() + offset, 1)
 }
 
-function MonthGrid({offset, navigate, editable, capacity, members, project, user, path, notify}) {
-  const month = monthAt(offset)
-  const first = iso(month)
-  const days = Array.from({length:new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()},
-    (_,i) => new Date(month.getFullYear(), month.getMonth(), i+1))
+function MonthGrid({months, editable, capacity, members, project, user, path, notify}) {
+  const groups = months.map(({offset, navigate}) => {
+    const month = monthAt(offset)
+    const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
+    const days = Array.from({length:count}, (_,i) => new Date(month.getFullYear(), month.getMonth(), i+1))
+    return {offset, navigate, days, title:month.toLocaleDateString('ko-KR', {year:'numeric', month:'long'})}
+  })
+  const monthKeys = groups.map(group=>iso(group.days[0])).join(',')
+  const days = groups.flatMap(group=>group.days)
   const today = iso(new Date())
-  const title = month.toLocaleDateString('ko-KR', {year:'numeric',month:'long'})
   const [saved, setSaved] = useState(null)
   const [error, setError] = useState('')
   const [revision,setRevision] = useState(0)
@@ -26,11 +29,13 @@ function MonthGrid({offset, navigate, editable, capacity, members, project, user
   useEffect(() => {
     let current = true
     setError('')
-    api(path+'/roster?month='+first).then(rows=>{
+    const requests = [...new Set(monthKeys.split(','))].map(month=>api(path+'/roster?month='+month))
+    Promise.all(requests).then(results=>{
+      const rows = results.flat()
       if (current) setSaved(new Map(rows.map(row=>[row.user_id+'/'+row.day,row.capacity])))
     }).catch(e=>{if(current)setError(e.message)})
     return () => {current=false}
-  },[path,first,revision])
+  },[path,monthKeys,revision])
   useEffect(()=>{
     const cancel=()=>setSelection(null)
     window.addEventListener('pointerup',cancel)
@@ -68,24 +73,26 @@ function MonthGrid({offset, navigate, editable, capacity, members, project, user
     const day=date.getDay()
     return {'data-weekend':day===6?'sat':day===0?'sun':undefined,'data-today':iso(date)===today || undefined}
   }
-  return <section className="roster-month" aria-label={title+' 근무표'}>
-    <header><h3>{title}</h3><div>
-      <button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={18}/></button>
-      <button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={18}/></button>
-    </div></header>
+  return <section className="roster-month" aria-label="월별 근무표">
     {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>다시 조회</button></p>}
-    {saved ? <div className="roster-scroll"><table className="roster-grid">
-      <thead><tr><th scope="col">멤버</th>{days.map(date=><th key={date.getDate()} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
+    {saved ? <div className="roster-scroll"><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
+      <colgroup><col className="roster-name-col"/></colgroup>
+      {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
+      <thead><tr><th scope="col" rowSpan={2}>멤버</th>
+        {groups.map(({title,days,offset,navigate},index)=><th key={index} colSpan={days.length} scope="colgroup">
+          <div className="roster-month-nav"><button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
+            <h3>{title}</h3><button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
+        </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
       <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small></th>
-        {days.map(date=>{
+        {days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
           const text=presets.find(p=>p.value===value)?.label ?? value+'%'
           const label=member.name+' '+day+' '+text
           const edit=editable && (project.role==='admin' || user.id===member.id)
           const selected=selection?.id===member.id && day>=selectionStart && day<=selectionEnd
-          return <td key={day} {...attrs(date)} data-selected={selected || undefined} data-capacity={value}>
+          return <td key={index} {...attrs(date)} data-selected={selected || undefined} data-capacity={value}>
             {edit ? <button type="button" disabled={busy} aria-label={label} title={label}
               onPointerDown={e=>{if(e.button===0)setSelection({id:member.id,from:day,to:day})}}
               onPointerEnter={()=>setSelection(s=>s?.id===member.id?{...s,to:day}:s)}
@@ -94,7 +101,7 @@ function MonthGrid({offset, navigate, editable, capacity, members, project, user
               onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-roster-capacity'))e.preventDefault()}}
               onDrop={e=>{e.preventDefault();const raw=e.dataTransfer.getData('application/x-roster-capacity')
                 if(presets.some(p=>String(p.value)===raw))apply(member.id,day,day,Number(raw))}}>
-              {text}</button> : <span title={label}>{text}</span>}
+              {text}</button> : <span title={label} aria-label={label}>{editable || !presets.some(p=>p.value===value) ? text : text[0]}</span>}
           </td>
         })}</tr>)}</tbody>
     </table></div> : !error && <p role="status">근무표를 불러오는 중입니다.</p>}
@@ -116,8 +123,10 @@ export function Roster({path,members,project,user}) {
     {edit && <div className="roster-tools"><div>{presets.map(p=><button key={p.value} draggable className="button secondary" aria-pressed={capacity===p.value}
       onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label} {p.value}%</button>)}</div>
       <p>근무 유형을 선택한 뒤 한 멤버의 날짜 범위를 드래그하거나, 유형을 날짜 칸에 끌어 놓으세요.</p></div>}
-    <MonthGrid key={'a'+left+edit} offset={left} navigate={setLeft} editable={edit} {...props}/>
-    {!edit && <MonthGrid key={'b'+right} offset={right} navigate={setRight} editable={false} {...props}/>}
+    {!edit && <small className="roster-key">근 · 근무　반 · 반일　휴 · 휴무</small>}
+    <MonthGrid key={edit ? 'edit'+left : 'view'+left+':'+right}
+      months={edit ? [{offset:left,navigate:setLeft}] : [{offset:left,navigate:setLeft},{offset:right,navigate:setRight}]}
+      editable={edit} {...props}/>
     {notice && <p role="status">{notice}</p>}
   </div>
 }
