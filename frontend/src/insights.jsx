@@ -80,7 +80,6 @@ export function History({path,revision=0,limit=100}) {
 
 export function TaskControls({task,path,data,user,refresh,close}) {
   const [error,setError]=useState('')
-  const [history,setHistory]=useState(false)
   const [confirm,setConfirm]=useState(false)
   const base=path+'/tasks/'+task.id
   const editor=data.project.role!=='guest'
@@ -102,8 +101,6 @@ export function TaskControls({task,path,data,user,refresh,close}) {
         onClick={()=>change(base+'/tags/'+tag.id,task.tag_ids.includes(tag.id)?'DELETE':'PUT').catch(e=>setError(e.message))}>{tag.name}</button>)}</div>
       {!data.tags.length && <p>프로젝트 설정에서 태그를 추가할 수 있습니다.</p>}
     </details>
-    <History key={String(history)} limit={history?100:10} path={path+'/history?task_id='+task.id} revision={data}/>
-    <button className="date-link" onClick={()=>setHistory(!history)}>{history?'최근 10건만 보기':'전체 변경 이력 보기'}</button>
     {admin && task.is_leaf && ['done','rejected'].includes(task.status) && (confirm?<div><p>이 작업과 댓글·첨부파일을 삭제할까요?</p>
       <button className="button secondary" onClick={()=>setConfirm(false)}>취소</button> <button className="button secondary" onClick={async()=>{
         try {await change(base,'DELETE');close()} catch(e){setError(e.message)}

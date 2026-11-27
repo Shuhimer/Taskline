@@ -6,7 +6,7 @@ import {
   GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
 import { api, readImport } from './api'
-import { Availability, Badges, Dashboard, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
+import { Availability, Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
 import { WbsCalendar } from './calendar'
 import { SaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
@@ -564,7 +564,7 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
 
 const commentDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 
-function Discussion({ path, user, refresh }) {
+function useDiscussion(path, refresh) {
   const [discussion, setDiscussion] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -608,8 +608,12 @@ function Discussion({ path, user, refresh }) {
     }
   }
 
-  return <>
-    <section className="discussion-section" aria-labelledby="attachments-heading">
+  return { path, refresh, discussion, busy, load, submit, error, setError }
+}
+
+function Attachments({ user, thread }) {
+  const { path, refresh, discussion, busy, load, submit, setError } = thread
+  return <section className="discussion-section" aria-labelledby="attachments-heading">
       <h3 id="attachments-heading"><Paperclip size={18} /> 첨부파일 <span>{discussion?.attachments.length ?? ''}</span></h3>
       {!!discussion?.attachments.length && <ul className="attachment-list">{discussion.attachments.map((file) => (
         <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
@@ -625,7 +629,11 @@ function Discussion({ path, user, refresh }) {
         <button className="button secondary" disabled={!!busy}><Upload size={16} /> 첨부</button>
       </form>
     </section>
-    <section className="discussion-section" aria-labelledby="comments-heading">
+}
+
+function Comments({ user, thread }) {
+  const { path, refresh, discussion, busy, load, submit } = thread
+  return <section className="discussion-section" aria-labelledby="comments-heading">
       <h3 id="comments-heading"><MessageSquare size={18} /> 댓글 <span>{discussion?.comments.length ?? ''}</span></h3>
       {discussion && (!discussion.comments.length ? <p className="muted">아직 댓글이 없습니다.</p> :
         <ul className="comment-list">{discussion.comments.map((comment) => (
@@ -642,11 +650,11 @@ function Discussion({ path, user, refresh }) {
         <button className="button primary" disabled={!!busy}>댓글 등록</button>
       </form>
     </section>
-    {error && <p className="error" role="alert">{error}</p>}
-  </>
 }
 
 function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
+  const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
+  const [fullHistory, setFullHistory] = useState(false)
   return (
     <Dialog title={task.title} close={close}>
       <div className="task-detail-layout"><div className="details detail-main">
@@ -657,6 +665,8 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
         }}><label>태스크 이름<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>설명<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></SaveForm></details>}
+        <Attachments user={user} thread={thread} />
+        {thread.error && <p className="error" role="alert">{thread.error}</p>}
         {task.status !== 'rejected' && <div className="detail-progress"><span>{task.completed} / {task.total}개 완료</span><Progress value={task.progress} label="태스크 진행률" /><strong>{task.progress}%</strong></div>}
         <div className="assignee">{task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</> : task.is_leaf && <span>미배정</span>}</div>
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
@@ -669,7 +679,11 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}
         </div>
-        <div className="details detail-conversation"><Discussion user={user} refresh={refresh} key={task.id} path={path + '/tasks/' + task.id} /></div>
+        <div className="details detail-conversation">
+          <Comments user={user} thread={thread} />
+          <History key={String(fullHistory)} limit={fullHistory ? 100 : 10} path={path + '/history?task_id=' + task.id} revision={data} />
+          <button className="date-link" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? '최근 10건만 보기' : '전체 변경 이력 보기'}</button>
+        </div>
       </div>
     </Dialog>
   )
