@@ -487,7 +487,6 @@ dialog::backdrop { background: #131d30a0; }
     grid-template-columns: max-content minmax(0, 1fr) clamp(10.5rem, 14vw, 13rem);
   }
   .todo .column-items { grid-template-columns: var(--board-card-width); scrollbar-gutter: stable; }
-  .kanban-column { min-height: 12rem; }
   .doing .column-items { grid-template-columns: repeat(auto-fill, min(100%, var(--board-card-width))); }
   .doing .column-empty { grid-column: 1 / -1; }
   .member-grid { grid-template-columns: repeat(auto-fill,minmax(17rem,1fr)); }
@@ -527,7 +526,10 @@ dialog::backdrop { background: #131d30a0; }
 .agent-starters .button { justify-content: flex-start; text-align: left; white-space: normal; }
 .agent-launch[aria-expanded=true] { border-color: #678bb4; background: #dfeafa; }
 @media (min-width: 841px) {
-  .kanban-column { display: flex; flex-direction: column; max-height: max(16rem, calc(100dvh - 17rem)); }
+  .main-area:has(.kanban) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+  .project-workspace:has(.kanban) { display: flex; flex-direction: column; width: 100%; padding-bottom: 1rem; }
+  .project-workspace > .kanban { flex: 1 0 16rem; grid-template-rows: minmax(0, 1fr); }
+  .kanban-column { display: flex; flex-direction: column; align-self: stretch; min-height: 0; }
   .column-items { overflow-y: auto; min-height: 0; scroll-padding-block: .4rem; }
   .column-items:focus-visible { outline-offset: -2px; }
   .column-heading { flex-shrink: 0; }
