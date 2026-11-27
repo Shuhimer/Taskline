@@ -973,15 +973,33 @@ def admin_dashboard(user: User):
 @app.get("/api/dashboard")
 def dashboard(user: User):
     with connect() as db:
-        return db.execute("""WITH leaves AS (SELECT t.* FROM tasks t WHERE NOT EXISTS
-                        (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id))
-            SELECT p.id,p.name,count(t.id) FILTER(WHERE status='todo') AS todo,
-            count(t.id) FILTER(WHERE status='doing') AS doing,
-            count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date<current_date) AS overdue,
-            count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date BETWEEN current_date AND current_date+7) AS soon
-            FROM projects p LEFT JOIN leaves t ON t.project_id=p.id
-            WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            GROUP BY p.id ORDER BY overdue DESC,soon DESC,p.name""", (user["is_admin"], user["id"])).fetchall()
+        return db.execute("""
+            WITH visible AS (
+                SELECT p.id, p.name, p.description, u.name AS owner_name
+                FROM projects p LEFT JOIN users u ON u.id=p.owner_id
+                WHERE p.public_intake OR %s OR EXISTS (
+                    SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
+            ), leaves AS (
+                SELECT t.*, row_number() OVER (
+                    PARTITION BY t.project_id ORDER BY
+                    CASE WHEN t.status IN ('todo','doing') THEN t.due_date END NULLS LAST, t.id
+                ) AS due_rank
+                FROM tasks t JOIN visible p ON p.id=t.project_id
+                WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
+            )
+            SELECT p.id, p.name, p.description, p.owner_name,
+                (SELECT count(*) FROM project_members m WHERE m.project_id=p.id) AS member_count,
+                count(t.id) FILTER (WHERE t.status='todo') AS todo,
+                count(t.id) FILTER (WHERE t.status='doing') AS doing,
+                count(t.id) FILTER (WHERE t.status='done') AS done,
+                count(t.id) FILTER (WHERE t.status IN ('todo','doing') AND t.due_date<current_date) AS overdue,
+                count(t.id) FILTER (WHERE t.status IN ('todo','doing') AND t.due_date BETWEEN current_date AND current_date+7) AS soon,
+                coalesce(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'date',t.due_date,
+                    'assignee',a.name,'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
+                    FILTER (WHERE t.due_rank<=5 AND t.status IN ('todo','doing') AND t.due_date IS NOT NULL),'[]') AS deadlines
+            FROM visible p LEFT JOIN leaves t ON t.project_id=p.id LEFT JOIN users a ON a.id=t.assignee_id
+            GROUP BY p.id,p.name,p.description,p.owner_name ORDER BY overdue DESC,soon DESC,p.name,p.id
+            """, (user["is_admin"], user["id"])).fetchall()
 
 
 class CapacityInput(BaseModel):

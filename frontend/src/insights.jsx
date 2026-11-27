@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { CalendarDays, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
 import { api } from './api'
 import { SaveForm } from './management'
 
@@ -6,7 +7,7 @@ const today = () => new Date().toLocaleDateString('sv-SE')
 const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글',attachment:'첨부파일',title:'태스크 이름',description:'설명',actual_start:'실제 시작',actual_end:'실제 종료',legacy_complete:'기존 완료'}
 
 function useRows(path, revision=0) {
-  const [state,setState] = useState({rows:[],error:''})
+  const [state,setState] = useState({rows:[],error:'',loading:true})
   useEffect(() => {
     let current=true
     api(path).then(rows => { if(current) setState({rows,error:''}) }).catch(e => { if(current) setState({rows:[],error:e.message}) })
@@ -126,10 +127,42 @@ export function ProjectInsight({path,data,openTask}) {
 }
 
 export function Dashboard({selectProject}) {
-  const {rows,error}=useRows('/dashboard')
-  return <section><h2>프로젝트 현황</h2>{error && <p role="alert">{error}</p>}<div className="table-card"><table><thead><tr>{['프로젝트','날씨','할 일','진행 중','지연','7일 내 마감'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
-    {rows.map(r=><tr key={r.id}><td><button className="card-title" onClick={()=>selectProject(r.id)}>{r.name}</button></td><td>{r.overdue?'🌧 비':r.soon?'☁ 구름':'☀ 맑음'}</td>{['todo','doing','overdue','soon'].map(k=><td key={k}>{r[k]}</td>)}</tr>)}
-  </tbody><tfoot><tr><th colSpan={2}>합계</th>{['todo','doing','overdue','soon'].map(k=><td key={k}>{rows.reduce((n,r)=>n+r[k],0)}</td>)}</tr></tfoot></table></div></section>
+  const {rows, error, loading} = useRows('/dashboard')
+  if (error) return <p role="alert">{error}</p>
+  if (loading) return <p role="status">프로젝트 현황을 불러오는 중입니다.</p>
+  if (!rows.length) return <p>접근 가능한 프로젝트가 없습니다.</p>
+
+  const sum = key => rows.reduce((total, project) => total + project[key], 0)
+  const deadlines = rows.flatMap(project => project.deadlines.map(task => ({...task, project})))
+    .sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id).slice(0,5)
+  const metrics = [
+    [FolderKanban,'프로젝트',rows.length,'완료된 작업 '+sum('done')+'개'],
+    [Clock3,'진행 중',sum('doing'),'대기 중인 작업 '+sum('todo')+'개'],
+    [CloudRain,'마감 지연',sum('overdue'),'지연 발생 프로젝트 '+rows.filter(p=>p.overdue).length+'개'],
+    [CalendarDays,'7일 내 마감',sum('soon'),'오늘부터 7일 뒤까지'],
+  ]
+  return <div className="dashboard-overview">
+    <div className="dashboard-metrics">{metrics.map(([Icon,label,count,detail])=>
+      <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}</strong><small>{detail}</small></div>)}</div>
+    <section className="dashboard-panel"><h2>프로젝트별 현황</h2>
+      <div className="dashboard-table-wrap"><table><thead><tr>{['프로젝트','일정 상태','소유자 · 멤버','작업 구성'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+      <tbody>{rows.map(p=>{
+        const Weather = p.overdue ? CloudRain : p.soon ? Cloud : Sun
+        return <tr key={p.id}><td><button className="card-title" onClick={()=>selectProject(p.id)}>{p.name}</button>
+          {p.description && <small>{p.description}</small>}</td>
+          <td><span className={'dashboard-weather '+(p.overdue?'late':p.soon?'soon':'clear')}><Weather size={16}/>
+            {p.overdue?'지연 '+p.overdue+'건':p.soon?'마감 임박':'정상'}</span>{p.soon>0 && <small>7일 내 마감 {p.soon}건</small>}</td>
+          <td>{p.owner_name || '소유자 미지정'}<small>멤버 {p.member_count}명</small></td>
+          <td><div className="dashboard-bar" aria-hidden="true">{['todo','doing','done'].map(key=>p[key]>0 && <i key={key} className={key} style={{flex:p[key]}}/>)}</div>
+            <small>할 일 {p.todo} · 진행 중 {p.doing} · 완료 {p.done}</small></td></tr>
+      })}</tbody></table></div></section>
+    <section className="dashboard-panel"><h2>먼저 확인할 마감 일정</h2>
+      {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id}>
+        <time dateTime={t.date}>{t.date}</time><div><strong>{t.title}</strong><small>{t.project.name} · {t.assignee || '미배정'}</small></div>
+        <span className={t.days<0?'late':''}>{t.days<0?-t.days+'일 지연':t.days===0?'오늘 마감':t.days+'일 남음'}</span>
+      </li>)}</ul> : <p className="muted">마감일이 지정된 미종료 작업이 없습니다.</p>}
+    </section>
+  </div>
 }
 
 export function Availability({path}) {

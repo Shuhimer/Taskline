@@ -598,3 +598,27 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
 .general-fields {display:grid;gap:.8rem;border:0;margin:0;padding:0;min-width:0}
 .project-settings-footer {flex:none;display:flex;align-items:center;justify-content:flex-end;gap:.55rem;border-top:1px solid var(--border);margin-top:1rem;padding-top:1rem}
 .project-settings-footer > span {margin-right:auto;font-size:.86rem}
+
+.dashboard-overview {display:grid;gap:1rem;margin-top:.75rem}
+.dashboard-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.8rem}
+.dashboard-metric,.dashboard-panel {background:white;border:1px solid var(--border);border-radius:.75rem}
+.dashboard-metric {display:grid;gap:.4rem;padding:1rem 1.15rem}
+.dashboard-metric > div {display:flex;gap:.5rem;align-items:center;font-weight:650}
+.dashboard-metric strong {font-size:2rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.dashboard-overview small {display:block;color:#53627a;font-size:.8rem}
+.dashboard-metric:nth-child(3) svg,.dashboard-overview .late {color:#a03224}
+.dashboard-panel {padding:1.1rem 1.2rem;min-width:0}
+.dashboard-panel h2 {font-size:1.08rem;margin:0 0 .8rem}
+.dashboard-table-wrap {overflow:auto}
+.dashboard-panel table {width:100%;min-width:42rem}
+.dashboard-panel td,.dashboard-panel th {padding:.7rem .55rem;text-align:left}
+.dashboard-panel td small {margin-top:.25rem}
+.dashboard-weather {display:inline-flex;align-items:center;gap:.35rem;font-size:.84rem;font-weight:650}
+.dashboard-weather.clear {color:#31674d}
+.dashboard-weather.soon {color:#825315}
+.dashboard-bar {display:flex;height:.42rem;border-radius:1rem;overflow:hidden;background:#eef1f5;max-width:13rem}
+.dashboard-bar .todo {background:#98a6ba}.dashboard-bar .doing {background:#507cad}.dashboard-bar .done {background:#52876d}
+.dashboard-deadlines {list-style:none;margin:0;padding:0}
+.dashboard-deadlines li {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:1rem;border-top:1px solid var(--border);padding:.65rem 0;font-size:.86rem}
+.dashboard-deadlines small {margin-top:.18rem}
+.dashboard-deadlines time {color:#4b5a70;font-variant-numeric:tabular-nums}
