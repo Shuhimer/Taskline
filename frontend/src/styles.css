@@ -475,7 +475,7 @@ dialog::backdrop { background: #131d30a0; }
 .task-detail-layout { display: grid; gap: 1rem; }
 .detail-main, .detail-conversation { min-width: 0; align-content: start; }
 @media (min-width: 841px) {
-  .kanban { grid-template-columns: repeat(2,minmax(0,1fr)) clamp(10.5rem,14vw,13rem); }
+  .kanban { grid-template-columns: minmax(0,.5fr) minmax(0,1.5fr) clamp(10.5rem,14vw,13rem); }
   .kanban-column { min-height: 12rem; }
   .member-grid { grid-template-columns: repeat(auto-fill,minmax(17rem,1fr)); }
   dialog:has(.task-detail-layout) { width: min(58rem,calc(100% - 3rem)); }

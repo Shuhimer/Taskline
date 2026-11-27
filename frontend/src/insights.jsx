@@ -3,7 +3,6 @@ import { CalendarDays, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucid
 import { api } from './api'
 import { SaveForm } from './management'
 
-const today = () => new Date().toLocaleDateString('sv-SE')
 const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글',attachment:'첨부파일',title:'태스크 이름',description:'설명',actual_start:'실제 시작',actual_end:'실제 종료',legacy_complete:'기존 완료'}
 
 function useRows(path, revision=0) {
@@ -163,18 +162,4 @@ export function Dashboard({selectProject}) {
       </li>)}</ul> : <p className="muted">마감일이 지정된 미종료 작업이 없습니다.</p>}
     </section>
   </div>
-}
-
-export function Availability({path}) {
-  const [day,setDay]=useState(today)
-  const [revision,setRevision]=useState(0)
-  const {rows,error}=useRows(path?path+'/availability?day='+day:'/availability/me',revision)
-  return <section className="insight"><h3>{path?'팀 근무 가능률':'내 근무 가능일'}</h3>
-    <label>날짜 <input type="date" value={day} onChange={e=>{if(e.target.value)setDay(e.target.value)}}/></label>
-    {!path && <SaveForm button="전역 일정 저장" submit={async v=>{await api('/availability/me',{method:'PUT',body:{day,capacity:Number(v.capacity)}});setRevision(n=>n+1)}}>
-      <label>근무 가능률 (%)<input type="number" name="capacity" required min="0" max="100" key={day+':'+revision+':'+rows.length} defaultValue={rows.find(r=>r.day===day)?.capacity ?? ([0,6].includes(new Date(day+'T12:00').getDay())?0:100)}/></label></SaveForm>}
-    <p>기본 근무 가능률은 평일 100%, 주말 0%입니다.</p>
-    {error && <p role="alert">{error}</p>}
-    <ul>{rows.map(r=><li key={r.id??r.day}>{r.name??r.day} · {r.capacity}%</li>)}</ul>
-  </section>
 }
