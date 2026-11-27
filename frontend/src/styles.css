@@ -161,6 +161,13 @@ h1 { font-size: clamp(1.42rem, 2.6vw, 2rem); font-weight: 800; letter-spacing: -
 .column-items { display: grid; gap: .62rem; padding: 0 .62rem .62rem; }
 .task-card { padding: .82rem; background: white; border: 1px solid #e0e5ee; border-radius: .65rem; box-shadow: var(--shadow); min-width: 0; }
 .task-card[draggable="true"] { cursor: grab; }
+.doing .task-card { display: flex; flex-direction: column; align-items: stretch; }
+.doing .card-title { align-self: flex-start; }
+.card-progress { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: .5rem; margin-top: auto; padding-top: .65rem; color: #345780; font-size: .78rem; }
+.card-progress strong { text-align: right; font-variant-numeric: tabular-nums; }
+.card-progress .progress { accent-color: #386ca8; }
+.card-progress .progress::-webkit-progress-value { background: #386ca8; }
+.card-progress .progress::-moz-progress-bar { background: #386ca8; }
 .task-card.dragging { opacity: .52; cursor: grabbing; }
 .card-meta { display: flex; justify-content: space-between; align-items: center; gap: .4rem; margin-bottom: .42rem; }
 .card-badges { display: flex; align-items: center; gap: .2rem; }

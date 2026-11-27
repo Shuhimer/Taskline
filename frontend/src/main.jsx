@@ -237,10 +237,14 @@ function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragg
       </div>
       <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
       <Badges task={task} />
-      {task.status === 'doing' && <small className="due-tag">진행률 {task.progress}%</small>}
       {task.due_date && <small className="due-tag">마감 {task.due_date}</small>}
       {parent && <div className="card-parent"><GitBranch size={14} /><span>{parent.title}</span></div>}
       {task.description && <p className="card-description">{task.description}</p>}
+      {task.status === 'doing' && <div className="card-progress">
+        <span>진행률</span>
+        <Progress value={task.progress} label={task.title + ' 진행률'} />
+        <strong>{task.progress}%</strong>
+      </div>}
       <div className="card-footer">
         <div className="assignee">
           {task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} /><span>{task.assignee_name}</span></> : <span className="unassigned">미배정</span>}
