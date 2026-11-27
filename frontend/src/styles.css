@@ -658,7 +658,7 @@ table.roster-grid {width:100%;min-width:57rem;table-layout:fixed;border-collapse
 .roster-grid td {height:2.5rem;color:#345b53;background:#f7faf9}
 .roster-grid [data-weekend=sat] {background:#edf3fc;color:#345b94}
 .roster-grid [data-weekend=sun] {background:#fff0ed;color:#95483f}
-.roster-grid td[data-capacity="50"] {color:#744ca4}
+.roster-grid td[data-capacity="0"] {color:#687489}
 .roster-grid td button {border:0;background:transparent;color:inherit;font:inherit;width:100%;min-height:2rem;padding:0;user-select:none;touch-action:none}
 .roster-grid td:has(button) {padding:0}
 .roster-grid [data-selected=true] {background:#c5d9fa}

@@ -1070,7 +1070,7 @@ def roster_project(db, project_id, user):
 def monthly_roster(project_id: TaskId, month: date, user: User):
     with connect() as db:
         roster_project(db, project_id, user)
-        return db.execute("""SELECT a.user_id,a.day,a.capacity FROM availability a
+        return db.execute("""SELECT a.user_id,a.day,CASE WHEN a.capacity > 0 THEN 100 ELSE 0 END AS capacity FROM availability a
             JOIN project_members m ON m.user_id=a.user_id AND m.project_id=%s
             WHERE a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
             (project_id, month.replace(day=1), month.replace(day=1))).fetchall()
@@ -1080,7 +1080,7 @@ class RosterRange(BaseModel):
     user_id: TaskId
     start: date
     end: date
-    capacity: int = Field(ge=0, le=100)
+    capacity: Literal[0, 100]
 
 
 @app.put("/api/projects/{project_id}/roster", status_code=204)

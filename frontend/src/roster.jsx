@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { api } from './api'
 
-const presets = [{value:100, label:'근무'}, {value:50, label:'반일'}, {value:0, label:'휴무'}]
+const presets = [{value:100, label:'활성'}, {value:0, label:'비활성'}]
 const weekday = '일월화수목금토'
 const iso = date => date.toLocaleDateString('sv-SE')
 const monthAt = offset => {
@@ -88,7 +88,8 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
         {days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
-          const text=presets.find(p=>p.value===value)?.label ?? value+'%'
+          const text=value>0?'활성':'비활성'
+          const mark=value>0?'●':'–'
           const label=member.name+' '+day+' '+text
           const edit=editable && (project.role==='admin' || user.id===member.id)
           const selected=selection?.id===member.id && day>=selectionStart && day<=selectionEnd
@@ -101,7 +102,7 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
               onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-roster-capacity'))e.preventDefault()}}
               onDrop={e=>{e.preventDefault();const raw=e.dataTransfer.getData('application/x-roster-capacity')
                 if(presets.some(p=>String(p.value)===raw))apply(member.id,day,day,Number(raw))}}>
-              {text}</button> : <span title={label} aria-label={label}>{editable || !presets.some(p=>p.value===value) ? text : text[0]}</span>}
+              {mark}</button> : <span title={label} aria-label={label}>{mark}</span>}
           </td>
         })}</tr>)}</tbody>
     </table></div> : !error && <p role="status">근무표를 불러오는 중입니다.</p>}
@@ -121,9 +122,9 @@ export function Roster({path,members,project,user}) {
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>조회 모드</button>
       {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
     {edit && <div className="roster-tools"><div>{presets.map(p=><button key={p.value} draggable className="button secondary" aria-pressed={capacity===p.value}
-      onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label} {p.value}%</button>)}</div>
-      <p>근무 유형을 선택한 뒤 한 멤버의 날짜 범위를 드래그하거나, 유형을 날짜 칸에 끌어 놓으세요.</p></div>}
-    {!edit && <small className="roster-key">근 · 근무　반 · 반일　휴 · 휴무</small>}
+      onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label}</button>)}</div>
+      <p>근무 상태를 선택하고 날짜 범위를 드래그하거나, 상태 버튼을 날짜 칸에 끌어 놓으세요.</p></div>}
+    <small className="roster-key">● 활성　– 비활성</small>
     <MonthGrid key={edit ? 'edit'+left : 'view'+left+':'+right}
       months={edit ? [{offset:left,navigate:setLeft}] : [{offset:left,navigate:setLeft},{offset:right,navigate:setRight}]}
       editable={edit} {...props}/>
