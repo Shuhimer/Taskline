@@ -531,7 +531,7 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
         for task in tasks:
             task["related_ids"] = links[task["id"]]
         tags = db.execute("SELECT id,name FROM project_tags WHERE project_id=%s ORDER BY name", (project_id,)).fetchall()
-        members = db.execute("""SELECT u.id, u.name, m.role, m.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id
+        members = db.execute("""SELECT u.id, u.name, m.role, u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id
                                 WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
 
     tasks, totals = summarize(tasks)
@@ -1072,7 +1072,8 @@ def monthly_roster(project_id: TaskId, month: date, user: User):
         roster_project(db, project_id, user)
         return db.execute("""SELECT a.user_id,a.day,CASE WHEN a.capacity > 0 THEN 100 ELSE 0 END AS capacity FROM availability a
             JOIN project_members m ON m.user_id=a.user_id AND m.project_id=%s
-            WHERE m.roster_managed AND a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
+            JOIN users u ON u.id=m.user_id
+            WHERE u.roster_managed AND a.day >= %s AND a.day < %s::date + interval '1 month' ORDER BY a.user_id,a.day""",
             (project_id, month.replace(day=1), month.replace(day=1))).fetchall()
 
 
@@ -1090,7 +1091,7 @@ def require_roster_editor(db, project_id, member_id, user):
 def roster_membership(project_id: TaskId, member_id: TaskId, data: RosterMembership, user: User):
     with connect() as db:
         require_roster_editor(db, project_id, member_id, user)
-        if not db.execute("UPDATE project_members SET roster_managed=%s WHERE project_id=%s AND user_id=%s",
+        if not db.execute("UPDATE users u SET roster_managed=%s FROM project_members m WHERE m.project_id=%s AND m.user_id=%s AND u.id=m.user_id",
                           (data.managed, project_id, member_id)).rowcount:
             raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
 
@@ -1108,7 +1109,7 @@ def update_roster(project_id: TaskId, data: RosterRange, user: User):
         raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
     with connect() as db:
         require_roster_editor(db, project_id, data.user_id, user)
-        member = db.execute("SELECT roster_managed FROM project_members WHERE project_id=%s AND user_id=%s FOR SHARE",
+        member = db.execute("SELECT u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s FOR SHARE",
                             (project_id, data.user_id)).fetchone()
         if not member:
             raise HTTPException(422, "프로젝트 멤버를 선택하세요.")

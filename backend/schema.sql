@@ -204,4 +204,15 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT f
 
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;
 
-ALTER TABLE project_members ADD COLUMN IF NOT EXISTS roster_managed boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS roster_managed boolean;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+               AND table_name='project_members' AND column_name='roster_managed') THEN
+        UPDATE users u SET roster_managed=legacy.managed
+        FROM (SELECT user_id, bool_or(roster_managed) AS managed FROM project_members GROUP BY user_id) legacy
+        WHERE u.id=legacy.user_id AND u.roster_managed IS NULL;
+    END IF;
+END $$;
+UPDATE users SET roster_managed=true WHERE roster_managed IS NULL;
+ALTER TABLE users ALTER COLUMN roster_managed SET DEFAULT true, ALTER COLUMN roster_managed SET NOT NULL;

@@ -10,7 +10,7 @@ const monthAt = offset => {
   return new Date(now.getFullYear(), now.getMonth() + offset, 1)
 }
 
-function MonthGrid({months, editable, capacity, members, project, user, path, notify}) {
+function MonthGrid({months, editable, capacity, members, project, user, path, notify, toggleMember, savingMember}) {
   const groups = months.map(({offset, navigate}) => {
     const month = monthAt(offset)
     const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
@@ -84,8 +84,12 @@ function MonthGrid({months, editable, capacity, members, project, user, path, no
             <h3>{title}</h3><button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
-      <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small></th>
-        {days.map((date,index)=>{
+      <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small>
+        {editable && <label className="roster-person-setting"><input type="checkbox" aria-label={member.name+' 일정 관리'}
+          checked={savingMember?.id===member.id?savingMember.managed:member.roster_managed}
+          disabled={!!savingMember || (project.role!=='admin' && member.id!==user.id)}
+          onChange={()=>toggleMember(member)}/>일정 관리</label>}</th>
+        {!member.roster_managed ? <td colSpan={days.length} className="roster-excluded">일정 관리 제외</td> : days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
           const text=value>0?'활성':'비활성'
@@ -128,20 +132,16 @@ export function Roster({path,members,project,user,refresh}) {
     } catch(e){setError(e.message)}
     finally {setSavingMember(null)}
   }
-  const props={path,members:managed,project,user,capacity,notify:setNotice}
+  const props={path,members:edit?members:managed,project,user,capacity,notify:setNotice,toggleMember,savingMember}
   return <div className="roster">
-    <header className="roster-heading"><div><h2>근무표</h2><p>관리 대상 {managed.length}명 · 개인별 일정은 참여 프로젝트에 공통으로 반영됩니다.</p></div>
+    <header className="roster-heading"><div><h2>근무표</h2><p>관리 대상 {managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.</p></div>
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>조회 모드</button>
       {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
-    {edit && <fieldset className="roster-members"><legend>일정 관리 대상</legend>
-      {members.map(member=><label key={member.id}><input type="checkbox" checked={savingMember?.id===member.id?savingMember.managed:member.roster_managed} disabled={!!savingMember || (project.role!=='admin' && member.id!==user.id)}
-        onChange={()=>toggleMember(member)}/>{member.name}</label>)}
-    </fieldset>}
     {error && <p className="error" role="alert">{error}</p>}
     {edit && !!managed.length && <div className="roster-tools"><div>{presets.map(p=><button key={p.value} draggable className="button secondary" aria-pressed={capacity===p.value}
       onClick={()=>setCapacity(p.value)} onDragStart={e=>{e.dataTransfer.setData('application/x-roster-capacity',String(p.value));setCapacity(p.value)}}>{p.label}</button>)}</div>
       <p>근무 상태를 선택하고 날짜 범위를 드래그하거나, 상태 버튼을 날짜 칸에 끌어 놓으세요.</p></div>}
-    {managed.length ? <><small className="roster-key">● 활성　– 비활성</small>
+    {(edit ? members.length : managed.length) ? <><small className="roster-key">● 활성　– 비활성</small>
     <MonthGrid key={(edit ? 'edit'+left : 'view'+left+':'+right)+'/'+managed.map(m=>m.id).join(',')}
       months={edit ? [{offset:left,navigate:setLeft}] : [{offset:left,navigate:setLeft},{offset:right,navigate:setRight}]}
       editable={edit} {...props}/></> : <p>이 프로젝트의 일정 관리 대상이 없습니다.</p>}
