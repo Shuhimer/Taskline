@@ -6,6 +6,7 @@ import {
   GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
 import { api, readImport } from './api'
+import { Availability, Badges, Dashboard, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
 import { WbsCalendar } from './calendar'
 import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
@@ -24,6 +25,7 @@ const tabItems = [
   { id: 'wbs', label: 'WBS', icon: BarChart3 },
   { id: 'team', label: '작업 현황', icon: UsersRound },
   { id: 'tasks', label: '전체 태스크', icon: ClipboardList },
+  { id: 'insight', label: '프로젝트 요약', icon: BarChart3 },
 ]
 const taskCode = (id) => 'TASK-' + String(id).padStart(3, '0')
 
@@ -220,7 +222,7 @@ function canDropTask(task, user, status) {
 
 function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragging, startDrag, endDrag }) {
   return (
-    <article className={'task-card' + (dragging ? ' dragging' : '')} draggable={canDrag}
+    <article data-overdue={task.overdue} className={'task-card' + (dragging ? ' dragging' : '')} draggable={canDrag}
       onDragStart={(event) => {
         if (!canDrag) { event.preventDefault(); return }
         event.dataTransfer.effectAllowed = 'move'
@@ -233,6 +235,8 @@ function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragg
           {canDrag && <GripVertical className="drag-grip" size={16} aria-hidden="true" />}</span>
       </div>
       <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
+      <Badges task={task} />
+      {task.status === 'doing' && <small className="due-tag">진행률 {task.progress}%</small>}
       {task.due_date && <small className="due-tag">마감 {task.due_date}</small>}
       {parent && <div className="card-parent"><GitBranch size={14} /><span>{parent.title}</span></div>}
       {task.description && <p className="card-description">{task.description}</p>}
@@ -345,6 +349,7 @@ function branchInfo(tasks) {
     positions.set(task.id, {
       depth: parent ? parent.depth + 1 : 0,
       root: parent ? parent.root : task.id,
+      hue: parent ? parent.hue : task.group_hue,
       number: parent ? parent.number + '.' + siblings.length : String(siblings.length),
     })
   }
@@ -369,7 +374,7 @@ function useBranches(tasks) {
   return { collapsed, toggle, hidden }
 }
 
-function Tree({ tasks, info, openTask, newTask, filters }) {
+function Tree({ move, tasks, info, openTask, newTask, filters }) {
   const [leafOnly, setLeafOnly] = useState(false)
   const { collapsed, toggle, hidden } = useBranches(tasks)
   return (
@@ -381,7 +386,7 @@ function Tree({ tasks, info, openTask, newTask, filters }) {
           {tasks.filter((task) => info.positions.get(task.id).root === root.id && (leafOnly ? task.is_leaf : !hidden.has(task.id))).map((task) => {
             const { depth } = info.positions.get(task.id)
             return (
-              <div key={task.id} className={'tree-row' + (depth === 0 ? ' tree-root' : '')} style={{ '--indent': leafOnly ? 0 : Math.min(depth, 8) }}>
+              <div {...orderProps(task,tasks,move)} data-overdue={task.overdue} key={task.id} className={'tree-row' + (depth === 0 ? ' tree-root' : '')} style={{ '--indent': leafOnly ? 0 : Math.min(depth, 8) }}>
                 <div className="tree-name">
                   {task.is_leaf ? <span className="tree-leaf"><ClipboardList size={17} /></span> :
                     <button className="icon-button tree-toggle" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')}
@@ -390,7 +395,7 @@ function Tree({ tasks, info, openTask, newTask, filters }) {
                     </button>}
                   <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
                 </div>
-                <div className="tree-meta">
+                <div className="tree-meta"><Badges task={task} />
                   <TaskStatus status={task.status} /><span className="tree-percent">{task.progress}%</span>
                   <button className="icon-button add-child" title="하위 태스크 추가" aria-label={task.title + ' 하위 태스크 추가'} disabled={!newTask || (task.is_leaf && ['doing', 'rejected'].includes(task.status))} onClick={() => newTask(task.id)}><Plus size={18} /></button>
                 </div>
@@ -403,7 +408,7 @@ function Tree({ tasks, info, openTask, newTask, filters }) {
   )
 }
 
-function Wbs({ tasks, totals, info, openTask, filters }) {
+function Wbs({ move, tasks, totals, info, openTask, filters }) {
   const [scope, setScope] = useState('')
   const selected = tasks.find((task) => task.id === Number(scope))
   const total = selected || totals
@@ -419,7 +424,7 @@ function Wbs({ tasks, totals, info, openTask, filters }) {
 
   const modes = (
     <div className="wbs-modes" aria-label="WBS 표시 방식">
-        <button className="button secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>연간 캘린더</button>
+        <button className="button secondary" aria-pressed={calendar} onClick={() => setCalendar(true)}>일정 캘린더</button>
         <button className="button secondary" aria-pressed={!calendar} onClick={() => setCalendar(false)}>상세 표</button>
       </div>
   )
@@ -433,14 +438,14 @@ function Wbs({ tasks, totals, info, openTask, filters }) {
         </select><ChevronDown size={16} /></span></label></div>
       </div>
       {!rows.length ? <Empty icon={BarChart3} title="표시할 태스크가 없습니다." text="조회 범위를 바꾸거나 완료·반려 포함을 켜세요." /> :
-        calendar ? <WbsCalendar range={range} setRange={setRange} modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
+        calendar ? <WbsCalendar scoped={scoped} move={move} range={range} setRange={setRange} modes={modes} rows={rows} info={info} collapsed={collapsed} toggle={toggle} openTask={openTask} /> :
         <>{modes}<div className="table-card"><table className="wbs-table">
           <thead><tr><th scope="col">WBS</th><th scope="col">태스크</th><th scope="col">상태</th><th scope="col">계획 시작</th><th scope="col">마감일</th><th scope="col">실제 시작 / 종료</th><th scope="col">완료 / 전체</th><th scope="col">진행률</th></tr></thead>
           <tbody>{rows.map((task) => (
-            <tr key={task.id}>
+            <tr key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)}>
               <td className="task-code">{!task.is_leaf && <button className="icon-button" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>{collapsed.has(task.id) ? <ChevronRight size={15} /> : <ChevronDown size={15} />}</button>}{info.positions.get(task.id).number}</td>
               <td><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></td>
-              <td><TaskStatus status={task.status} /></td>
+              <td><TaskStatus status={task.status} /><Badges task={task} /></td>
               <td><span className="mobile-caption">계획 시작 </span>{task.planned_start || '—'}</td>
               <td><button className="date-link" aria-label={task.title + ' 일정 열기'} onClick={() => openTask(task.id)}>{task.due_date || '일정 설정'}</button></td>
               <td>{actualDate(task.started_at)} / {actualDate(task.ended_at)}</td>
@@ -485,7 +490,7 @@ function Team({ tasks, members, user, openTask, filters }) {
   )
 }
 
-function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId }) {
+function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId }) {
   const [search, setSearch] = useState('')
   const query = search.trim().toLocaleLowerCase()
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
@@ -509,17 +514,17 @@ function TaskList({ tasks, byId, filter, setFilter, leafOnly, setLeafOnly, openT
       <table className="task-list-table">
         <thead><tr><th scope="col">태스크</th><th scope="col">상위 태스크</th><th scope="col">상태</th><th scope="col">담당자</th></tr></thead>
         <tbody>{matches.map((task) => (
-          <tr key={task.id}>
+          <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name"><span className="task-code">{taskCode(task.id)}</span>
-              <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button></div></td>
+              <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
             <td><span className="mobile-caption">상위 태스크 </span>{byId.get(task.parent_id)?.title || '없음'}</td>
             <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>대기열로 복귀</button>}</td>
             <td><span className="mobile-caption">담당자 </span>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? '미배정' : '—'}</td>
           </tr>
         ))}</tbody>
       </table>
-    </div> : tasks.length ? <Empty icon={ClipboardList} title="조건에 맞는 태스크가 없습니다." text="다른 검색어나 상태로 다시 조회해 보세요."
-      action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false) }}>조회 조건 초기화</button>} /> :
+    </div> : byId.size ? <Empty icon={ClipboardList} title="조건에 맞는 태스크가 없습니다." text="다른 검색어나 상태로 다시 조회해 보세요."
+      action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false); clearTags() }}>조회 조건 초기화</button>} /> :
       <Empty icon={ClipboardList} title="아직 태스크가 없습니다." text="첫 태스크를 등록하면 이곳에서 상태와 담당자를 확인할 수 있습니다."
         action={<button className="button primary" onClick={() => newTask(null)}><Plus size={16} />첫 태스크 등록</button>} />}
   </>
@@ -660,7 +665,7 @@ function Discussion({ path }) {
   </>
 }
 
-function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
+function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
   return (
     <Dialog title={task.title} close={close}>
       <div className="task-detail-layout"><div className="details detail-main">
@@ -671,6 +676,7 @@ function TaskDetails({ tasks, info, openTask, refresh, task, parent, user, close
         <div className="assignee">{task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</> : task.is_leaf && <span>미배정</span>}</div>
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
         {user.guest ? <p>계획 시작 {task.planned_start || '—'} · 마감 {task.due_date || '—'}</p> : <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />}
+        <TaskControls task={task} path={path} data={data} user={user} refresh={refresh} close={close} />
         <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
         <div className="detail-actions">
           {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} /> 하위 태스크 추가</button>}
@@ -691,6 +697,7 @@ function AgentButton({ openAgent, expanded }) {
 function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [tab, setTab] = useState('board')
+  const [tagIds,setTagIds] = useState([])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
@@ -764,7 +771,15 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
     setTab('tasks')
   }
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
-  const visibleTasks = data?.tasks.filter(task => includeClosed || !isClosed(task))
+  const matches = tagMatches(data?.tasks ?? [],tagIds)
+  const visibleTasks = matches.tree.filter(task => includeClosed || !isClosed(task))
+  async function move(id,target_id,after) {
+    try {
+      await api(path+'/tasks/'+id+'/order',{method:'PUT',body:{target_id,after}})
+      await refresh()
+    } catch(e) {setNotice({message:e.message,error:true})}
+  }
+  useEffect(() => { api(path+'/visit',{method:'POST'}).catch(e=>setLoadError(e.message)) },[path])
   const guest = data?.project.role === 'guest'
   const actor = { ...user, guest }
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
@@ -798,16 +813,18 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
           </button>
           <p id="workspace-summary" hidden={!summaryOpen}>{project.description && project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p>
           </div>
-          {tab === 'board' && <Board tasks={data.tasks} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
-          {tab === 'tree' && <Tree filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
-          {tab === 'wbs' && <Wbs filters={closedFilter} tasks={visibleTasks} totals={data.totals} info={info} openTask={openTask} />}
-          {tab === 'tasks' && <TaskList tasks={data.tasks} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
+          {tab !== 'insight' && <TagFilters tags={data.tags} selected={tagIds} setSelected={setTagIds} />}
+          {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
+          {tab === 'board' && <Board tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
+          {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
+          {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} totals={data.totals} info={info} openTask={openTask} />}
+          {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
-          {tab === 'team' && <Team filters={closedFilter} tasks={visibleTasks} members={data.members} user={user} openTask={openTask} />}
+          {tab === 'team' && <><Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} /><Availability path={path}/></>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={() => setDialog(null)} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings path={path} project={data.project} members={data.members} refresh={refresh} /></Dialog>}
-          {current && <TaskDetails key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings user={user} path={path} project={data.project} members={data.members} refresh={refresh} /></Dialog>}
+          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
             close={() => setDialog(null)} newTask={newTask} />}
         </>}
       </div>
@@ -819,8 +836,9 @@ function Workspace({ agentOpen, openAgent, project, user, openHome, openNavigati
   )
 }
 
-function ProjectHome({ agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
+function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
   const [search, setSearch] = useState('')
+  const [panel,setPanel]=useState('')
   const matches = projects?.filter(project => (project.name + ' ' + project.description).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
@@ -829,6 +847,10 @@ function ProjectHome({ agentOpen, openAgent, openPermissions, projects, selectPr
       <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>생성 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
     </header>
     <div className="workspace home-workspace">
+      <div className="home-tools"><button className="button secondary" aria-expanded={panel==='availability'} onClick={()=>setPanel(panel==='availability'?'':'availability')}>내 근무 일정</button>
+      {admin && <button className="button secondary" aria-expanded={panel==='dashboard'} onClick={()=>setPanel(panel==='dashboard'?'':'dashboard')}>전체 관리자 대시보드</button>}</div>
+      {panel==='dashboard' && admin && <Dashboard selectProject={selectProject}/>}
+      {panel==='availability' && <Availability/>}
       {!!projects?.length && <div className="home-toolbar"><strong>프로젝트 {matches.length}개</strong><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
       {!!projects?.length && !matches.length && <Empty icon={Search} title="일치하는 프로젝트가 없습니다." action={<button className="button secondary" onClick={() => setSearch('')}>검색 초기화</button>} />}
       {missingProject && <p className="error home-error" role="alert">프로젝트를 찾을 수 없습니다. 아래 목록에서 선택하세요.</p>}
@@ -838,7 +860,7 @@ function ProjectHome({ agentOpen, openAgent, openPermissions, projects, selectPr
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
-            <span className="home-project-text"><strong>{project.name}</strong>{project.description && <span>{project.description}</span>}</span>
+            <span className="home-project-text"><strong>{project.name}</strong><small>최하위 작업 {project.leaf_count ?? 0}개</small>{project.description && <span>{project.description}</span>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
@@ -999,7 +1021,7 @@ function SignedIn({ user, onExpired }) {
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>다시 시도</button></div>}
       {project ? <Workspace agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
-        <ProjectHome agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
+        <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title="생성 권한 관리" close={() => setPermissions(false)}><CreationSettings /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}

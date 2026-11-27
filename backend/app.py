@@ -303,9 +303,12 @@ def creation_permission(data: CreationPermission, user: User):
 @app.get("/api/projects")
 def projects(user: User):
     with connect() as db:
-        return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake FROM projects p
+        return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake,
+            (SELECT count(*) FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
+             (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)) AS leaf_count
+            FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
             WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            ORDER BY p.id""", (user["is_admin"], user["id"])).fetchall()
+            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["is_admin"], user["id"])).fetchall()
 
 
 @app.post("/api/projects", status_code=201)
@@ -322,6 +325,7 @@ def create_project(data: ProjectInput, user: User):
 
 
 def get_project(db, project_id, user, *, lock=False):
+    db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
     query = "SELECT id, name, description, owner_id, public_intake FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
     member = db.execute("SELECT role FROM project_members WHERE project_id=%s AND user_id=%s",
@@ -401,14 +405,14 @@ def prepare_parent(db, project_id, parent_id):
         raise HTTPException(409, "진행 중인 작업을 먼저 완료하거나 반납하세요.")
     if parent["status"] == "rejected":
         raise HTTPException(409, "반려된 태스크에는 하위 태스크를 추가할 수 없습니다.")
-    db.execute("UPDATE tasks SET status = 'todo', assignee_id = NULL, started_at=NULL, ended_at=NULL WHERE id = %s", (parent_id,))
+    db.execute("UPDATE tasks SET status = 'todo', manual_progress=0, assignee_id = NULL, started_at=NULL, ended_at=NULL WHERE id = %s", (parent_id,))
 
 
 def insert_task(db, project_id, parent_id, data):
     return db.execute(
-        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date)
-        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date),
+        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position)
+        VALUES (%s, %s, %s, %s, %s, %s, %s,(SELECT coalesce(max(sort_position),0)+1 FROM tasks WHERE project_id=%s)) RETURNING id""",
+        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date, project_id),
     ).fetchone()
 
 
@@ -446,11 +450,21 @@ def summarize(tasks):
             task["total"] = int(task["status"] != "rejected")
             task["completed"] = int(task["status"] == "done")
             task["active"] = int(task["status"] == "doing")
-        task["progress"] = task["completed"] * 100 // task["total"] if task["total"] else 0
+        if subtasks:
+            children_in_scope = [child for child in subtasks if child["total"]]
+            task["progress"] = sum(child["progress"] for child in children_in_scope) / len(children_in_scope) if children_in_scope else 0
+        else:
+            task["progress"] = 100 if task["status"] == "done" else task["manual_progress"] if task["status"] == "doing" else 0
+        for key in ("comment_count", "attachment_count"):
+            task[key] += sum(child[key] for child in subtasks)
+        task["overdue"] = bool(task["due_date"] and task["due_date"] < date.today() and task["status"] in ("todo","doing"))
 
     roots = children[None]
     totals = {key: sum(root[key] for root in roots) for key in ("total", "completed", "active")}
-    totals["progress"] = totals["completed"] * 100 // totals["total"] if totals["total"] else 0
+    active_roots = [task for task in roots if task["total"]]
+    totals["progress"] = round(sum(task["progress"] for task in active_roots) / len(active_roots), 1) if active_roots else 0
+    for task in ordered:
+        task["progress"] = round(task["progress"], 1)
     return ordered, totals
 
 
@@ -460,9 +474,13 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
         project = get_project(db, project_id, user)
         tasks = db.execute(
             """SELECT t.id, t.parent_id, t.title, t.description, t.priority, t.status,
+            t.group_hue, t.manual_progress, t.sort_position,
+            (SELECT count(*) FROM task_comments c WHERE c.task_id=t.id) AS comment_count,
+            (SELECT count(*) FROM task_attachments a WHERE a.task_id=t.id) AS attachment_count,
+            ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids,
             t.planned_start, t.due_date, t.started_at, t.ended_at, t.assignee_id, u.name AS assignee_name FROM tasks t
             LEFT JOIN users u ON u.id = t.assignee_id
-            WHERE t.project_id = %s ORDER BY t.id""",
+            WHERE t.project_id = %s ORDER BY t.sort_position,t.id""",
             (project_id,),
         ).fetchall()
         links = defaultdict(list)
@@ -471,13 +489,14 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
             links[edge["second_id"]].append(edge["first_id"])
         for task in tasks:
             task["related_ids"] = links[task["id"]]
+        tags = db.execute("SELECT id,name FROM project_tags WHERE project_id=%s ORDER BY name", (project_id,)).fetchall()
         members = db.execute("""SELECT u.id, u.name, m.role FROM users u JOIN project_members m ON m.user_id=u.id
                                 WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
 
     tasks, totals = summarize(tasks)
     if not include_closed:
         tasks = [task for task in tasks if task["status"] in ("todo", "doing")]
-    return {"project": project, "tasks": tasks, "totals": totals, "members": members}
+    return {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
 
 
 @app.post("/api/projects/{project_id}/tasks", status_code=201)
@@ -624,8 +643,8 @@ def change_task(project_id: TaskId, task_id: TaskId, data: TaskAction, user: Use
             """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
                 WHEN %s = 'todo' THEN NULL ELSE started_at END,
             ended_at = CASE WHEN %s IN ('done', 'rejected') THEN now() ELSE NULL END,
-            status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
-            (status, status, status, status, owner, task_id),
+            manual_progress = CASE WHEN %s='done' THEN 100 ELSE 0 END, status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
+            (status, status, status, status, status, owner, task_id),
         ).fetchone()
 
 
@@ -716,3 +735,199 @@ def agent_status(user: User):
 @app.post("/api/agent/chat")
 async def agent_chat(request: Request, data: agent.Chat, user: User):
     return await agent.run_chat(request, data, user)
+
+
+class ProgressInput(BaseModel):
+    percent: int = Field(ge=0, le=100, multiple_of=10)
+
+
+class OrderInput(BaseModel):
+    target_id: TaskId
+    after: bool = False
+
+
+class MemberTarget(BaseModel):
+    user_id: TaskId
+
+
+class RoleInput(BaseModel):
+    role: Literal["developer", "admin"]
+
+
+class TagInput(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+
+
+@app.post("/api/projects/{project_id}/visit", status_code=204)
+def visit_project(project_id: TaskId, user: User):
+    with connect() as db:
+        get_project(db, project_id, user)
+        db.execute("""INSERT INTO project_visits(user_id,project_id) VALUES(%s,%s)
+                   ON CONFLICT(user_id,project_id) DO UPDATE SET visited_at=clock_timestamp()""", (user["id"],project_id))
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/progress", status_code=204)
+def set_progress(project_id: TaskId, task_id: TaskId, data: ProgressInput, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        task = get_task(db, project_id, task_id)
+        if has_children(db, project_id, task_id) or task["assignee_id"] != user["id"] or task["status"] != "doing":
+            raise HTTPException(409, "본인이 진행 중인 최하위 작업에서 진행률을 입력하세요.")
+        db.execute("""UPDATE tasks SET manual_progress=%s,
+            status=CASE WHEN %s=100 THEN 'done' ELSE status END,
+            ended_at=CASE WHEN %s=100 THEN now() ELSE ended_at END WHERE id=%s""",
+            (data.percent,data.percent,data.percent,task_id))
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/order", status_code=204)
+def order_task(project_id: TaskId, task_id: TaskId, data: OrderInput, user: User):
+    with connect() as db:
+        require_task_editor(db, project_id, user)
+        get_task(db, project_id, task_id)
+        rows = db.execute("""SELECT id FROM tasks WHERE project_id=%s AND parent_id IS NOT DISTINCT FROM
+                          (SELECT parent_id FROM tasks WHERE id=%s) ORDER BY sort_position,id""",
+                          (project_id,task_id)).fetchall()
+        ids = [row["id"] for row in rows]
+        if data.target_id not in ids:
+            raise HTTPException(409, "같은 상위 태스크에 속한 작업끼리 순서를 바꿀 수 있습니다.")
+        if task_id == data.target_id:
+            return
+        ids.remove(task_id)
+        ids.insert(ids.index(data.target_id) + int(data.after), task_id)
+        db.execute("""UPDATE tasks t SET sort_position=s.pos FROM unnest(%s::bigint[]) WITH ORDINALITY s(id,pos)
+                      WHERE t.id=s.id AND t.sort_position<>s.pos""", (ids,))
+
+
+@app.post("/api/projects/{project_id}/tags")
+def create_tag(project_id: TaskId, data: TagInput, user: User):
+    with connect() as db:
+        require_task_editor(db,project_id,user)
+        return db.execute("""INSERT INTO project_tags(project_id,name) VALUES(%s,%s) ON CONFLICT(project_id,name)
+                          DO UPDATE SET name=excluded.name RETURNING id,name""",(project_id,data.name)).fetchone()
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/tags/{tag_id}", status_code=204)
+def tag_task(project_id: TaskId, task_id: TaskId, tag_id: TaskId, user: User):
+    with connect() as db:
+        require_task_editor(db,project_id,user)
+        get_task(db,project_id,task_id)
+        if not db.execute("SELECT 1 FROM project_tags WHERE project_id=%s AND id=%s",(project_id,tag_id)).fetchone():
+            raise HTTPException(404,"프로젝트 태그를 찾을 수 없습니다.")
+        db.execute("INSERT INTO task_tags VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(project_id,task_id,tag_id))
+
+
+@app.delete("/api/projects/{project_id}/tasks/{task_id}/tags/{tag_id}", status_code=204)
+def untag_task(project_id: TaskId, task_id: TaskId, tag_id: TaskId, user: User):
+    with connect() as db:
+        require_task_editor(db,project_id,user)
+        get_task(db,project_id,task_id)
+        db.execute("DELETE FROM task_tags WHERE project_id=%s AND task_id=%s AND tag_id=%s",(project_id,task_id,tag_id))
+
+
+def project_member(db, project_id, user_id):
+    if not db.execute("SELECT 1 FROM project_members WHERE project_id=%s AND user_id=%s",(project_id,user_id)).fetchone():
+        raise HTTPException(422,"프로젝트에 배정된 멤버를 선택하세요.")
+
+
+@app.put("/api/projects/{project_id}/tasks/{task_id}/assignee", status_code=204)
+def reassign_task(project_id: TaskId, task_id: TaskId, data: MemberTarget, user: User):
+    with connect() as db:
+        require_manager(db,project_id,user)
+        task=get_task(db,project_id,task_id)
+        project_member(db,project_id,data.user_id)
+        if task["status"]!="doing" or has_children(db,project_id,task_id):
+            raise HTTPException(409,"진행 중인 최하위 작업만 재배정할 수 있습니다.")
+        db.execute("UPDATE tasks SET assignee_id=%s WHERE id=%s",(data.user_id,task_id))
+
+
+@app.delete("/api/projects/{project_id}/tasks/{task_id}", status_code=204)
+def delete_task(project_id: TaskId, task_id: TaskId, user: User):
+    with connect() as db:
+        require_manager(db,project_id,user)
+        task=get_task(db,project_id,task_id)
+        if task["status"] not in ("done","rejected") or has_children(db,project_id,task_id):
+            raise HTTPException(409,"완료 또는 반려된 최하위 작업만 삭제할 수 있습니다.")
+        db.execute("DELETE FROM tasks WHERE id=%s",(task_id,))
+
+
+@app.put("/api/projects/{project_id}/owner", status_code=204)
+def transfer_owner(project_id: TaskId, data: MemberTarget, user: User):
+    with connect() as db:
+        project=require_manager(db,project_id,user)
+        if not user["is_admin"] and project["owner_id"]!=user["id"]:
+            raise HTTPException(403,"소유자 또는 전체 관리자만 이전할 수 있습니다.")
+        project_member(db,project_id,data.user_id)
+        db.execute("UPDATE project_members SET role='admin' WHERE project_id=%s AND user_id=%s",(project_id,data.user_id))
+        db.execute("UPDATE projects SET owner_id=%s WHERE id=%s",(data.user_id,project_id))
+
+
+@app.put("/api/projects/{project_id}/members/{member_id}/role", status_code=204)
+def member_role(project_id: TaskId, member_id: TaskId, data: RoleInput, user: User):
+    with connect() as db:
+        project=require_manager(db,project_id,user)
+        project_member(db,project_id,member_id)
+        if project["owner_id"]==member_id and data.role!="admin":
+            raise HTTPException(409,"소유자는 관리자여야 합니다.")
+        db.execute("UPDATE project_members SET role=%s WHERE project_id=%s AND user_id=%s",(data.role,project_id,member_id))
+
+
+@app.get("/api/projects/{project_id}/history")
+def project_history(project_id: TaskId, user: User, task_id: TaskId | None=None, before: TaskId | None=None):
+    with connect() as db:
+        get_project(db,project_id,user)
+        return db.execute("""SELECT h.*,u.name AS actor FROM task_history h LEFT JOIN users u ON u.id=h.actor_id
+                WHERE project_id=%s AND (%s::bigint IS NULL OR task_id=%s) AND (%s::bigint IS NULL OR h.id<%s)
+                ORDER BY h.id DESC LIMIT 100""",(project_id,task_id,task_id,before,before)).fetchall()
+
+
+@app.get("/api/projects/{project_id}/trend")
+def completion_trend(project_id: TaskId, user: User):
+    with connect() as db:
+        get_project(db,project_id,user)
+        return db.execute("""WITH months AS (SELECT generate_series(date_trunc('month',now())-interval '12 months',
+                           date_trunc('month',now()),interval '1 month') AS m)
+                SELECT to_char(m,'YYYY-MM') AS month,count(DISTINCT h.task_id) AS completed FROM months
+                LEFT JOIN task_history h ON h.project_id=%s AND h.created_at>=m AND h.created_at<m+interval '1 month'
+                    AND (h.action='legacy_complete' OR (h.action='status' AND h.detail->>'to'='done'))
+                GROUP BY m ORDER BY m""",(project_id,)).fetchall()
+
+
+@app.get("/api/admin/dashboard")
+def admin_dashboard(user: User):
+    if not user["is_admin"]:
+        raise HTTPException(403,"전체 관리자 권한이 필요합니다.")
+    with connect() as db:
+        return db.execute("""WITH leaves AS (SELECT t.* FROM tasks t WHERE NOT EXISTS
+                        (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id))
+            SELECT p.id,p.name,count(t.id) FILTER(WHERE status='todo') AS todo,
+            count(t.id) FILTER(WHERE status='doing') AS doing,
+            count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date<current_date) AS overdue,
+            count(t.id) FILTER(WHERE status IN ('todo','doing') AND due_date BETWEEN current_date AND current_date+7) AS soon
+            FROM projects p LEFT JOIN leaves t ON t.project_id=p.id GROUP BY p.id ORDER BY overdue DESC,soon DESC,p.name""").fetchall()
+
+
+class CapacityInput(BaseModel):
+    day: date
+    capacity: int = Field(ge=0,le=100)
+
+
+@app.put("/api/availability/me", status_code=204)
+def set_availability(data: CapacityInput,user: User):
+    with connect() as db:
+        db.execute("""INSERT INTO availability VALUES(%s,%s,%s) ON CONFLICT(user_id,day) DO UPDATE SET
+                   capacity=excluded.capacity""",(user["id"],data.day,data.capacity))
+
+
+@app.get("/api/availability/me")
+def my_availability(user: User):
+    with connect() as db:
+        return db.execute("SELECT day,capacity FROM availability WHERE user_id=%s ORDER BY day",(user["id"],)).fetchall()
+
+
+@app.get("/api/projects/{project_id}/availability")
+def team_availability(project_id: TaskId, day: date, user: User):
+    with connect() as db:
+        get_project(db,project_id,user)
+        return db.execute("""SELECT u.id,u.name,coalesce(a.capacity,%s) AS capacity FROM project_members m
+                JOIN users u ON u.id=m.user_id LEFT JOIN availability a ON a.user_id=u.id AND a.day=%s
+                WHERE m.project_id=%s ORDER BY u.name,u.id""",(100 if day.weekday()<5 else 0,day,project_id)).fetchall()

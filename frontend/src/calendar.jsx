@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Badges, orderProps } from './insights'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
@@ -24,9 +25,21 @@ function CalendarBar({ task, start, end, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ range, setRange, modes, rows, info, collapsed, toggle, openTask }) {
+export function WbsCalendar({ move, scoped, range, setRange, modes, rows, info, collapsed, toggle, openTask }) {
   const [draft, setDraft] = useState(range.map(String))
-  const [first, last] = range
+  const [scale,setScale] = useState('year')
+  const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0,7))
+  const dates = scoped.flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
+  const auto = scale==='auto' && dates.length>0
+  const minMonth = dates[0]?.slice(0,7)
+  const monthly = scale==='month' || (auto && minMonth===dates.at(-1).slice(0,7))
+  const focusMonth = auto ? minMonth : month
+  const [yearNumber,monthNumber] = focusMonth.split('-').map(Number)
+  const leap = yearNumber%4===0 && (yearNumber%100!==0 || yearNumber%400===0)
+  const days = [31,leap?29:28,31,30,31,30,31,31,30,31,30,31][monthNumber-1]
+  const [first,last] = auto ? [Number(dates[0].slice(0,4)),Number(dates.at(-1).slice(0,4))] : range
+  const start = monthly ? yearNumber*12+monthNumber-1 : first*12
+  const end = monthly ? start+1 : (last+1)*12
   const yearCount = last - first + 1
   const scroll = useRef(null)
   const [visible, setVisible] = useState([0, 3])
@@ -43,36 +56,40 @@ export function WbsCalendar({ range, setRange, modes, rows, info, collapsed, tog
     const observer = new ResizeObserver(measure)
     observer.observe(scroll.current)
     return () => observer.disconnect()
-  }, [first, last])
+  }, [first, last, monthly, focusMonth])
   const startIndex = Math.min(yearCount - 1, visible[0])
   const years = Array.from({ length: Math.min(yearCount, visible[1]) - startIndex }, (_, i) => first + startIndex + i)
   function apply(firstYear, lastYear) {
     setRange([firstYear, lastYear])
     setDraft([String(firstYear), String(lastYear)])
   }
-  return <section aria-label="WBS 연간 캘린더">
+  return <section aria-label="WBS 일정 캘린더">
     <div className="calendar-controls">{modes}
+    <label>시간 단위 <select aria-label="시간 단위" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="month">월간</option><option value="auto">자동</option></select></label>
+    {scale==='month' && <label>조회 월 <input type="month" value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value)}}/></label>}
+    {scale==='year' &&
     <form className="calendar-toolbar" onSubmit={e => { e.preventDefault(); apply(Number(draft[0]), Number(draft[1])) }}>
       <label>시작 연도<input type="number" min="1" max="9999" required value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} /></label>
       <label>종료 연도<input type="number" min={Number(draft[0]) || 1} max="9999" required value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} /></label>
       <button className="button secondary">기간 적용</button>
       <button type="button" className="date-link" onClick={() => apply(thisYear, thisYear)}>올해</button>
-    </form></div>
-    <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label="월별 일정표" tabIndex={0}>
-      <div className="calendar-content" style={{ '--years': yearCount }}>
+    </form>}</div>
+    <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label={monthly ? '일별 일정표' : '월별 일정표'} tabIndex={0}>
+      <div className="calendar-content" style={{ '--years': monthly?1:yearCount, '--divisions':monthly?days:yearCount*12 }}>
         <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>
-          <div className="cal-years">{years.map(year => <div key={year} style={{ gridColumn: year - first + 1 }}><strong>{year}년</strong><div className="cal-months">{months.map(m => <span key={m}>{m}월</span>)}</div></div>)}</div>
+          <div className="cal-years">{monthly ? <div><strong>{yearNumber}년 {monthNumber}월</strong>
+            <div className="cal-months" style={{gridTemplateColumns:'repeat('+days+',1fr)'}}>{Array.from({length:days},(_,i)=><span key={i}>{i+1}</span>)}</div></div> : years.map(year => <div key={year} style={{ gridColumn: year - first + 1 }}><strong>{year}년</strong><div className="cal-months">{months.map(m => <span key={m}>{m}월</span>)}</div></div>)}</div>
         </div>
         {rows.map(task => {
           const position = info.positions.get(task.id)
-          return <div className="cal-row" key={task.id}>
+          return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={{'--group-color':'hsl('+position.hue+' 45% 40%)'}}>
             <div className="cal-label" style={{ paddingLeft: .55 + Math.min(position.depth, 5) * .5 + 'rem' }}>
               {!task.is_leaf && <button className="icon-button" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
-              <button className="cal-title" onClick={() => openTask(task.id)}><small>{position.number} · {task.progress}%</small>{task.title}</button>
+              <button className="cal-title" onClick={() => openTask(task.id)}><small>{position.number} · {task.progress}%</small>{task.title}<Badges task={task}/></button>
             </div>
-            <div className="cal-track"><CalendarBar task={task} start={first * 12} end={(last + 1) * 12} open={() => openTask(task.id)} /></div>
+            <div className="cal-track"><CalendarBar task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>
         })}
       </div>

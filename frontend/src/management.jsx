@@ -8,7 +8,7 @@ export function AccessSelect({ value }) {
   </select>{mode === 'true' && <small className="muted">기존 태스크, 댓글, 첨부파일도 로그인 사용자에게 공개됩니다.</small>}</label>
 }
 
-function SaveForm({ children, submit, button }) {
+export function SaveForm({ children, submit, button }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
@@ -50,7 +50,7 @@ export function CreationSettings() {
   </div>
 }
 
-export function MemberSettings({ path, project, members, refresh }) {
+export function MemberSettings({ user, path, project, members, refresh }) {
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="details">
     <SaveForm button="공개 범위 저장" submit={v => request('/access', 'PUT', { public_intake: v.public_intake === 'true' })}>
@@ -62,7 +62,12 @@ export function MemberSettings({ path, project, members, refresh }) {
     </SaveForm>
     <h3>배정된 멤버</h3>
     {members.map(m => <div className="member-setting" key={m.id}><span>{m.name} · {m.role === 'admin' ? '관리자' : '개발자'}</span>
-      {m.id === project.owner_id ? <small>소유자</small> : <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} />}</div>)}
+      {m.id === project.owner_id ? <small>소유자</small> : <><SaveForm button={m.role==='admin'?'개발자로 변경':'관리자로 변경'} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
+      {(user.is_admin || user.id===project.owner_id) && <SaveForm button="소유권 이전" submit={async()=>{
+        if (!window.confirm(m.name+'에게 프로젝트 소유권을 이전할까요?')) throw new Error('이전을 취소했습니다.')
+        await request('/owner','PUT',{user_id:m.id})
+      }}/>}
+      <SaveForm button="배정 해제" submit={() => request('/members/' + m.id, 'DELETE')} /></>}</div>)}
   </div>
 }
 

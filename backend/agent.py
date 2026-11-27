@@ -48,13 +48,14 @@ def catalog(app, user, project_id, role):
     for path, methods in spec["paths"].items():
         if project_id is not None and not path.startswith("/api/projects/{project_id}"):
             continue
-        if not (path in ("/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
+        if not (path in ("/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
             continue
         for method, op in methods.items():
             name = op["operationId"].split("_api_")[0]
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
-            if role and role != "admin" and name in ("project_access", "assign_member", "remove_member"):
+            if role and role != "admin" and name in ("project_access", "assign_member", "remove_member", "member_role",
+                                                        "transfer_owner", "reassign_task", "delete_task"):
                 continue
             if role == "guest" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment"):
                 continue

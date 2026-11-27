@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare, X } from 'lucide-react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { api } from './api'
 
 const labels = {
@@ -99,7 +101,7 @@ export function Assistant({ project, visible, close, changed, openToken, logout 
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
         <strong>{turn.role === 'user' ? '나' : 'AI 에이전트'}</strong>
-        <p>{turn.content}</p>
+        {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
         {!!turn.tools?.length && <details><summary>사용한 도구 {turn.tools.length}건</summary>
           <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? '성공' : '실패 ' + tool.status}</li>)}</ul></details>}
         {turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}

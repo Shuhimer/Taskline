@@ -100,3 +100,100 @@ CREATE TABLE IF NOT EXISTS task_relations (
     FOREIGN KEY (project_id, first_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE,
     FOREIGN KEY (project_id, second_id) REFERENCES tasks(project_id, id) ON DELETE CASCADE
 );
+
+ALTER TABLE tasks
+    ADD COLUMN IF NOT EXISTS manual_progress smallint NOT NULL DEFAULT 0 CHECK (manual_progress BETWEEN 0 AND 100 AND manual_progress % 10 = 0),
+    ADD COLUMN IF NOT EXISTS sort_position bigint;
+UPDATE tasks SET sort_position=id WHERE sort_position IS NULL;
+ALTER TABLE tasks ALTER COLUMN sort_position SET NOT NULL;
+
+CREATE TABLE IF NOT EXISTS project_tags (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name text NOT NULL, UNIQUE(project_id,name), UNIQUE(project_id,id)
+);
+CREATE TABLE IF NOT EXISTS task_tags (
+    project_id bigint NOT NULL,
+    task_id bigint NOT NULL,
+    tag_id bigint NOT NULL,
+    PRIMARY KEY(task_id,tag_id),
+    FOREIGN KEY(project_id,task_id) REFERENCES tasks(project_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(project_id,tag_id) REFERENCES project_tags(project_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS project_visits (
+    user_id bigint REFERENCES users(id) ON DELETE CASCADE,
+    project_id bigint REFERENCES projects(id) ON DELETE CASCADE,
+    visited_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(user_id,project_id)
+);
+CREATE TABLE IF NOT EXISTS availability (
+    user_id bigint REFERENCES users(id) ON DELETE CASCADE,
+    day date NOT NULL, capacity smallint NOT NULL CHECK(capacity BETWEEN 0 AND 100),
+    PRIMARY KEY(user_id,day)
+);
+CREATE TABLE IF NOT EXISTS task_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    task_id bigint NOT NULL, actor_id bigint REFERENCES users(id),
+    action text NOT NULL, detail jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS task_history_project_time ON task_history(project_id,created_at);
+CREATE INDEX IF NOT EXISTS task_history_task ON task_history(task_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS task_history_legacy ON task_history(task_id) WHERE action='legacy_complete';
+INSERT INTO task_history(project_id,task_id,action,detail,created_at)
+SELECT project_id,id,'legacy_complete',jsonb_build_object('title',title),ended_at FROM tasks t
+WHERE status='done' AND ended_at IS NOT NULL AND NOT EXISTS
+(SELECT 1 FROM task_history h WHERE h.task_id=t.id AND h.action='status' AND h.detail->>'to'='done')
+ON CONFLICT DO NOTHING;
+ALTER TABLE task_history ADD COLUMN IF NOT EXISTS transaction_id bigint NOT NULL DEFAULT txid_current();
+
+CREATE OR REPLACE FUNCTION taskline_history(pid bigint, tid bigint, kind text, changes jsonb)
+RETURNS void LANGUAGE sql AS $$
+    INSERT INTO task_history(project_id,task_id,actor_id,action,detail)
+    VALUES(pid,tid,nullif(current_setting('taskline.actor',true),'')::bigint,kind,changes);
+$$;
+
+CREATE OR REPLACE FUNCTION taskline_audit_task() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE entry record;
+BEGIN
+    IF TG_OP='INSERT' THEN
+        PERFORM taskline_history(NEW.project_id,NEW.id,'create',to_jsonb(NEW));
+    ELSIF TG_OP='DELETE' THEN
+        PERFORM taskline_history(OLD.project_id,OLD.id,'delete',to_jsonb(OLD));
+    ELSE
+        FOR entry IN SELECT * FROM (VALUES
+            ('status', 'status'),('assignee_id','assignee'),('manual_progress','progress'),
+            ('sort_position','reorder'),('parent_id','parent'),('planned_start','schedule'),
+            ('due_date','schedule')) AS fields(col,kind) LOOP
+            IF to_jsonb(OLD)->entry.col IS DISTINCT FROM to_jsonb(NEW)->entry.col THEN
+                PERFORM taskline_history(NEW.project_id,NEW.id,entry.kind,jsonb_build_object(
+                    'field',entry.col,'from',to_jsonb(OLD)->entry.col,'to',to_jsonb(NEW)->entry.col,'title',NEW.title));
+            END IF;
+        END LOOP;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER audit_tasks AFTER INSERT OR UPDATE OR DELETE ON tasks
+FOR EACH ROW EXECUTE FUNCTION taskline_audit_task();
+
+CREATE OR REPLACE FUNCTION taskline_audit_aux() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r record; pid bigint;
+BEGIN
+    IF TG_OP='DELETE' THEN r=OLD; ELSE r=NEW; END IF;
+    IF TG_TABLE_NAME='task_tags' THEN
+        PERFORM taskline_history(r.project_id,r.task_id,'tag',jsonb_build_object('operation',TG_OP,'tag_id',r.tag_id));
+    ELSIF TG_TABLE_NAME='task_relations' THEN
+        PERFORM taskline_history(r.project_id,r.first_id,'relation',jsonb_build_object('operation',TG_OP,'related_id',r.second_id));
+        PERFORM taskline_history(r.project_id,r.second_id,'relation',jsonb_build_object('operation',TG_OP,'related_id',r.first_id));
+    ELSE
+        SELECT project_id INTO pid FROM tasks WHERE id=r.task_id;
+        PERFORM taskline_history(pid,r.task_id,TG_ARGV[0],jsonb_build_object('id',r.id));
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER audit_tags AFTER INSERT OR DELETE ON task_tags FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux();
+CREATE OR REPLACE TRIGGER audit_links AFTER INSERT OR DELETE ON task_relations FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux();
+CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT ON task_comments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('comment');
+CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;
