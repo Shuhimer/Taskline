@@ -486,10 +486,10 @@ dialog::backdrop { background: #131d30a0; }
 .detail-main, .detail-conversation { min-width: 0; align-content: start; }
 @media (min-width: 841px) {
   .kanban {
-    --board-card-width: clamp(11rem, 16cqw, 16rem);
+    --board-card-width: clamp(11rem, 16cqw, 14.5rem);
     grid-template-columns: max-content minmax(0, 1fr) clamp(10.5rem, 14vw, 13rem);
   }
-  .todo .column-items { grid-template-columns: var(--board-card-width); scrollbar-gutter: stable; }
+  .todo .column-items { grid-template-columns: var(--board-card-width); }
   .doing .column-items { grid-template-columns: repeat(auto-fill, min(100%, var(--board-card-width))); }
   .doing .column-empty { grid-column: 1 / -1; }
   .member-grid { grid-template-columns: repeat(auto-fill,minmax(17rem,1fr)); }
@@ -545,10 +545,18 @@ dialog::backdrop { background: #131d30a0; }
 .column-items {
   flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
   overscroll-behavior-y: contain;
   align-content: start;
   scroll-padding-block: .4rem;
+}
+.column-items::-webkit-scrollbar { width: 12px; }
+.column-items::-webkit-scrollbar-track { background: #e2e7ee; border-radius: 6px; }
+.column-items::-webkit-scrollbar-thumb { background: #778598; border: 2px solid #e2e7ee; border-radius: 6px; }
+.column-items::-webkit-scrollbar-thumb:hover { background: #55667c; }
+@supports not selector(::-webkit-scrollbar) {
+  .column-items { scrollbar-color: #778598 #e2e7ee; }
 }
 .column-items:focus-visible { outline-offset: -2px; }
 @media (min-width: 841px) {
