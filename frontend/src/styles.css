@@ -486,7 +486,7 @@ dialog::backdrop { background: #131d30a0; }
 .detail-main, .detail-conversation { min-width: 0; align-content: start; }
 @media (min-width: 841px) {
   .kanban {
-    --board-card-width: clamp(11rem, 16cqw, 13rem);
+    --board-card-width: clamp(11rem, 16cqw, 16rem);
     grid-template-columns: max-content minmax(0, 1fr) clamp(10.5rem, 14vw, 13rem);
   }
   .todo .column-items { grid-template-columns: var(--board-card-width); scrollbar-gutter: stable; }
