@@ -112,21 +112,68 @@ export function TaskControls({task,path,data,user,refresh,close}) {
   </div>
 }
 
+function DeadlinePanel({title, tasks, empty, openTask}) {
+  return <section><h3>{title}<small>{tasks.length}건</small></h3>
+    {tasks.length ? <ul className="overview-list">{tasks.map(task =>
+      <li key={task.id}>
+        <div><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
+          <small>{task.is_leaf ? task.assignee_name || '미배정' : '상위 태스크'}</small></div>
+        <time className={task.overdue ? 'late' : ''} dateTime={task.due_date}>{task.due_date}</time>
+      </li>)}</ul> : <p className="muted">{empty}</p>}
+  </section>
+}
+
 export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
-  const leaves=data.tasks.filter(t=>t.is_leaf)
-  const overdue=data.tasks.filter(t=>t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
+  const leaves=data.tasks.filter(task=>task.is_leaf)
+  const counts={todo:0,doing:0,done:0,rejected:0}
+  const workload=new Map()
+  for (const task of leaves) {
+    counts[task.status]++
+    if (task.status === 'doing') {
+      const member=workload.get(task.assignee_id) || {id:task.assignee_id,name:task.assignee_name || '미배정',active:0,late:0}
+      member.active++
+      if (task.overdue) member.late++
+      workload.set(member.id,member)
+    }
+  }
+  const owners=[...workload.values()].sort((a,b)=>b.active-a.active || a.name.localeCompare(b.name,'ko'))
+  const groups=data.tasks.filter(task=>task.parent_id==null && !task.is_leaf)
+  const deadlines=data.tasks.filter(task=>task.due_date && ['todo','doing'].includes(task.status))
+    .sort((a,b)=>a.due_date.localeCompare(b.due_date) || a.id-b.id)
+  const overdue=deadlines.filter(task=>task.overdue)
+  const weekEnd=new Date()
+  weekEnd.setUTCDate(weekEnd.getUTCDate()+7)
+  const lastDay=weekEnd.toISOString().slice(0,10)
+  const upcoming=deadlines.filter(task=>!task.overdue && task.due_date<=lastDay)
   const max=Math.max(1,...rows.map(r=>r.completed))
+  const statusLabels={todo:'할 일',doing:'진행 중',done:'완료',rejected:'반려'}
   return <section className="insight"><h2>프로젝트 요약</h2>
-    <div className="metrics">{[['등록',leaves.length],['미접수 할 일',leaves.filter(t=>t.status==='todo').length],['진행 중',data.totals.active],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
-    <div className="summary-panels"><section><h3>프로젝트 설명</h3><p>{data.project.description || '등록된 설명이 없습니다.'}</p></section>
-    <section><h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
-    <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month}><span>{r.completed}</span><i style={{height:(r.completed/max*70+1)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
-    </section><section><h3>마감 지연 작업</h3>{!overdue.length && <p>지연된 작업이 없습니다.</p>}
-    {overdue.map(t=><div key={t.id}><button className="date-link" onClick={()=>openTask(t.id)}>{t.title}</button> · {t.due_date}</div>)}
-    </section></div>
-    <button className="button secondary" onClick={()=>setShowHistory(!showHistory)}>프로젝트 변경 이력</button>
+    <div className="metrics">{[['등록',leaves.length],['미접수 할 일',counts.todo],['진행 중',counts.doing],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
+    <div className="summary-panels">
+      <section><h3>프로젝트 개요</h3><p>{data.project.description || '등록된 설명이 없습니다.'}</p>
+        <div className="overview-progress"><span>전체 진행률</span><strong>{data.totals.progress}%</strong></div>
+        <progress aria-label="전체 진행률" value={data.totals.progress} max="100"/>
+        <div className="overview-status">{Object.entries(statusLabels).map(([status,label])=><span key={status}>{label} {counts[status]}</span>)}</div>
+      </section>
+      <section><h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
+        <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month}><span>{r.completed}</span><i style={{height:(r.completed/max*70+1)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
+      </section>
+      <section><h3>최상위 그룹 진척<small>{groups.length}개</small></h3>
+        {groups.length ? <ul className="overview-list">{groups.map(task=><li key={task.id}>
+          <div><button className="card-title" onClick={()=>openTask(task.id)}>{task.title}</button><small>하위 작업 {task.total}건 중 {task.completed}건 완료</small></div>
+          <div className="group-progress"><strong>{Math.round(task.progress)}%</strong><progress aria-label={task.title+' 진행률'} value={task.progress} max="100"/></div>
+        </li>)}</ul> : <p className="muted">하위 작업이 있는 최상위 태스크가 없습니다.</p>}
+      </section>
+      <DeadlinePanel title="마감 지연 작업" tasks={overdue} openTask={openTask} empty="지연된 작업이 없습니다."/>
+      <DeadlinePanel title="7일 내 마감" tasks={upcoming} openTask={openTask} empty="7일 안에 마감할 작업이 없습니다."/>
+      <section><h3>담당자별 진행 중 작업<small>{owners.length}명</small></h3>
+        {owners.length ? <ul className="overview-list">{owners.map(member=><li key={member.id}><span>{member.name}</span>
+          <span>{member.late>0 && <small className="late">지연 {member.late}건 · </small>}진행 중 {member.active}건</span></li>)}</ul> : <p className="muted">진행 중인 작업이 없습니다.</p>}
+      </section>
+    </div>
+    <button className="button secondary" aria-expanded={showHistory} onClick={()=>setShowHistory(!showHistory)}>프로젝트 변경 이력</button>
     {showHistory && <History path={path+'/history'} revision={data}/>}
   </section>
 }
@@ -172,7 +219,7 @@ export function Dashboard({selectProject, openDeadline, revision}) {
       })}</tbody></table></div></section>
     <section className="dashboard-panel"><h2>먼저 확인할 마감 일정</h2>
       {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id} data-overdue={t.days < 0}>
-        <time dateTime={t.date}>{t.date}</time><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name} · {t.assignee || '미배정'}</small></div>
+        <time dateTime={t.date}>{t.date}</time><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name} · {t.is_leaf === false ? '상위 태스크' : t.assignee || '미배정'}</small></div>
         <span className={t.days<0?'late':''}>{t.days<0?-t.days+'일 지연':t.days===0?'오늘 마감':t.days+'일 남음'}</span>
       </li>)}</ul> : <p className="muted">마감일이 지정된 미종료 작업이 없습니다.</p>}
     </section>

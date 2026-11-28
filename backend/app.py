@@ -1027,33 +1027,40 @@ def admin_dashboard(user: User):
 def dashboard(user: User):
     with connect() as db:
         return db.execute("""
-            WITH visible AS (
+            WITH RECURSIVE visible AS (
                 SELECT p.id, p.name, p.description, u.name AS owner_name
                 FROM projects p LEFT JOIN users u ON u.id=p.owner_id
                 WHERE p.public_intake OR %s OR EXISTS (
                     SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            ), leaves AS (
-                SELECT t.*, row_number() OVER (
-                    PARTITION BY t.project_id ORDER BY
-                    CASE WHEN t.status IN ('todo','doing') THEN t.due_date END NULLS LAST, t.id
-                ) AS due_rank
+            ), scoped AS (
+                SELECT t.id, t.project_id, t.parent_id, t.title, t.status, t.due_date, t.assignee_id,
+                    NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id) AS is_leaf
                 FROM tasks t JOIN visible p ON p.id=t.project_id
-                WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
+            ), open_nodes(id, parent_id) AS (
+                SELECT id, parent_id FROM scoped WHERE is_leaf AND status IN ('todo','doing')
+                UNION
+                SELECT p.id, p.parent_id FROM scoped p JOIN open_nodes c ON p.id=c.parent_id
+            ), ranked AS (
+                SELECT t.*, o.id IS NOT NULL AS is_open, row_number() OVER (
+                    PARTITION BY t.project_id ORDER BY
+                    CASE WHEN o.id IS NOT NULL THEN t.due_date END NULLS LAST, t.id
+                ) AS due_rank
+                FROM scoped t LEFT JOIN open_nodes o ON o.id=t.id
             )
             SELECT p.id, p.name, p.description, p.owner_name,
                 (SELECT count(*) FROM project_members m WHERE m.project_id=p.id) AS member_count,
-                count(t.id) FILTER (WHERE t.status='todo') AS todo,
-                count(t.id) FILTER (WHERE t.status='doing') AS doing,
-                count(t.id) FILTER (WHERE t.status='done') AS done,
-                count(t.id) FILTER (WHERE t.status IN ('todo','doing') AND t.due_date<current_date) AS overdue,
-                count(t.id) FILTER (WHERE t.status IN ('todo','doing') AND t.due_date BETWEEN current_date AND current_date+7) AS soon,
+                count(t.id) FILTER (WHERE t.is_leaf AND t.status='todo') AS todo,
+                count(t.id) FILTER (WHERE t.is_leaf AND t.status='doing') AS doing,
+                count(t.id) FILTER (WHERE t.is_leaf AND t.status='done') AS done,
+                count(t.id) FILTER (WHERE t.is_open AND t.due_date<current_date) AS overdue,
+                count(t.id) FILTER (WHERE t.is_open AND t.due_date BETWEEN current_date AND current_date+7) AS soon,
                 coalesce(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'date',t.due_date,
-                    'assignee',a.name,'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
-                    FILTER (WHERE t.due_rank<=5 AND t.status IN ('todo','doing') AND t.due_date IS NOT NULL),'[]') AS deadlines,
+                    'assignee',a.name,'is_leaf',t.is_leaf,'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
+                    FILTER (WHERE t.due_rank<=5 AND t.is_open AND t.due_date IS NOT NULL),'[]') AS deadlines,
                 coalesce(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'date',t.due_date,
                     'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
-                    FILTER (WHERE t.assignee_id=%s AND t.status IN ('todo','doing')),'[]') AS my_tasks
-            FROM visible p LEFT JOIN leaves t ON t.project_id=p.id LEFT JOIN users a ON a.id=t.assignee_id
+                    FILTER (WHERE t.is_leaf AND t.assignee_id=%s AND t.is_open),'[]') AS my_tasks
+            FROM visible p LEFT JOIN ranked t ON t.project_id=p.id LEFT JOIN users a ON a.id=t.assignee_id
             GROUP BY p.id,p.name,p.description,p.owner_name ORDER BY overdue DESC,soon DESC,p.name,p.id
             """, (user["is_admin"], user["id"], user["id"])).fetchall()
 

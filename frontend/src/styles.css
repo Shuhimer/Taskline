@@ -765,10 +765,23 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .task-share { margin-left:auto; }
 .task-facts select { padding:.35rem; color:inherit; border:1px solid var(--border); border-radius:.35rem; background:white; max-width:12rem; }
 .detail-schedule .settings-form small { flex-basis:100%; }
-.summary-panels { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1.2fr); gap:.8rem; }
-.summary-panels section { min-width:0; padding:.9rem; border:1px solid var(--border); border-radius:.5rem; overflow:auto; max-height:18rem; }
+.summary-panels { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr); gap:.8rem; }
+.summary-panels section { min-width:0; padding:.9rem; border:1px solid var(--border); border-radius:.5rem; overflow:auto; max-height:clamp(8rem,23dvh,16rem); }
 .summary-panels h3 { font-size:.95rem; margin-bottom:.75rem; }
 .summary-panels p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.summary-panels h3,.overview-progress,.overview-list li { display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; }
+.summary-panels h3 small,.overview-list small,.overview-status { font-size:.78rem; color:var(--muted); font-weight:400; }
+.summary-panels h3 { position:sticky; top:-.9rem; background:white; padding-block:.4rem; margin-top:-.4rem; }
+.overview-progress { margin-top:.65rem; font-size:.85rem; }
+.summary-panels progress { display:block; width:100%; height:.45rem; accent-color:#426b8d; margin-top:.3rem; }
+.overview-status { display:flex; flex-wrap:wrap; gap:.25rem .75rem; margin-top:.5rem; }
+.overview-list { list-style:none; padding:0; margin:0; }
+.overview-list li { border-top:1px solid var(--border); padding:.45rem 0; font-size:.85rem; }
+.overview-list li > div:first-child small { display:block; }
+.overview-list .card-title { font-size:.88rem; }
+.overview-list time,.group-progress { flex-shrink:0; font-variant-numeric:tabular-nums; }
+.group-progress { width:3.6rem; text-align:right; }
+.overview-list .late { color:#a03224; }
 .summary-panels .trend { gap:.16rem; }
 .summary-panels .trend>div { min-width:1.6rem; font-size:.77rem; }
 .insight > button { justify-self:start; }
