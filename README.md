@@ -41,13 +41,13 @@ docker compose exec api python grant_admin.py admin@example.com
 화면의 **새 태스크**에서 직접 입력하거나 **가져오기**에서 CSV 또는 JSON 파일을 선택합니다. 파일당 최대 500개를 가져올 수 있습니다. CSV는 UTF-8을 사용하세요.
 
 ```csv
-key,title,parent_key,description,priority
-account,사용자 계정,,계정 관련 작업,normal
-login,로그인 화면,account,이메일 로그인 UI 구현,high
-logout,로그아웃,account,로그아웃 기능 구현,normal
+title,depth,description,priority,planned_start,due_date
+사용자 계정,0,계정 관련 작업,normal,2026-12-01,2026-12-10
+로그인 화면,1,이메일 로그인 UI 구현,high,2026-12-01,2026-12-04
+로그아웃,1,로그아웃 기능 구현,normal,2026-12-07,2026-12-10
 ```
 
-`key`와 `title`은 필수입니다. `parent_key`는 같은 파일의 상위 태스크를 가리키며, `description`, `priority`, `planned_start`, `due_date`는 선택 항목입니다. 날짜는 YYYY-MM-DD 형식입니다. 가져오기 전에 계층 전체를 검사하고 한 트랜잭션으로 저장합니다. 가져오기는 매번 새 태스크를 생성합니다.
+제목(`title`)만 필수입니다. `depth`는 최상위가 0이며, 하위 행은 상위 행 다음에 한 단계 깊게 배치합니다. 생략하면 최상위로 등록합니다. 날짜(`planned_start`, `due_date`)는 `2026-12-01`처럼 YYYY-MM-DD로 입력합니다. CSV에서 두 날짜를 모두 비우면 등록일을 사용합니다. **CSV 예제 다운로드**는 빈 프로젝트에서는 시작일과 마감일이 채워진 상·하위 태스크 3건을, 기존 프로젝트에서는 트리 순서대로 최대 5건의 제목·계층·설명·우선순위·계획 일정을 담습니다. 다시 가져오면 새 할 일로 등록됩니다. 한 파일에 최대 500건을 등록할 수 있습니다.
 
 ## 외부 도구에서 API로 등록하기
 

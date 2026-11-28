@@ -57,6 +57,12 @@ function csvRows(input) {
   return rows.filter((line) => line.some((value) => value.trim()))
 }
 
+// Keep spreadsheet formula-like text literal and reversible on CSV round trips.
+const spreadsheetPrefix = /^(?:\s*[=+@-]|[\t\r\n\u200B])/
+function readTextCell(value) {
+  return value?.startsWith('\u200B') && spreadsheetPrefix.test(value.slice(1)) ? value.slice(1) : value
+}
+
 export async function readImport(file) {
   if (file.size > 1_900_000) throw new Error('1.9MB 이하의 파일을 선택하세요.')
   const content = (await file.text()).replace(/^\uFEFF/, '')
@@ -74,18 +80,19 @@ export async function readImport(file) {
   if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('CSV 또는 JSON 파일을 선택하세요.')
   const [header, ...rows] = csvRows(content)
   const labels = header?.map((value) => value.trim()) ?? []
-  if (!labels.includes('key') || !labels.includes('title') || new Set(labels).size !== labels.length) {
-    throw new Error('CSV 헤더에 중복 없이 key와 title을 지정하세요.')
+  if (!labels.includes('title') || new Set(labels).size !== labels.length) {
+    throw new Error('CSV 헤더에 중복 없이 title을 지정하세요.')
   }
   return {
     tasks: rows.map((row, index) => {
       if (row.length !== labels.length) throw new Error('CSV의 ' + (index + 1) + '번째 데이터 행의 열 개수를 확인하세요.')
       const values = Object.fromEntries(labels.map((name, column) => [name, row[column]]))
       return {
-        key: values.key,
-        title: values.title,
+        ...(values.key?.trim() && { key: values.key.trim() }),
+        ...(values.depth?.trim() && { depth: Number(values.depth.trim()) }),
+        title: readTextCell(values.title),
         parent_key: values.parent_key?.trim() || null,
-        description: values.description || '',
+        description: readTextCell(values.description) || '',
         ...(values.planned_start?.trim() && { planned_start: values.planned_start.trim() }),
         ...(values.due_date?.trim() && { due_date: values.due_date.trim() }),
         priority: values.priority?.trim() || 'normal',
@@ -100,13 +107,41 @@ export function validateImport(tasks) {
   tasks.forEach((task, index) => {
     const row = index + 1
     const key = typeof task?.key === 'string' && task.key.trim()
-    if (!key || typeof task.title !== 'string' || !task.title.trim()) throw new Error('데이터 ' + row + '행에 key와 title을 입력하세요.')
+    if (typeof task?.title !== 'string' || !task.title.trim()) throw new Error('데이터 ' + row + '행에 title을 입력하세요.')
+    for (const field of ['planned_start', 'due_date']) {
+      const date = task[field]
+      if (date == null) continue
+      const parsed = new Date(date + 'T00:00:00Z')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date)
+        throw new Error('데이터 ' + row + '행의 ' + field + '에 YYYY-MM-DD 형식의 날짜를 입력하세요. 예: 2026-12-01')
+    }
+    if (task.planned_start && task.due_date && task.planned_start > task.due_date)
+      throw new Error('데이터 ' + row + '행의 마감일이 시작일보다 빠릅니다.')
+    if (task.depth != null && (!Number.isInteger(task.depth) || task.depth < 0 || task.depth > (index ? (tasks[index-1].depth ?? 0)+1 : 0)))
+      throw new Error('데이터 ' + row + '행의 depth를 확인하세요. 최상위는 0이며, 하위 단계는 한 단계씩 증가합니다.')
+    if (task.key == null) return
+    if (!key) throw new Error('데이터 ' + row + '행의 key가 비어 있습니다.')
     if (keys.has(key)) throw new Error('데이터 ' + row + '행의 key(' + key + ')가 ' + keys.get(key) + '행과 중복됩니다.')
     keys.set(key, row)
   })
+  if (tasks.some(task => task.depth != null) && tasks.some(task => task.parent_key != null))
+    throw new Error('depth와 parent_key는 같은 파일에서 함께 사용할 수 없습니다.')
   tasks.forEach((task, index) => {
     if (task.parent_key != null && (typeof task.parent_key !== 'string' || !keys.has(task.parent_key.trim()))) {
       throw new Error('데이터 ' + (index + 1) + '행에서 지정한 상위 태스크 key(' + task.parent_key + ')를 찾을 수 없습니다.')
     }
   })
+}
+
+export function projectSampleCsv(tasks, positions) {
+  const columns = ['title','depth','description','priority','planned_start','due_date']
+  const escape = value => {
+    const text = String(value ?? '')
+    const literal = spreadsheetPrefix.test(text) ? '\u200B' + text : text
+    return '"' + literal.replaceAll('"','""') + '"'
+  }
+  const rows = tasks.slice(0, 5).map(task => columns.map(column =>
+    escape(column === 'depth' ? positions.get(task.id).depth : task[column])
+  ).join(','))
+  return '\uFEFF' + [columns.join(','), ...rows].join('\r\n') + '\r\n'
 }

@@ -74,7 +74,8 @@ class TaskInput(TaskFields):
 
 
 class ImportTask(TaskFields):
-    key: ImportKey
+    key: ImportKey = Field(default_factory=lambda: secrets.token_hex(16))
+    depth: int | None = Field(default=None, ge=0, lt=500)
     parent_key: ImportKey | None = None
 
 
@@ -571,6 +572,19 @@ def create_task(project_id: TaskId, data: TaskInput, user: User):
 
 
 def order_import(tasks):
+    if any(task.depth is not None for task in tasks):
+        if any(task.parent_key is not None for task in tasks):
+            raise HTTPException(422, "depth와 parent_key는 같은 파일에서 함께 사용할 수 없습니다.")
+        ancestors = []
+        resolved = []
+        for row, task in enumerate(tasks, 1):
+            depth = task.depth or 0
+            if depth > len(ancestors):
+                raise HTTPException(422, f"데이터 {row}행의 depth에 해당하는 상위 태스크가 없습니다.")
+            del ancestors[depth:]
+            resolved.append(task.model_copy(update={"parent_key": ancestors[-1] if ancestors else None}))
+            ancestors.append(task.key)
+        tasks = resolved
     by_key = {task.key: task for task in tasks}
     if len(by_key) != len(tasks):
         raise HTTPException(422, "가져오기 파일에 중복된 key가 있습니다.")

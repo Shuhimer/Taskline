@@ -7,7 +7,7 @@ import {
   CalendarDays, GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
 import { textMatcher } from './search'
-import { api, readImport, validateImport } from './api'
+import { api, projectSampleCsv, readImport, validateImport } from './api'
 import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
 import { Roster } from './roster'
@@ -524,7 +524,7 @@ function Empty({ icon: Icon, title, text, action }) {
   return <div className="empty-state"><span className="empty-icon"><Icon size={28} /></span><h2>{title}</h2><p>{text}</p>{action}</div>
 }
 
-function TaskForm({ tags, tasks, kind, initialParent, close, onSubmit }) {
+function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubmit }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [parentId, setParentId] = useState(initialParent ? String(initialParent) : '')
@@ -533,6 +533,14 @@ function TaskForm({ tags, tasks, kind, initialParent, close, onSubmit }) {
 
   const [preview, setPreview] = useState(null)
   const selection = useRef(0)
+  function downloadSampleCsv() {
+    const url = URL.createObjectURL(new Blob([projectSampleCsv(tasks, info.positions)], {type:'text/csv;charset=utf-8'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'tasks-example.csv'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   async function previewFile(file) {
     const version = ++selection.current
     setPreview(null)
@@ -573,10 +581,12 @@ function TaskForm({ tags, tasks, kind, initialParent, close, onSubmit }) {
     <Dialog title={isImport ? '태스크 가져오기' : '새 태스크'} close={() => { if (!busy) close() }}>
       <form className="form" onSubmit={submit}>
         {isImport ? <>
-          <a className="inline-link" href="/tasks-example.csv" download><ArrowDown size={16} /> CSV 예제 다운로드</a>
-          <p className="muted">파일당 최대 500개. 필수 필드는 <code>key</code>, <code>title</code>이며 <code>parent_key</code>로 상위 태스크를 연결할 수 있습니다.</p>
+          {tasks.length ? <button type="button" className="button secondary" onClick={downloadSampleCsv}><ArrowDown size={16} /> CSV 예제 다운로드</button> :
+          <a className="inline-link" href="/tasks-example.csv" download><ArrowDown size={16} /> CSV 예제 다운로드</a>}
+          <p className="muted">제목(title)만 필수입니다. 계층을 만들려면 상위 행부터 작성하고 depth에 0(최상위), 1(하위), 2(그 아래)를 입력하세요.</p>
+          <p className="muted">시작일(planned_start)과 마감일(due_date)은 2026-12-01처럼 YYYY-MM-DD로 입력하세요. 한 번에 최대 500건이며, 업로드할 때마다 새 태스크가 생성됩니다.</p>
           <label>CSV 또는 JSON 파일<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
-          {preview && <p role="status" className="import-preview">등록 대상 {preview.tasks.length}건 · 파일 내 최상위 {preview.tasks.filter(t => !t.parent_key).length}건 · 하위 {preview.tasks.filter(t => t.parent_key).length}건</p>}
+          {preview && <p role="status" className="import-preview">등록 대상 {preview.tasks.length}건 · 파일 내 최상위 {preview.tasks.filter(t => !t.parent_key && !t.depth).length}건 · 하위 {preview.tasks.filter(t => t.parent_key || t.depth).length}건</p>}
         </> : <>
           <label>태스크 제목<input name="title" required maxLength="120" placeholder="예: 로그인 화면 구현" autoFocus /></label>
           <label>설명 <span className="muted">(선택)</span><textarea name="description" rows="3" maxLength="2000" /></label>
@@ -588,7 +598,7 @@ function TaskForm({ tags, tasks, kind, initialParent, close, onSubmit }) {
         </>}
         <label>상위 태스크<span className="select-wrap"><select value={parentId} onChange={(event) => setParentId(event.target.value)}>
           <option value="">{isImport ? '파일에 지정된 계층 사용' : '없음 · 최상위 태스크'}</option>
-          {tasks.map((task) => <option key={task.id} value={task.id} disabled={task.is_leaf && ['doing', 'rejected'].includes(task.status)}>{info.positions.get(task.id).number} · {task.title}</option>)}
+          {allowParent && tasks.map((task) => <option key={task.id} value={task.id} disabled={task.is_leaf && ['doing', 'rejected'].includes(task.status)}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
@@ -884,7 +894,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
   })
   const taskDialogs = data && <>
           {!deadline && dialog?.kind === 'detail' && !current && <Dialog title="태스크 조회" close={closeDialog}><p>태스크를 찾을 수 없습니다.</p></Dialog>}
-          {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
+          {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
