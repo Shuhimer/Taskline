@@ -830,8 +830,6 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 }
 
 .developer-work { display:grid; gap:1rem; margin-top:1rem; }
-.developer-filters { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; }
-.developer-filters label { font-size:.875rem; }
 .developer-work .dashboard-metric strong small { margin-left:.25rem; color:var(--muted); font-size:.9rem; }
 .developer-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr)); align-items:start; gap:1rem; }
 .developer-card header { display:flex; align-items:start; justify-content:space-between; gap:.6rem; padding-bottom:.65rem; border-bottom:1px solid var(--border); }

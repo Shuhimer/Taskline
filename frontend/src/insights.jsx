@@ -198,14 +198,10 @@ function DeveloperCard({person, openDeadline}) {
   </article>
 }
 
-function DeveloperWork({userId, openDeadline, revision}) {
-  const {rows, error, loading, retry} = useRows('/dashboard/developers', revision)
-  const [query, setQuery] = useState('')
-  const [mine, setMine] = useState(false)
+function DeveloperWork({openDeadline, revision}) {
+  const {rows:people, error, loading, retry} = useRows('/dashboard/developers', revision)
   if (error) return <LoadError error={error} retry={retry}/>
   if (loading) return <p role="status">개발자별 작업을 불러오는 중입니다.</p>
-  const people = rows.filter(person => (!mine || person.id === userId) &&
-    person.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const metrics = [
     [FolderKanban,'개발자',people.length,'명'],
     [Clock3,'작업 중인 개발자',people.filter(person=>person.tasks.length).length,'명'],
@@ -213,12 +209,10 @@ function DeveloperWork({userId, openDeadline, revision}) {
     [CloudRain,'마감 지연 태스크',people.reduce((sum,person)=>sum+person.overdue,0),'건'],
   ]
   return <div className="developer-work">
-    <div className="developer-filters"><label className="search"><input type="search" aria-label="개발자 이름 검색" placeholder="개발자 이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      <label><input type="checkbox" checked={mine} onChange={e=>setMine(e.target.checked)}/> 내 작업만</label></div>
     <div className="dashboard-metrics">{metrics.map(([Icon,label,count,unit])=>
       <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}<small>{unit}</small></strong></div>)}</div>
     <div className="developer-cards">{people.map(person=><DeveloperCard key={person.id} person={person} openDeadline={openDeadline}/>)}</div>
-    {!people.length && <p className="muted">조건에 맞는 프로젝트 멤버가 없습니다.</p>}
+    {!people.length && <p className="muted">조회할 프로젝트 멤버가 없습니다.</p>}
   </div>
 }
 
