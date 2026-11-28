@@ -1,0 +1,97 @@
+# 외부 에이전트 연동 가이드
+
+Taskline 웹에서 **API 토큰 → 외부 에이전트 연결 가이드**를 열면 현재 서비스에 맞는 주소와 Codex 설정을 복사할 수 있습니다. 화면은 브라우저 주소의 프로토콜·호스트·포트(`window.location.origin`)를 사용합니다. 예를 들어 `https://tasks.example.org:8443/projects/7`에서 열면 MCP 주소는 `https://tasks.example.org:8443/api/mcp`입니다. 외부 에이전트가 접근할 수 있는 공개 또는 사내 도메인으로 화면을 여세요.
+
+| 용도 | 현재 서비스 주소에 붙일 경로 |
+| --- | --- |
+| REST API | `/api` |
+| Swagger UI / OpenAPI 스키마 | `/api/docs` / `/api/openapi.json` |
+| MCP (Streamable HTTP) | `/api/mcp` |
+
+## 외부 도구에서 API로 등록하기
+
+Taskline 왼쪽 아래의 **API 토큰**에서 토큰을 발급하고, 외부 도구의 서버나 자동화에서 `Authorization: Bearer <토큰>` 헤더를 사용합니다. 토큰은 발급한 사용자의 현재 프로젝트·태스크 권한으로 요청을 실행합니다. 로컬 주소는 다른 컴퓨터의 외부 서비스에서 직접 접근할 수 없으므로, 원격 연동에는 외부 서비스가 접근할 수 있는 Taskline 배포 주소가 필요합니다.
+
+| 메서드와 경로 | 기능 |
+| --- | --- |
+| `GET /api/projects` | 프로젝트 목록과 ID 조회 |
+| `PUT /api/admin/project-creation` | 전체 관리자가 계정 이메일과 allowed 값으로 전역 생성 권한 변경 |
+| `PUT /api/projects/{project_id}/access` | 프로젝트 관리자가 public_intake 값으로 공개 접수 변경 |
+| `POST /api/projects/{project_id}/members` | email과 role(admin 또는 developer)로 배정 또는 역할 변경 |
+| `DELETE /api/projects/{project_id}/members/{member_id}` | 프로젝트 멤버 해제 |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | planned_start와 due_date를 함께 저장. null이면 해당 계획 날짜를 해제 |
+| `POST /api/projects` | 프로젝트 생성 |
+| `GET /api/projects/{project_id}` | 미종료 태스크와 프로젝트 전체 진행률 조회. 완료·반려 포함은 `?include_closed=true` |
+| `POST /api/projects/{project_id}/tasks` | 태스크 한 건 등록. `parent_id`로 기존 상위 태스크를 선택할 수 있습니다. |
+| `POST /api/projects/{project_id}/tasks/import` | `tasks` JSON 배열 일괄 등록. 파일 가져오기와 같은 형식입니다. |
+| `PATCH /api/projects/{project_id}/tasks/{task_id}` | `action`에 `claim`, `complete`, `release`, `reject`, `reopen`를 지정합니다. 칸반과 같은 상태 변경 규칙을 적용합니다. |
+
+```bash
+TASKLINE_URL=https://taskline.example.com   # 실제 서비스 주소로 변경
+read -rsp "Taskline API 토큰: " TASKLINE_API_TOKEN
+printf '\n'
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  "$TASKLINE_URL/api/projects"
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"로그인 화면","description":"이메일 로그인 UI 구현"}' \
+  "$TASKLINE_URL/api/projects/1/tasks"
+```
+
+예제의 프로젝트 ID `1`은 조회한 프로젝트 ID로 바꿉니다. 토큰은 도구의 서버에서 보관하고 브라우저에 배포하는 코드에는 넣지 않습니다.
+
+## 외부 에이전트 MCP 연결
+
+외부 MCP 클라이언트는 Taskline의 `POST /api/mcp` Streamable HTTP 엔드포인트에 위와 같은 개인 Bearer 토큰으로 연결합니다. 서버는 상태를 유지하지 않으며, 도구는 토큰을 발급한 사용자의 현재 권한으로 실행됩니다. 클라이언트가 접근할 수 있는 배포 주소를 사용하세요. REST API 계약은 `/api/openapi.json`, 대화형 문서는 `/api/docs`에서 확인할 수 있습니다.
+
+예를 들어 Codex를 실행하는 환경에서 토큰을 비밀로 입력하고 환경 변수로 내보냅니다.
+
+```bash
+read -rsp "Taskline API 토큰: " TASKLINE_API_TOKEN
+printf '\n'
+export TASKLINE_API_TOKEN
+```
+
+Codex의 `config.toml`에 다음을 추가하고 주소를 실제 배포 주소로 바꿉니다.
+
+```toml
+[mcp_servers.taskline]
+url = "https://taskline.example.com/api/mcp"
+bearer_token_env_var = "TASKLINE_API_TOKEN"
+```
+
+왼쪽 메뉴 **API 토큰 → 외부 에이전트 연결 가이드**에서 현재 주소에 맞춘 설정을 복사할 수 있습니다. Codex 외의 클라이언트에서는 전송 방식으로 Streamable HTTP를 선택하고 서버 URL과 Bearer 헤더를 등록하세요. 원격 연결에는 HTTPS 주소를 사용하세요. 연결 확인은 읽기 전용 도구 `projects`로 합니다. 빈 목록도 정상 응답입니다. HTTP 401이면 토큰의 만료·재발급 여부와 환경 변수 전달 여부를 확인하세요.
+
+연결 후 클라이언트가 도구 목록과 입력 스키마를 조회합니다. 예를 들어 `project_workspace`에 `{"project_id": 1}`을 전달해 프로젝트를 조회하고, `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 태스크를 만들 수 있습니다. ID는 실제 조회 결과를 사용합니다. 도구의 경로·쿼리 인수는 최상위에, JSON 요청 본문은 `body`에 넣습니다. 토큰 발급·폐기, 로그인·로그아웃 등 자격증명과 세션 도구 및 바이너리 첨부파일 전송은 MCP에서 제공하지 않습니다. 첨부파일은 인증된 REST API를 사용하세요.
+
+토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
+
+## WBS와 태스크 관계 API
+
+상위 변경과 연관 연결은 프로젝트 관리자와 개발자가 수행합니다. 다음 경로는 `/api/projects/{project_id}/tasks/{task_id}` 아래에 있습니다.
+
+| 요청 | 동작 |
+| --- | --- |
+| `PUT /parent` | `{"parent_id":123}`으로 하위 트리 전체 이동. null은 최상위 |
+| `PUT /related/{other_id}` | 같은 프로젝트의 두 태스크를 양방향 연결 |
+| `DELETE /related/{other_id}` | 어느 쪽에서나 연결 해제 |
+
+프로젝트 조회 응답의 각 태스크에 `parent_id`와 `related_ids`가 포함됩니다.
+
+## 공통 LLM과 외부 에이전트
+
+서버의 모델 설정은 [설치 가이드](install.md)를 참고하세요.
+
+`GET /api/agent/status`에서 활성 여부와 모델명을 확인합니다. 웹 세션 또는 개인 Bearer 토큰으로 `POST /api/agent/chat`을 호출합니다.
+
+```json
+{"project_id": 1, "message": "진행 중인 작업과 마감 일정을 요약해 줘", "apply_changes": false}
+```
+
+오른쪽 대화 패널은 프로젝트 화면과 함께 열립니다. 모델은 `ask_user` 도구로 필요한 정보를 질문할 수 있습니다. 응답의 `question`에는 질문과 선택지가, `tools`에는 실행된 도구명과 HTTP 상태가 담깁니다. API 클라이언트는 원래 요청과 질문을 `history`에 포함하고 다음 `message`에 답변을 보내 대화를 이어갑니다.
+
+응답은 `message`, `proposals`(method, path, body), `receipts`(실행한 변경과 HTTP 결과)를 제공합니다. 프로젝트 ID를 생략하면 홈 범위입니다. 후속 대화는 `history`에 user/assistant 메시지를 전달합니다. 기본 모드는 변경을 제안합니다. 외부 에이전트가 `apply_changes: true`를 명시하면 현재 사용자의 권한으로 업무 API 변경을 직접 실행합니다. 동일 요청 내 중복 도구 호출은 재사용합니다. 별도의 채팅 요청은 새로운 실행이므로 POST 결과를 확인한 뒤 재시도하세요.
+
+에이전트는 OpenAPI에서 프로젝트, 권한, 멤버, 작업, 일정, 관계, 댓글, 첨부 도구의 입력 계약을 읽습니다. 파일 전송, 토큰 발급·폐기, 로그아웃은 클라이언트로 넘겨 파일과 자격증명을 모델 응답에서 분리합니다. 가입·로그인은 기존 인증 API를 사용합니다. 외부 에이전트가 도구를 직접 구성할 때는 `/api/openapi.json`과 기존 REST API를 그대로 사용할 수 있습니다.
