@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { CalendarDays, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
+import { CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
 import { api } from './api'
 import { SaveForm } from './management'
 
@@ -146,7 +146,8 @@ export function Dashboard({selectProject, openDeadline, revision}) {
     .sort((a,b) => (a.date ?? '9999-99').localeCompare(b.date ?? '9999-99') || a.id-b.id)
   const metrics = [
     [FolderKanban,'프로젝트',rows.length,'완료된 작업 '+sum('done')+'개'],
-    [Clock3,'진행 중',sum('doing'),'대기 중인 작업 '+sum('todo')+'개'],
+    [ListTodo,'미접수 할 일',sum('todo'),'담당자 배정 대기'],
+    [Clock3,'진행 중',sum('doing'),'담당자가 수행 중인 작업'],
     [CloudRain,'마감 지연',sum('overdue'),'지연 발생 프로젝트 '+rows.filter(p=>p.overdue).length+'개'],
     [CalendarDays,'7일 내 마감',sum('soon'),'오늘부터 7일 뒤까지'],
   ]

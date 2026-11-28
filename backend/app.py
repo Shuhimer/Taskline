@@ -329,9 +329,14 @@ def creation_permission(data: CreationPermission, user: User):
 def projects(user: User):
     with connect() as db:
         return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake,
-            (SELECT count(*) FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
-             (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)) AS leaf_count
+            counts.leaf_count, counts.todo, counts.doing
             FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
+                    count(*) FILTER (WHERE t.status='doing') AS doing
+                FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
+                    (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
+            ) counts
             WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
             ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["is_admin"], user["id"])).fetchall()
 

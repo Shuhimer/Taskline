@@ -940,7 +940,8 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
-            <span className="home-project-text"><strong>{project.name}</strong><small>최하위 작업 {project.leaf_count ?? 0}개</small>{project.description && <span>{project.description}</span>}</span>
+            <span className="home-project-text"><strong>{project.name}</strong><small>최하위 작업 {project.leaf_count ?? 0}개</small>
+              <span className="home-work-counts"><b>미접수 할 일 {project.todo ?? 0}개</b><b>진행 중 {project.doing ?? 0}개</b></span>{project.description && <span>{project.description}</span>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
