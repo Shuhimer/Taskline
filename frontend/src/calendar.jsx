@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { visibleGroupHues } from './wbs-colors'
 import { orderProps } from './insights'
 import { ChevronDown, ChevronRight, GripVertical, ClockAlert } from 'lucide-react'
 
@@ -39,12 +38,11 @@ function CalendarBar({ task, start, end, position, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ move, colored, options, rows, info, collapsed, toggle, openTask }) {
+export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, toggle, openTask }) {
   const [range, setRange] = useState([thisYear, thisYear])
   const [draft, setDraft] = useState(range.map(String))
   const [scale,setScale] = useState('year')
   const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0,7))
-  const groupHues = colored ? visibleGroupHues(rows, info.positions) : null
   const dates = rows.flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
   const auto = scale==='auto' && dates.length>0
   const monthly = scale==='month'

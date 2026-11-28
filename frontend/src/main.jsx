@@ -1,3 +1,4 @@
+import { randomGroupHues, visibleGroupHues } from './wbs-colors'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -424,14 +425,24 @@ function Wbs({ move, tasks, info, openTask, filters }) {
   }) : tasks
   const { collapsed, toggle, hidden } = useBranches(scoped)
   const rows = scoped.filter(task => !hidden.has(task.id))
-  const [colored, setColored] = useState(false)
+  const [preferences, setPreferences] = useState(null)
+  const lastColors = useRef(null)
+  const groupHues = preferences ? visibleGroupHues(rows, info.positions, preferences) : null
+  function toggleColors(event) {
+    if (event.target.checked) {
+      setPreferences(randomGroupHues(rows, info.positions, lastColors.current))
+    } else {
+      lastColors.current = groupHues
+      setPreferences(null)
+    }
+  }
   const options = (
-    <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={colored} onChange={e=>setColored(e.target.checked)}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
+    <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={!!preferences} onChange={toggleColors}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
           <option value="">전체 태스크</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
   )
-  return <WbsCalendar colored={colored} move={move} options={options} rows={rows} info={info}
+  return <WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info}
     collapsed={collapsed} toggle={toggle} openTask={openTask} />
 }
 
