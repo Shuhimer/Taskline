@@ -528,15 +528,30 @@ dialog::backdrop { background: #131d30a0; }
 .agent-starters { display: grid; gap: .5rem; }
 .agent-starters .button { justify-content: flex-start; text-align: left; white-space: normal; }
 .agent-launch[aria-expanded=true] { border-color: #678bb4; background: #dfeafa; }
+.main-area:has(.kanban) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
+}
+.project-workspace:has(.kanban) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: .75rem;
+}
+.project-workspace > .kanban { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.kanban-column { display: flex; flex-direction: column; align-self: stretch; min-height: 0; }
+.column-heading { flex: none; }
+.column-items {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  align-content: start;
+  scroll-padding-block: .4rem;
+}
+.column-items:focus-visible { outline-offset: -2px; }
 @media (min-width: 841px) {
-  .main-area:has(.kanban) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
-  .project-workspace:has(.kanban) { display: flex; flex-direction: column; width: 100%; padding-bottom: 1rem; }
-  .project-workspace > .kanban { flex: 1 0 16rem; grid-template-rows: minmax(0, 1fr); }
-  .kanban-column { display: flex; flex-direction: column; align-self: stretch; min-height: 0; }
-  .column-items { overflow-y: auto; min-height: 0; scroll-padding-block: .4rem; }
-  .column-items:focus-visible { outline-offset: -2px; }
-  .column-heading { flex-shrink: 0; }
-  .board-archive { position: sticky; top: .75rem; }
   .calendar-scroll, .table-card:has(.task-list-table, .wbs-table) { max-height: max(16rem, calc(100dvh - 19rem)); overflow: auto; }
   .calendar-scroll .cal-row:first-child, .table-card thead { position: sticky; top: 0; z-index: 2; }
 }
@@ -768,9 +783,9 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
   .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kanban .column-items { grid-template-columns: minmax(0, 1fr); }
   .board-archive { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .project-workspace > .kanban { grid-template-rows: minmax(14rem, 1fr) auto; }
+  .project-workspace > .kanban { grid-template-rows: minmax(0, 1fr) auto; }
 }
 @container (max-width: 28rem) {
-  .kanban { grid-template-columns: minmax(0, 1fr); }
+  .project-workspace > .kanban { grid-template: repeat(2, minmax(0, 1fr)) auto / minmax(0, 1fr); }
   .nav-tag-options { right: auto; left: 0; }
 }
