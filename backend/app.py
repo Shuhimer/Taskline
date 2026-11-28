@@ -1021,10 +1021,13 @@ def dashboard(user: User):
                 count(t.id) FILTER (WHERE t.status IN ('todo','doing') AND t.due_date BETWEEN current_date AND current_date+7) AS soon,
                 coalesce(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'date',t.due_date,
                     'assignee',a.name,'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
-                    FILTER (WHERE t.due_rank<=5 AND t.status IN ('todo','doing') AND t.due_date IS NOT NULL),'[]') AS deadlines
+                    FILTER (WHERE t.due_rank<=5 AND t.status IN ('todo','doing') AND t.due_date IS NOT NULL),'[]') AS deadlines,
+                coalesce(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'date',t.due_date,
+                    'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
+                    FILTER (WHERE t.assignee_id=%s AND t.status IN ('todo','doing')),'[]') AS my_tasks
             FROM visible p LEFT JOIN leaves t ON t.project_id=p.id LEFT JOIN users a ON a.id=t.assignee_id
             GROUP BY p.id,p.name,p.description,p.owner_name ORDER BY overdue DESC,soon DESC,p.name,p.id
-            """, (user["is_admin"], user["id"])).fetchall()
+            """, (user["is_admin"], user["id"], user["id"])).fetchall()
 
 
 class CapacityInput(BaseModel):

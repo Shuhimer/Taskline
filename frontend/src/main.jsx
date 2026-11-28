@@ -690,11 +690,22 @@ function Comments({ user, thread }) {
 
 function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
+  const [copyStatus, setCopyStatus] = useState('')
+  const shareUrl = new URL(path + '?task=' + task.id, location.origin).href
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopyStatus('copied')
+    } catch { setCopyStatus('manual') }
+  }
   const [fullHistory, setFullHistory] = useState(false)
   return (
     <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close}>
       <div className="task-detail-body">
-      <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
+      <div className="detail-labels"><button className="date-link task-share" onClick={copyLink}>링크 복사</button>
+        {copyStatus === 'copied' && <small role="status">복사했습니다.</small>}
+        {copyStatus === 'manual' && <input aria-label="태스크 공유 링크" readOnly value={shareUrl} autoFocus onFocus={e => e.target.select()} />}
+        <span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
       </div>
       <div className="task-overview">
@@ -754,7 +765,10 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
   const [includeClosed, setIncludeClosed] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [leafOnly, setLeafOnly] = useState(false)
-  const [dialog, setDialog] = useState(() => deadline ? { kind: 'detail', id: deadline.id } : null)
+  const [dialog, setDialog] = useState(() => {
+    const id = deadline?.id || Number(new URLSearchParams(location.search).get('task'))
+    return Number.isSafeInteger(id) && id > 0 ? { kind: 'detail', id } : null
+  })
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [busyId, setBusyId] = useState(null)
@@ -840,8 +854,16 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const info = data && branchInfo(data.tasks)
 
-  const closeDialog = closeDeadline || (() => setDialog(null))
+  const closeDialog = closeDeadline || (() => {
+    const url = new URL(location.href)
+    if (url.searchParams.has('task')) {
+      url.searchParams.delete('task')
+      history.replaceState(history.state, '', url)
+    }
+    setDialog(null)
+  })
   const taskDialogs = data && <>
+          {!deadline && dialog?.kind === 'detail' && !current && <Dialog title="태스크 조회" close={closeDialog}><p>태스크를 찾을 수 없습니다.</p></Dialog>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}

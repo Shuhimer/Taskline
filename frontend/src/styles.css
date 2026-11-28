@@ -727,3 +727,4 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .order-grip { flex: none; color: #62728a; cursor: grab; }
 .tree-row:focus-visible .tree-name::after, .cal-row:focus-visible .cal-label::after { content: 'Alt + ↑↓ 순서 이동'; font-size: .75rem; color: #47566d; background: white; padding: .2rem; }
 .import-preview, .agent-unavailable { background: #edf3fa; color: #344b68; padding: .75rem; border-radius: .5rem; }
+.my-work { max-height: 22rem; overflow: auto; }

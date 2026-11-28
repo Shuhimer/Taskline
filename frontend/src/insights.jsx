@@ -142,6 +142,8 @@ export function Dashboard({selectProject, openDeadline, revision}) {
   const sum = key => rows.reduce((total, project) => total + project[key], 0)
   const deadlines = rows.flatMap(project => project.deadlines.map(task => ({...task, project})))
     .sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id).slice(0,5)
+  const mine = rows.flatMap(project => (project.my_tasks ?? []).map(task => ({...task, project})))
+    .sort((a,b) => (a.date ?? '9999-99').localeCompare(b.date ?? '9999-99') || a.id-b.id)
   const metrics = [
     [FolderKanban,'프로젝트',rows.length,'완료된 작업 '+sum('done')+'개'],
     [Clock3,'진행 중',sum('doing'),'대기 중인 작업 '+sum('todo')+'개'],
@@ -151,6 +153,12 @@ export function Dashboard({selectProject, openDeadline, revision}) {
   return <div className="dashboard-overview">
     <div className="dashboard-metrics">{metrics.map(([Icon,label,count,detail])=>
       <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}</strong><small>{detail}</small></div>)}</div>
+    <section className="dashboard-panel"><h2>내 작업함 · {mine.length}건</h2>
+      {mine.length ? <ul className="dashboard-deadlines my-work">{mine.map(t => <li key={t.id} data-overdue={t.days < 0}>
+        <span>{t.date || '마감 미정'}</span><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name}</small></div>
+        <span className={t.days < 0 ? 'late' : ''}>{t.days == null ? '' : t.days < 0 ? -t.days+'일 지연' : t.days === 0 ? '오늘 마감' : t.days+'일 남음'}</span>
+      </li>)}</ul> : <p className="muted">현재 배정된 미완료 태스크가 없습니다.</p>}
+    </section>
     <section className="dashboard-panel"><h2>프로젝트별 현황</h2>
       <div className="dashboard-table-wrap"><table><thead><tr>{['프로젝트','일정 상태','소유자 · 멤버','작업 구성'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
       <tbody>{rows.map(p=>{

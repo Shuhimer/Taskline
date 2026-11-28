@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { downloadWbsPng } from './wbs-png'
 import { orderProps } from './insights'
 import { ChevronDown, ChevronRight, GripVertical, ClockAlert } from 'lucide-react'
 
@@ -76,6 +77,22 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
     setRange([firstYear, lastYear])
     setDraft([String(firstYear), String(lastYear)])
   }
+  const [exportError,setExportError] = useState('')
+  const [exporting,setExporting] = useState(false)
+  async function exportPng() {
+    setExporting(true)
+    setExportError('')
+    const tickCount = Math.min(5,end-start)
+    const ticks = auto ? Array.from({length:tickCount},(_,i) => new Date((start+Math.floor(i*(end-start)/tickCount))*86400000).toISOString().slice(0,10)) :
+      Array.from({length:days},(_,i) => String(i+1))
+    try {
+      await downloadWbsPng(scroll.current, {
+        period: auto ? dates[0]+'~'+dates.at(-1) : monthly ? month : first+'~'+last,
+        yearCount: monthly || auto ? 0 : yearCount, yearStart:first, ticks,
+      })
+    } catch (error) { setExportError(error.message) }
+    finally { setExporting(false) }
+  }
   return <section aria-label="WBS 일정 캘린더">
     <div className="calendar-controls"><div className="calendar-period">
     <label>보기 방법 <select aria-label="보기 방법" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="month">월간</option><option value="auto">자동</option></select></label>
@@ -87,7 +104,8 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
       <span aria-hidden="true">–</span><input aria-label="종료 연도" type="number" min={Number(draft[0]) || 1} max="9999" required value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} />
       <button className="button secondary">기간 적용</button>
       <button type="button" className="date-link" onClick={() => apply(thisYear, thisYear)}>올해</button>
-    </form>}</div>{options}</div>
+    </form>}</div>{options}<button className="button secondary" disabled={exporting || !rows.length} onClick={exportPng}>PNG 다운로드</button></div>
+    {exportError && <p role="alert">{exportError}</p>}
     <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label={monthly ? '일별 일정표' : '월별 일정표'} tabIndex={0}>
       <div className="calendar-content" style={{ '--years': monthly||auto?1:yearCount, '--divisions':auto?Math.min(5,end-start):monthly?days:yearCount*12 }}>
         <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>
