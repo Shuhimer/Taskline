@@ -860,3 +860,9 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .project-comparison { display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; flex-wrap:wrap; }
 .project-comparison label { color:var(--muted); font-size:.82rem; }
 .project-comparison select { font:inherit; color:inherit; padding:.3rem; border:1px solid var(--border); border-radius:.35rem; background:white; }
+
+.agent-connect-guide { padding:.75rem; border:1px solid var(--border); border-radius:.5rem; }
+.agent-connect-guide summary { cursor:pointer; font-weight:650; }
+.agent-connect-guide ol { padding-left:1.35rem; }
+.agent-connect-guide label,.agent-connect-guide p { margin:.65rem 0; }
+.agent-connect-guide code { overflow-wrap:anywhere; }

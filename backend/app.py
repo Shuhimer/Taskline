@@ -160,6 +160,10 @@ def current_user(
 ):
     if "authorization" not in request.headers:
         return session_user(request)
+    return api_token_user(credentials)
+
+
+def api_token_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
     if credentials is not None:
         with connect() as db:
             user = db.execute(
@@ -825,9 +829,15 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
 
 
 if __package__:
-    from . import agent
+    from . import agent, mcp_service
 else:
     import agent
+    import mcp_service
+
+
+@app.post("/api/mcp", tags=["MCP"], summary="Taskline MCP · Streamable HTTP")
+async def external_mcp(request: Request, user: Annotated[dict, Depends(api_token_user)]):
+    return await mcp_service.handle(request, user, agent.catalog)
 
 
 @app.get("/api/agent/status")

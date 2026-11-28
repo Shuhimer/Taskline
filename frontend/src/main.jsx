@@ -1026,9 +1026,31 @@ function TokenDialog({ close, onExpired }) {
     }
   }
 
+  const mcpConfig = `[mcp_servers.taskline]\nurl = "${window.location.origin}/api/mcp"\nbearer_token_env_var = "TASKLINE_API_TOKEN"`
+
+  async function copyMcpConfig() {
+    try {
+      await navigator.clipboard.writeText(mcpConfig)
+      setMessage('MCP 설정을 복사했습니다.')
+    } catch {
+      setMessage('MCP 설정 입력란에서 내용을 직접 복사하세요.')
+    }
+  }
+
   return <Dialog title="API 토큰" close={() => { if (!busy) close() }}>
     <div className="form">
       <p className="muted">외부 도구의 Authorization 헤더에 Bearer 토큰으로 넣으세요. 발급한 토큰은 90일 동안 사용할 수 있습니다.</p>
+      <details className="agent-connect-guide" open><summary>외부 에이전트 연결 가이드</summary>
+        <ol>
+          <li>이 창에서 발급한 토큰을 에이전트 실행 환경의 <code>TASKLINE_API_TOKEN</code>에 저장하세요.</li>
+          <li>클라이언트에서 <strong>Streamable HTTP</strong>를 선택하고 아래 서버 주소를 등록하세요. 인증은 Bearer를 선택해 저장한 토큰을 연결하세요.</li>
+        </ol>
+        <label>MCP 서버 주소<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
+        <label>Codex 설정 파일에 추가<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
+        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>MCP 설정 복사</button></div>
+        <p>설정을 다시 불러온 뒤 <code>projects</code> 도구를 실행하세요. 접근 가능한 프로젝트 목록이 반환되면 연결된 것입니다.</p>
+        <p>REST 연동 주소는 <code>{window.location.origin}/api</code>입니다. 같은 토큰을 <code>Authorization: Bearer</code> 헤더에 사용하세요. <a href="/api/docs" target="_blank" rel="noreferrer">API 문서 열기</a></p>
+      </details>
       {details?.expires_at && <p className="muted">만료일 {commentDate.format(new Date(details.expires_at))}. 새 토큰을 발급하면 기존 토큰은 즉시 폐기됩니다.</p>}
       {token && <div className="token-result">
         <label>발급된 토큰<input value={token} readOnly onFocus={(event) => event.target.select()} /></label>

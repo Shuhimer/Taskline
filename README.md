@@ -83,6 +83,32 @@ curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
 
 예제의 프로젝트 ID `1`은 조회한 프로젝트 ID로 바꿉니다. 토큰은 도구의 서버에서 보관하고 브라우저에 배포하는 코드에는 넣지 않습니다.
 
+## 외부 에이전트 MCP 연결
+
+외부 MCP 클라이언트는 Taskline의 `POST /api/mcp` Streamable HTTP 엔드포인트에 위와 같은 개인 Bearer 토큰으로 연결합니다. 서버는 상태를 유지하지 않으며, 도구는 토큰을 발급한 사용자의 현재 권한으로 실행됩니다. 클라이언트가 접근할 수 있는 배포 주소를 사용하세요. REST API 계약은 `/api/openapi.json`, 대화형 문서는 `/api/docs`에서 확인할 수 있습니다.
+
+예를 들어 Codex를 실행하는 환경에서 토큰을 비밀로 입력하고 환경 변수로 내보냅니다.
+
+```bash
+read -rsp "Taskline API 토큰: " TASKLINE_API_TOKEN
+printf '\n'
+export TASKLINE_API_TOKEN
+```
+
+Codex의 `config.toml`에 다음을 추가하고 주소를 실제 배포 주소로 바꿉니다.
+
+```toml
+[mcp_servers.taskline]
+url = "https://taskline.example.com/api/mcp"
+bearer_token_env_var = "TASKLINE_API_TOKEN"
+```
+
+왼쪽 메뉴 **API 토큰 → 외부 에이전트 연결 가이드**에서 현재 주소에 맞춘 설정을 복사할 수 있습니다. Codex 외의 클라이언트에서는 전송 방식으로 Streamable HTTP를 선택하고 서버 URL과 Bearer 헤더를 등록하세요. 원격 연결에는 HTTPS 주소를 사용하세요. 연결 확인은 읽기 전용 도구 `projects`로 합니다. 빈 목록도 정상 응답입니다. HTTP 401이면 토큰의 만료·재발급 여부와 환경 변수 전달 여부를 확인하세요.
+
+연결 후 클라이언트가 도구 목록과 입력 스키마를 조회합니다. 예를 들어 `project_workspace`에 `{"project_id": 1}`을 전달해 프로젝트를 조회하고, `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 태스크를 만들 수 있습니다. ID는 실제 조회 결과를 사용합니다. 도구의 경로·쿼리 인수는 최상위에, JSON 요청 본문은 `body`에 넣습니다. 토큰 발급·폐기, 로그인·로그아웃 등 자격증명과 세션 도구 및 바이너리 첨부파일 전송은 MCP에서 제공하지 않습니다. 첨부파일은 인증된 REST API를 사용하세요.
+
+토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
+
 ## WBS와 태스크 관계 API
 
 연간 캘린더의 기본 범위는 올해입니다. 시작·종료 연도로 다년 일정을 조회할 수 있습니다. 상위 변경과 연관 연결은 프로젝트 관리자와 개발자가 수행합니다. 다음 경로는 `/api/projects/{project_id}/tasks/{task_id}` 아래에 있습니다.
