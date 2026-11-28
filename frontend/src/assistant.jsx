@@ -95,6 +95,7 @@ export function Assistant({ project, visible, close, changed, openToken, logout 
       <small>{project?.name || '프로젝트 홈'}{config?.model && ' · ' + config.model}</small></div>
       <button className="icon-button" onClick={close} aria-label="AI 패널 닫기"><X size={19} /></button></header>
     <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label="대화 내역">
+      {config && !config.enabled && <p className="agent-unavailable" role="status">관리자가 AI 연결을 설정하면 대화를 시작할 수 있습니다.</p>}
       {!turns.length && config?.enabled && <div className="agent-starters" aria-label="추천 요청">
         {(project ? ['진행 중인 작업을 담당자별로 정리해 줘.', '다가오는 마감 일정을 알려줘.'] : ['접근 가능한 프로젝트를 정리해 줘.']).map(prompt =>
           <button key={prompt} className="button secondary" onClick={() => send(prompt)}>{prompt}</button>)}
@@ -113,12 +114,11 @@ export function Assistant({ project, visible, close, changed, openToken, logout 
       {busy && <p role="status" className="muted">요청을 처리하는 중입니다…</p>}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
-      {config && !config.enabled && <p role="status">서버에 OPENAI_MODEL을 설정하세요.</p>}
       {error && <p role="alert" className="error">{error}</p>}
-      <label>{pending ? '질문에 답하기' : '메시지'}<textarea ref={inputRef} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
+      <label>{pending ? '질문에 답하기' : '메시지'}<textarea ref={inputRef} disabled={config?.enabled === false} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
         placeholder={pending ? '답변을 입력하세요.' : '이 프로젝트에 대해 물어보세요.'}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(message) } }} /></label>
-      <div className="agent-send"><label><input type="checkbox" checked={autoApply} disabled={busy} onChange={e => setAutoApply(e.target.checked)} />변경 자동 적용</label>
+      <div className="agent-send"><label><input type="checkbox" checked={autoApply} disabled={busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />변경 자동 적용</label>
         <button className="button primary" disabled={!config?.enabled || busy || !message.trim()}>보내기</button></div>
     </form>
   </aside>

@@ -331,7 +331,7 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
               <button className={'archive-link ' + id + targetClass} key={id} onClick={() => openTasks(id)}
                 {...dropProps(id)}>
                 <span className="archive-icon"><Icon size={19} /></span>
-                <span className="archive-label"><strong>{label}</strong><small>{eligible ? '여기에 놓기' : '태스크 조회'}</small></span>
+                <span className="archive-label"><strong>{label}</strong><small>{eligible ? '여기에 놓기' : user.guest ? '태스크 조회' : '카드를 놓아 ' + label}</small></span>
                 <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
                 <ChevronRight className="archive-arrow" size={16} />
               </button>
@@ -393,6 +393,7 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
             return (
               <div {...orderProps(task,tasks,move)} data-overdue={task.overdue} key={task.id} className={'tree-row' + (depth === 0 ? ' tree-root' : '')} style={{ '--indent': leafOnly ? 0 : Math.min(depth, 8) }}>
                 <div className="tree-name">
+                  {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
                   {task.is_leaf ? <span className="tree-leaf"><ClipboardList size={17} /></span> :
                     <button className="icon-button tree-toggle" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')}
                       aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
@@ -517,13 +518,30 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
   const info = branchInfo(tasks)
   const isImport = kind === 'import'
 
+  const [preview, setPreview] = useState(null)
+  const selection = useRef(0)
+  async function previewFile(file) {
+    const version = ++selection.current
+    setPreview(null)
+    setError('')
+    if (!file) return
+    try {
+      const parsed = await readImport(file)
+      if (!parsed.tasks.length || parsed.tasks.length > 500) throw new Error('태스크를 1~500개 포함한 파일을 선택하세요.')
+      if (parsed.tasks.some(task => !task || typeof task !== 'object' || !task.key || !task.title)) throw new Error('각 태스크에 key와 title을 입력하세요.')
+      if (version === selection.current) setPreview(parsed)
+    } catch (failure) {
+      if (version === selection.current) setError(failure.message)
+    }
+  }
+
   async function submit(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     setBusy(true)
     setError('')
     try {
-      const body = isImport ? await readImport(form.get('file')) : {
+      const body = isImport ? { ...preview } : {
         title: form.get('title'),
         description: form.get('description'),
         priority: form.get('priority'),
@@ -542,9 +560,10 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
     <Dialog title={isImport ? '태스크 가져오기' : '새 태스크'} close={() => { if (!busy) close() }}>
       <form className="form" onSubmit={submit}>
         {isImport ? <>
-          <label>CSV 또는 JSON 파일<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required autoFocus /></label>
-          <p className="muted">파일당 최대 500개. 필수 필드는 <code>key</code>, <code>title</code>이며 <code>parent_key</code>로 상위 태스크를 연결할 수 있습니다.</p>
           <a className="inline-link" href="/tasks-example.csv" download><ArrowDown size={16} /> CSV 예제 다운로드</a>
+          <p className="muted">파일당 최대 500개. 필수 필드는 <code>key</code>, <code>title</code>이며 <code>parent_key</code>로 상위 태스크를 연결할 수 있습니다.</p>
+          <label>CSV 또는 JSON 파일<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
+          {preview && <p role="status" className="import-preview">등록 대상 {preview.tasks.length}건 · 파일 내 최상위 {preview.tasks.filter(t => !t.parent_key).length}건 · 하위 {preview.tasks.filter(t => t.parent_key).length}건</p>}
         </> : <>
           <label>태스크 제목<input name="title" required maxLength="120" placeholder="예: 로그인 화면 구현" autoFocus /></label>
           <label>설명 <span className="muted">(선택)</span><textarea name="description" rows="3" maxLength="2000" /></label>
@@ -560,7 +579,7 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>취소</button>
-          <button className="button primary" disabled={busy}>{isImport ? '가져오기' : '태스크 만들기'}</button>
+          <button className="button primary" disabled={busy || (isImport && !preview)}>{isImport ? '가져오기' : '태스크 만들기'}</button>
         </div>
       </form>
     </Dialog>
@@ -715,7 +734,7 @@ function AgentButton({ openAgent, expanded }) {
   return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
 }
 
-function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [selectedTab, setTab] = useState('wbs')
   const [tagIds,setTagIds] = useState([])
@@ -723,7 +742,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
   const [includeClosed, setIncludeClosed] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [leafOnly, setLeafOnly] = useState(false)
-  const [dialog, setDialog] = useState(null)
+  const [dialog, setDialog] = useState(() => deadline ? { kind: 'detail', id: deadline.id } : null)
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [busyId, setBusyId] = useState(null)
@@ -809,6 +828,17 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const info = data && branchInfo(data.tasks)
 
+  const closeDialog = closeDeadline || (() => setDialog(null))
+  const taskDialogs = data && <>
+          {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
+            close={closeDialog} onSubmit={submitTask} />}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
+            close={closeDialog} newTask={newTask} />}
+  </>
+  if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
+    <Dialog title="마감 태스크" close={closeDialog}><p role="status">{loadError || (data ? '태스크를 찾을 수 없습니다.' : '태스크를 불러오는 중입니다.')}</p></Dialog>
+
   return (
     <main id="workspace-content" className="main-area" tabIndex={-1}>
       <header className="topbar">
@@ -845,11 +875,7 @@ function Workspace({ reloadProjects, agentOpen, openAgent, project, user, openHo
             busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
-          {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm key={dialog.kind + ':' + dialog.parentId} tasks={guest ? [] : data.tasks} kind={dialog.kind} initialParent={dialog.parentId}
-            close={() => setDialog(null)} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={() => setDialog(null)}><MemberSettings close={() => setDialog(null)} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
-          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
-            close={() => setDialog(null)} newTask={newTask} />}
+          {taskDialogs}
         </>}
       </div>
       {notice && <div className={'toast' + (notice.error ? ' toast-error' : '')} role={notice.error ? 'alert' : 'status'}>
@@ -961,6 +987,8 @@ function SignedIn({ user, onExpired }) {
   const [projects, setProjects] = useState(null)
   const [active, setActive] = useState(projectFromLocation)
   const [dashboard, setDashboard] = useState(() => location.pathname === '/dashboard')
+  const [deadline, setDeadline] = useState(null)
+  const [dashboardRevision, setDashboardRevision] = useState(0)
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
   const [agentOpen, setAgentOpen] = useState(null)
@@ -986,6 +1014,7 @@ function SignedIn({ user, onExpired }) {
 
   useEffect(() => {
     function onHistory() {
+      setDeadline(null)
       setDashboard(location.pathname === '/dashboard')
       load()
       setActive(projectFromLocation())
@@ -997,6 +1026,7 @@ function SignedIn({ user, onExpired }) {
 
   const project = projects?.find(({ id }) => id === active)
   function selectProject(id, showDashboard = false) {
+    setDeadline(null)
     setDashboard(showDashboard)
     const path = showDashboard ? '/dashboard' : id === null ? '/' : '/projects/' + id
     if (window.location.pathname !== path) window.history.pushState(null, '', path)
@@ -1046,7 +1076,9 @@ function SignedIn({ user, onExpired }) {
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label="프로젝트 탐색 열기"><Menu size={20}/></button><BarChart3 size={17}/><h1>대시보드</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard selectProject={selectProject}/></div></main> :
+          <div className="workspace"><Dashboard selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+            {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} reloadProjects={load} user={user} onExpired={onExpired}
+              closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title="전역 권한 관리" close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}

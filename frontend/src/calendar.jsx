@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { orderProps } from './insights'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
 const thisYear = new Date().getFullYear()
@@ -108,6 +108,7 @@ export function WbsCalendar({ move, colored, options, rows, info, collapsed, tog
           const position = info.positions.get(task.id)
           return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={rowColors(position,colored)}>
             <div className="cal-label" style={{ paddingLeft: 'min(' + (.55 + position.depth * 1.15) + 'rem, 65%)' }}>
+              {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
               {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}

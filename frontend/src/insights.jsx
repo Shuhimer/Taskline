@@ -45,7 +45,7 @@ export function TagFilters({tags,selected,setSelected}) {
 
 export function orderProps(task,tasks,move) {
   if(!move) return {}
-  return {draggable:true,tabIndex:0,title:'같은 상위 작업 안에서 드래그하거나 Alt + 위·아래 화살표로 이동',
+  return {draggable:true,tabIndex:0,'aria-keyshortcuts':'Alt+ArrowUp Alt+ArrowDown',title:'같은 상위 작업 안에서 드래그하거나 Alt + 위·아래 화살표로 이동',
     onDragStart:e=>{e.dataTransfer.setData('application/x-taskline-order',String(task.id));e.dataTransfer.effectAllowed='move'},
     onDragOver:e=>{if(e.dataTransfer.types.includes('application/x-taskline-order')) e.preventDefault()},
     onDrop:e=>{
@@ -125,8 +125,8 @@ export function ProjectInsight({path,data,openTask}) {
   </section>
 }
 
-export function Dashboard({selectProject}) {
-  const {rows, error, loading} = useRows('/dashboard')
+export function Dashboard({selectProject, openDeadline, revision}) {
+  const {rows, error, loading} = useRows('/dashboard', revision)
   if (error) return <p role="alert">{error}</p>
   if (loading) return <p role="status">프로젝트 현황을 불러오는 중입니다.</p>
   if (!rows.length) return <p>접근 가능한 프로젝트가 없습니다.</p>
@@ -157,7 +157,7 @@ export function Dashboard({selectProject}) {
       })}</tbody></table></div></section>
     <section className="dashboard-panel"><h2>먼저 확인할 마감 일정</h2>
       {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id}>
-        <time dateTime={t.date}>{t.date}</time><div><strong>{t.title}</strong><small>{t.project.name} · {t.assignee || '미배정'}</small></div>
+        <time dateTime={t.date}>{t.date}</time><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name} · {t.assignee || '미배정'}</small></div>
         <span className={t.days<0?'late':''}>{t.days<0?-t.days+'일 지연':t.days===0?'오늘 마감':t.days+'일 남음'}</span>
       </li>)}</ul> : <p className="muted">마감일이 지정된 미종료 작업이 없습니다.</p>}
     </section>
