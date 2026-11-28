@@ -334,7 +334,7 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
               <button className={'archive-link ' + id + targetClass} key={id} onClick={() => openTasks(id)}
                 {...dropProps(id)}>
                 <span className="archive-icon"><Icon size={19} /></span>
-                <span className="archive-label"><strong>{label}</strong><small>{eligible ? '여기에 놓기' : user.guest ? '태스크 조회' : '카드를 놓아 ' + label}</small></span>
+                <span className="archive-label"><strong>{label}</strong><small>{user.guest ? '태스크 조회' : '카드를 놓아 ' + label}</small></span>
                 <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
                 <ChevronRight className="archive-arrow" size={16} />
               </button>
