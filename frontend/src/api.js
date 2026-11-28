@@ -86,8 +86,8 @@ export async function readImport(file) {
         title: values.title,
         parent_key: values.parent_key?.trim() || null,
         description: values.description || '',
-        planned_start: values.planned_start?.trim() || null,
-        due_date: values.due_date?.trim() || null,
+        ...(values.planned_start?.trim() && { planned_start: values.planned_start.trim() }),
+        ...(values.due_date?.trim() && { due_date: values.due_date.trim() }),
         priority: values.priority?.trim() || 'normal',
       }
     }),
