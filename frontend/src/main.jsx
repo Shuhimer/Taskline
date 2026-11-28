@@ -389,7 +389,7 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
     <>
       <div className="view-heading"><div><h2>태스크 트리</h2><p>작업을 계층으로 나누고 하위 태스크를 추가하세요.</p></div><div className="inline-filters">{filters}<label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={e => setLeafOnly(e.target.checked)} />최하위 태스크만</label></div></div>
       {!tasks.length && <Empty icon={GitBranch} title="표시할 태스크가 없습니다." text="새 태스크를 추가하거나 완료·반려 포함을 켜세요." />}
-      {tasks.filter(task => task.parent_id === null).map((root) => (
+      <div className="tree-list" role="region" aria-label="태스크 계층 목록" tabIndex={0}>{tasks.filter(task => task.parent_id === null).map((root) => (
         <section key={root.id} className="tree-group" aria-label={root.title}>
           {tasks.filter((task) => info.positions.get(task.id).root === root.id && (leafOnly ? task.is_leaf : !hidden.has(task.id))).map((task) => {
             const { depth } = info.positions.get(task.id)
@@ -412,7 +412,7 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
             )
           })}
         </section>
-      ))}
+      ))}</div>
     </>
   )
 }

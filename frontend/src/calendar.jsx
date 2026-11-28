@@ -89,7 +89,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
     } catch (error) { setExportError(error.message) }
     finally { setExporting(false) }
   }
-  return <section aria-label="WBS 일정 캘린더">
+  return <section className="wbs-calendar" aria-label="WBS 일정 캘린더">
     <div className="calendar-controls"><div className="calendar-period">
     <label>보기 방법 <select aria-label="보기 방법" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="auto">자동</option></select></label>
     {scale==='auto' && <span>{auto ? dates[0]+' ~ '+dates.at(-1) : '표시할 일정이 없습니다.'}</span>}
