@@ -779,7 +779,7 @@ function AgentButton({ openAgent, expanded }) {
 
 function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [selectedTab, setTab] = useState('wbs')
+  const [selectedTab, setTab] = useState('board')
   const [tagIds,setTagIds] = useState([])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
@@ -856,7 +856,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
     setLeafOnly(!!status)
     setTab('tasks')
   }
-  const tab = selectedTab === 'roster' && !data?.project.roster_enabled ? 'wbs' : selectedTab
+  const tab = selectedTab === 'roster' && !data?.project.roster_enabled ? 'board' : selectedTab
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
   const matches = tagMatches(data?.tasks ?? [],selectedTags)

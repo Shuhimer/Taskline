@@ -101,7 +101,7 @@ svg { flex: 0 0 auto; vertical-align: middle; }
 .topbar strong { color: #26324a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb-home { border: 0; background: transparent; color: inherit; padding: 0; white-space: nowrap; }
 .breadcrumb-home:hover { color: var(--accent); text-decoration: underline; }
-.workspace { padding: 2rem clamp(1rem, 3vw, 2.25rem) 3rem; max-width: 1560px; margin: 0 auto; }
+.workspace { padding: 2rem clamp(1rem, 3vw, 2.25rem) 3rem; width: 100%; min-width: 0; container-type: inline-size; }
 .project-heading { display: flex; align-items: center; gap: .9rem; margin-bottom: 1.6rem; }
 .project-emblem { width: 3.45rem; height: 3.45rem; background: var(--identity-bg); color: var(--identity-fg); border-radius: .8rem; display: grid; place-items: center; flex: 0 0 auto; }
 .project-text { flex: 1; min-width: 0; }
@@ -486,7 +486,7 @@ dialog::backdrop { background: #131d30a0; }
 .detail-main, .detail-conversation { min-width: 0; align-content: start; }
 @media (min-width: 841px) {
   .kanban {
-    --board-card-width: clamp(11rem, 15.25vw, 15.25rem);
+    --board-card-width: clamp(11rem, 16cqw, 13rem);
     grid-template-columns: max-content minmax(0, 1fr) clamp(10.5rem, 14vw, 13rem);
   }
   .todo .column-items { grid-template-columns: var(--board-card-width); scrollbar-gutter: stable; }
@@ -754,3 +754,23 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .cal-year-group { position:absolute; top:0; }
 .cal-percent { margin-left:auto; padding-left:.4rem; font-size:.72rem; font-variant-numeric:tabular-nums; color:#435269; white-space:nowrap; }
 @media(max-width:780px) { .summary-panels {grid-template-columns:1fr;} }
+
+@container (min-width: 78rem) {
+  .dashboard-overview { grid-template-columns: minmax(18rem, 1fr) minmax(0, 2fr); align-items: start; }
+  .dashboard-metrics { grid-column: 1 / -1; }
+  .dashboard-panel:has(.dashboard-table-wrap) { grid-column: 2; grid-row: 2 / span 2; }
+}
+@container (max-width: 48rem) {
+  .workspace-navigation .view-tabs { flex-basis: 100%; }
+  .workspace-navigation .summary-toggle { margin-left: auto; }
+  .summary-panels { grid-template-columns: 1fr; }
+  .view-heading, .board-controls { flex-wrap: wrap; }
+  .kanban { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kanban .column-items { grid-template-columns: minmax(0, 1fr); }
+  .board-archive { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project-workspace > .kanban { grid-template-rows: minmax(14rem, 1fr) auto; }
+}
+@container (max-width: 28rem) {
+  .kanban { grid-template-columns: minmax(0, 1fr); }
+  .nav-tag-options { right: auto; left: 0; }
+}
