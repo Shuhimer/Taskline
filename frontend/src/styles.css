@@ -829,14 +829,17 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
   .workspace:not(:has(.kanban)) { display: block; }
 }
 
-.developer-work { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); align-items:start; gap:1rem; margin-top:1rem; }
-.developer-filters { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; margin-bottom:.75rem; }
+.developer-work { display:grid; gap:1rem; margin-top:1rem; }
+.developer-filters { display:flex; flex-wrap:wrap; align-items:center; gap:1rem; }
 .developer-filters label { font-size:.875rem; }
-.developer-scroll { max-height:65dvh; overflow:auto; }
-.developer-work table { min-width:0; font-size:.9rem; }
-.developer-work thead { position:sticky; top:0; background:white; }
-.developer-work tr[data-selected=true] { background:#eef4fb; }
+.developer-work .dashboard-metric strong small { margin-left:.25rem; color:var(--muted); font-size:.9rem; }
+.developer-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr)); align-items:start; gap:1rem; }
+.developer-card header { display:flex; align-items:start; justify-content:space-between; gap:.6rem; padding-bottom:.65rem; border-bottom:1px solid var(--border); }
+.developer-card header h3 { font-size:1rem; margin:0 0 .25rem; }
+.developer-card header small,.developer-card .muted { color:var(--muted); font-size:.83rem; }
+.person-counts { display:grid; gap:.2rem; text-align:right; font-size:.82rem; }
+.developer-card .muted { margin-top:1rem; }
+.developer-scroll { max-height:34dvh; overflow:auto; }
 .developer-work .late { color:#a03224; }
-.developer-project h3 { font-size:.95rem; padding:.65rem 0; }
-.developer-project li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; }
-@container (max-width: 49rem) { .developer-work { grid-template-columns:minmax(0,1fr); } }
+.developer-project h4 { font-size:.85rem; color:#46566d; margin:.85rem 0 .3rem; }
+.developer-project li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:baseline; }

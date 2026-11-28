@@ -178,42 +178,47 @@ export function ProjectInsight({path,data,openTask}) {
   </section>
 }
 
+function DeveloperCard({person, openDeadline}) {
+  const groups = new Map()
+  for (const task of person.tasks) {
+    if (!groups.has(task.project.id)) groups.set(task.project.id, {project:task.project, tasks:[]})
+    groups.get(task.project.id).tasks.push(task)
+  }
+  return <article className="dashboard-panel developer-card">
+    <header><div><h3>{person.name}</h3><small>참여 프로젝트 {person.project_count}개</small></div>
+      <div className="person-counts"><strong>진행 중 {person.tasks.length}건</strong>
+        {person.overdue > 0 && <span className="late">지연 {person.overdue}건</span>}</div></header>
+    {groups.size ? <div className="developer-scroll">{Array.from(groups.values(),({project,tasks})=>
+      <section className="developer-project" key={project.id}><h4>{project.name} · {tasks.length}건</h4>
+        <ul className="overview-list">{tasks.map(task=><li key={task.id}>
+          <button className="card-title" onClick={()=>openDeadline(task)}>{task.title}</button>
+          <span>{task.progress}%</span><time dateTime={task.due_date || undefined} className={task.overdue?'late':''}>{task.overdue && '지연 · '}{task.due_date || '마감 미정'}</time>
+        </li>)}</ul>
+      </section>)}</div> : <p className="muted">현재 수행 중인 태스크가 없습니다.</p>}
+  </article>
+}
+
 function DeveloperWork({userId, openDeadline, revision}) {
   const {rows, error, loading, retry} = useRows('/dashboard/developers', revision)
   const [query, setQuery] = useState('')
   const [mine, setMine] = useState(false)
-  const [selectedId, select] = useState(null)
-  const people = rows.filter(person => (!mine || person.id === userId) &&
-    person.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-  const person = people.find(item => item.id === selectedId) || people[0]
-  const groups = new Map()
-  for (const task of person?.tasks ?? []) {
-    if (!groups.has(task.project.id)) groups.set(task.project.id, {project:task.project, tasks:[]})
-    groups.get(task.project.id).tasks.push(task)
-  }
   if (error) return <LoadError error={error} retry={retry}/>
   if (loading) return <p role="status">개발자별 작업을 불러오는 중입니다.</p>
+  const people = rows.filter(person => (!mine || person.id === userId) &&
+    person.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const metrics = [
+    [FolderKanban,'개발자',people.length,'명'],
+    [Clock3,'작업 중인 개발자',people.filter(person=>person.tasks.length).length,'명'],
+    [ListTodo,'진행 중 태스크',people.reduce((sum,person)=>sum+person.tasks.length,0),'건'],
+    [CloudRain,'마감 지연 태스크',people.reduce((sum,person)=>sum+person.overdue,0),'건'],
+  ]
   return <div className="developer-work">
-    <section className="dashboard-panel"><h2>개발자 목록 · {people.length}명</h2>
-      <div className="developer-filters"><label className="search"><input type="search" aria-label="개발자 이름 검색" placeholder="이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <label><input type="checkbox" checked={mine} onChange={e=>setMine(e.target.checked)}/> 내 작업만</label></div>
-      <div className="developer-scroll"><table><thead><tr>{['이름','참여 프로젝트','진행 중','지연'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-        <tbody>{people.map(item=><tr key={item.id} data-selected={item.id===person?.id}>
-          <td><button className="card-title" aria-pressed={item.id===person?.id} onClick={()=>select(item.id)}>{item.name}</button></td>
-          <td>{item.project_count}</td><td>{item.tasks.length}</td><td className={item.overdue?'late':''}>{item.overdue}</td>
-        </tr>)}</tbody></table></div>
-      {!people.length && <p className="muted">조건에 맞는 프로젝트 멤버가 없습니다.</p>}
-    </section>
-    {person && <section className="dashboard-panel"><h2>{person.name}의 진행 중 작업 · {person.tasks.length}건</h2>
-      {!groups.size && <p className="muted">현재 수행 중인 태스크가 없습니다.</p>}
-      <div className="developer-scroll">{Array.from(groups.values(),({project,tasks})=>
-        <section className="developer-project" key={project.id}><h3>{project.name} · {tasks.length}건</h3>
-          <ul className="overview-list">{tasks.map(task=><li key={task.id}>
-            <button className="card-title" onClick={()=>openDeadline(task)}>{task.title}</button>
-            <span>{task.progress}%</span><time dateTime={task.due_date || undefined} className={task.overdue?'late':''}>{task.overdue && '지연 · '}{task.due_date || '마감 미정'}</time>
-          </li>)}</ul>
-        </section>)}</div>
-    </section>}
+    <div className="developer-filters"><label className="search"><input type="search" aria-label="개발자 이름 검색" placeholder="개발자 이름 검색" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <label><input type="checkbox" checked={mine} onChange={e=>setMine(e.target.checked)}/> 내 작업만</label></div>
+    <div className="dashboard-metrics">{metrics.map(([Icon,label,count,unit])=>
+      <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}<small>{unit}</small></strong></div>)}</div>
+    <div className="developer-cards">{people.map(person=><DeveloperCard key={person.id} person={person} openDeadline={openDeadline}/>)}</div>
+    {!people.length && <p className="muted">조건에 맞는 프로젝트 멤버가 없습니다.</p>}
   </div>
 }
 
