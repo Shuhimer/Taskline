@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 
 export function AccessSelect({ value }) {
@@ -197,11 +197,47 @@ export function ScheduleFields({ task }) {
   </div>
 }
 
+export function AutoSaveForm({ children, submit }) {
+  const queue = useRef(Promise.resolve())
+  const dirty = useRef(false)
+  const revision = useRef(0)
+  const [note,setNote] = useState(null)
+  function save(form) {
+    if (!dirty.current) return
+    if (!form.reportValidity()) return
+    const values = Object.fromEntries(new FormData(form))
+    if (values.planned_start && values.due_date && values.planned_start > values.due_date) {
+      setNote({error:true,text:'마감일은 시작일보다 빠를 수 없습니다.'})
+      return
+    }
+    dirty.current = false
+    const version = ++revision.current
+    setNote({text:'저장 중…'})
+    queue.current = queue.current.then(async () => {
+      try {
+        await submit(values)
+        if (revision.current===version) setNote({text:'저장했습니다.'})
+      } catch (failure) {
+        if (revision.current===version) {
+          dirty.current = true
+          setNote({error:true,text:failure.message})
+        }
+      }
+    })
+  }
+  return <form className="form settings-form" onChange={e=>{
+    dirty.current=true
+    if (e.target.type==='date') save(e.currentTarget)
+  }} onBlur={e=>save(e.currentTarget)} onSubmit={e=>{e.preventDefault();save(e.currentTarget)}}>
+    {children}{note && <small role={note.error?'alert':'status'}>{note.text}{note.error && <button type="submit" className="date-link">다시 시도</button>}</small>}
+  </form>
+}
+
 export function ScheduleForm({ task, path, refresh }) {
-  return <SaveForm button="일정 저장" submit={async v => {
+  return <AutoSaveForm submit={async v => {
     await api(path + '/schedule', { method: 'PUT', body: { planned_start: v.planned_start || null, due_date: v.due_date || null } })
     await refresh()
-  }}><ScheduleFields task={task} /></SaveForm>
+  }}><ScheduleFields task={task} /></AutoSaveForm>
 }
 
 export function TaskRelations({ task, tasks, info, base, editable, refresh, openTask }) {
@@ -222,27 +258,20 @@ export function TaskRelations({ task, tasks, info, base, editable, refresh, open
   }
   return <details className="relation-panel">
     <summary>태스크 관계 · 연관 {related.size}개</summary>
-    {editable && <form className="relation-form" onSubmit={e => {
-      e.preventDefault()
-      const parent = new FormData(e.currentTarget).get('parent')
-      update('/parent', 'PUT', { parent_id: parent ? Number(parent) : null })
-    }}>
-      <label>상위 태스크<select aria-label="상위 태스크" key={task.parent_id} name="parent" defaultValue={task.parent_id ?? ''}>
+    {editable && <div className="relation-form">
+      <label>상위 태스크<select aria-label="상위 태스크" disabled={busy} value={task.parent_id ?? ''}
+        onChange={e=>update('/parent','PUT',{parent_id:e.target.value ? Number(e.target.value) : null})}>
         <option value="">없음 · 최상위로 이동</option>
         {parents.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}
-      </select></label><button className="button secondary" disabled={busy}>상위 변경</button>
-    </form>}
+      </select></label>
+    </div>}
     {others.filter(item => related.has(item.id)).map(item => <div key={item.id} className="member-setting">
       <button className="date-link" onClick={() => openTask(item.id)}>{item.title}</button>
       {editable && <button className="date-link" disabled={busy} aria-label={item.title + ' 연결 해제'} onClick={() => update('/related/' + item.id, 'DELETE')}>연결 해제</button>}
     </div>)}
-    {editable && options.length > 0 && <form className="relation-form" onSubmit={e => {
-      e.preventDefault()
-      update('/related/' + new FormData(e.currentTarget).get('related'), 'PUT')
-    }}>
-      <label>연관 태스크<select aria-label="연관 태스크" name="related" required defaultValue=""><option value="">태스크 선택</option>{options.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}</select></label>
-      <button className="button secondary" disabled={busy}>연결</button>
-    </form>}
+    {editable && options.length > 0 && <div className="relation-form">
+      <label>연관 태스크 추가<select aria-label="연관 태스크" disabled={busy} value="" onChange={e=>update('/related/'+e.target.value,'PUT')}><option value="">태스크 선택</option>{options.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}</select></label>
+    </div>}
     {error && <p role="alert" className="error">{error}</p>}
   </details>
 }

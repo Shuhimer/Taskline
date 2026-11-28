@@ -1,5 +1,5 @@
 // Draw the full selected period, including headers outside the scrolled viewport.
-export async function downloadWbsPng(container, {period, yearCount, ticks, yearStart}) {
+export async function downloadWbsPng(container, {period, monthCount, ticks, monthStart}) {
   await document.fonts.ready
   const rows = Array.from(container.querySelectorAll('.cal-row')).slice(1)
   const labelWidth = Math.ceil(container.querySelector('.cal-label').getBoundingClientRect().width)
@@ -24,16 +24,16 @@ export async function downloadWbsPng(container, {period, yearCount, ticks, yearS
     ctx.fillStyle = color
     ctx.fillText(value,x,y)
   }
-  const count = yearCount ? yearCount * 12 : ticks.length
+  const count = monthCount || ticks.length
   const step = (width-labelWidth) / count
   fill('#eff3f8',0,0,width,header)
   text('태스크',12,header/2)
   for (let i=0; i<count; i++) {
     const x = labelWidth + step*i
-    if (yearCount && i%12 === 0) text((yearStart + i/12)+'년',x+5,14)
-    text(yearCount ? (i%12+1)+'월' : ticks[i],x+3,40)
+    if (monthCount && (i===0 || (monthStart+i)%12===0)) text(Math.floor((monthStart+i)/12)+'년',x+5,14)
+    text(monthCount ? ((monthStart+i)%12+1)+'월' : ticks[i],x+3,40)
   }
-  if (!yearCount) text(period,labelWidth+5,14)
+  if (!monthCount) text(period,labelWidth+5,14)
   let top = header
   rows.forEach((row,index) => {
     const title = row.querySelector('.cal-title')
@@ -45,7 +45,7 @@ export async function downloadWbsPng(container, {period, yearCount, ticks, yearS
     fill('#d8dfe6',0,top,width,1)
     const x = parseFloat(getComputedStyle(label).paddingLeft) + 4
     const number = title.querySelector('small').textContent
-    const caption = number+'  '+title.textContent.slice(number.length)
+    const caption = number+'  '+title.textContent.slice(number.length) + '  ' + row.querySelector('.cal-percent').textContent
     ctx.save()
     ctx.beginPath()
     ctx.rect(x,top,labelWidth-x-5,h)

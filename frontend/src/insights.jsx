@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
+import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
 import { api } from './api'
-import { SaveForm } from './management'
 
 const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글',attachment:'첨부파일',title:'태스크 이름',description:'설명',actual_start:'실제 시작',actual_end:'실제 종료',legacy_complete:'기존 완료'}
 
@@ -25,8 +24,8 @@ function LoadError({error,retry}) {
 export function Badges({task}) {
   return <span className="work-badges">
     {task.overdue && <em>마감 지연</em>}
-    {task.comment_count>0 && <small>댓글 {task.comment_count}</small>}
-    {task.attachment_count>0 && <small>첨부 {task.attachment_count}</small>}
+    {task.comment_count>0 && <small aria-label={'댓글 '+task.comment_count+'개'} title="댓글"><MessageSquare size={13} aria-hidden="true" /> {task.comment_count}</small>}
+    {task.attachment_count>0 && <small aria-label={'첨부 '+task.attachment_count+'개'} title="첨부"><Paperclip size={13} aria-hidden="true" /> {task.attachment_count}</small>}
   </span>
 }
 
@@ -43,11 +42,13 @@ export function tagMatches(tasks, selected) {
 
 export function TagFilters({tags,selected,setSelected}) {
   if(!tags.length) return null
-  return <div className="tag-filters" aria-label="프로젝트 태그 필터"><strong>태그</strong>
-    {tags.map(tag=><button className="button secondary" aria-pressed={selected.includes(tag.id)} key={tag.id}
-      onClick={()=>setSelected(prev=>prev.includes(tag.id)?prev.filter(id=>id!==tag.id):[...prev,tag.id])}>{tag.name}</button>)}
-    {!!selected.length && <button className="date-link" onClick={()=>setSelected([])}>필터 해제</button>}
-  </div>
+  return <details className="nav-tags" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}}
+    onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary').focus()}}}>
+    <summary>태그{selected.length ? ' · '+selected.length : ''}</summary>
+    <div className="nav-tag-options">{tags.map(tag=><label key={tag.id}><input type="checkbox" checked={selected.includes(tag.id)}
+      onChange={()=>setSelected(prev=>prev.includes(tag.id)?prev.filter(id=>id!==tag.id):[...prev,tag.id])}/>{tag.name}</label>)}
+    {!!selected.length && <button className="date-link" onClick={()=>setSelected([])}>선택 해제</button>}</div>
+  </details>
 }
 
 export function orderProps(task,tasks,move) {
@@ -98,12 +99,6 @@ export function TaskControls({task,path,data,user,refresh,close}) {
   }
   return <div className="details">
     <Badges task={task} />
-    {task.is_leaf && task.status==='doing' && task.assignee_id===user.id && editor && <SaveForm button="진행률 저장" submit={v=>change(base+'/progress','PUT',{percent:Number(v.percent)})}>
-      <label>작업 진행률<select name="percent" key={task.progress} defaultValue={task.progress}>{Array.from({length:11},(_,i)=><option key={i} value={i*10}>{i*10}%{i===10?' · 완료':''}</option>)}</select></label>
-    </SaveForm>}
-    {admin && task.is_leaf && task.status==='doing' && <SaveForm button="재배정" submit={v=>change(base+'/assignee','PUT',{user_id:Number(v.assignee)})}>
-      <label>작업 담당자<select name="assignee" key={task.assignee_id} defaultValue={task.assignee_id}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-    </SaveForm>}
     <details><summary>태그 · {data.tags.filter(tag=>task.tag_ids.includes(tag.id)).map(tag=>tag.name).join(', ') || '없음'}</summary><div className="tag-filters">
       {data.tags.map(tag=><button className="button secondary" key={tag.id} disabled={!editor} aria-pressed={task.tag_ids.includes(tag.id)}
         onClick={()=>change(base+'/tags/'+tag.id,task.tag_ids.includes(tag.id)?'DELETE':'PUT').catch(e=>setError(e.message))}>{tag.name}</button>)}</div>
@@ -120,14 +115,17 @@ export function TaskControls({task,path,data,user,refresh,close}) {
 export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
-  const overdue=data.tasks.filter(t=>t.is_leaf && t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
+  const leaves=data.tasks.filter(t=>t.is_leaf)
+  const overdue=leaves.filter(t=>t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
   const max=Math.max(1,...rows.map(r=>r.completed))
   return <section className="insight"><h2>프로젝트 요약</h2>
-    <div className="metrics">{[['진행률',data.totals.progress+'%'],['진행 중',data.totals.active],['완료',data.totals.completed],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
-    <h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
+    <div className="metrics">{[['등록',leaves.length],['미접수 할 일',leaves.filter(t=>t.status==='todo').length],['진행 중',data.totals.active],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
+    <div className="summary-panels"><section><h3>프로젝트 설명</h3><p>{data.project.description || '등록된 설명이 없습니다.'}</p></section>
+    <section><h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
     <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month}><span>{r.completed}</span><i style={{height:(r.completed/max*70+1)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
-    <h3>마감 지연 작업</h3>{!overdue.length && <p>지연된 작업이 없습니다.</p>}
+    </section><section><h3>마감 지연 작업</h3>{!overdue.length && <p>지연된 작업이 없습니다.</p>}
     {overdue.map(t=><div key={t.id}><button className="date-link" onClick={()=>openTask(t.id)}>{t.title}</button> · {t.due_date}</div>)}
+    </section></div>
     <button className="button secondary" onClick={()=>setShowHistory(!showHistory)}>프로젝트 변경 이력</button>
     {showHistory && <History path={path+'/history'} revision={data}/>}
   </section>

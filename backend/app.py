@@ -69,6 +69,7 @@ class TaskFields(TaskSchedule):
 
 
 class TaskInput(TaskFields):
+    tag_ids: list[TaskId] = Field(default_factory=list)
     parent_id: TaskId | None = None
 
 
@@ -558,7 +559,15 @@ def create_task(project_id: TaskId, data: TaskInput, user: User):
         if project["role"] == "guest" and data.parent_id is not None:
             raise HTTPException(403, "공개 접수는 최상위에 등록하세요.")
         prepare_parent(db, project_id, data.parent_id)
-        return insert_task(db, project_id, data.parent_id, data)
+        task = insert_task(db, project_id, data.parent_id, data)
+        if data.tag_ids:
+            tag_ids = set(data.tag_ids)
+            result = db.execute("""INSERT INTO task_tags(project_id,task_id,tag_id)
+                SELECT project_id,%s,id FROM project_tags WHERE project_id=%s AND id=ANY(%s)""",
+                (task["id"], project_id, list(tag_ids)))
+            if result.rowcount != len(tag_ids):
+                raise HTTPException(422, "이 프로젝트에 등록된 태그를 선택하세요.")
+        return task
 
 
 def order_import(tasks):
