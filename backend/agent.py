@@ -48,7 +48,7 @@ def catalog(app, user, project_id, role):
     for path, methods in spec["paths"].items():
         if project_id is not None and not path.startswith("/api/projects/{project_id}"):
             continue
-        if not (path in ("/api/dashboard", "/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
+        if not (path in ("/api/dashboard", "/api/dashboard/developers", "/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
             continue
         for method, op in methods.items():
             name = op["operationId"].split("_api_")[0]

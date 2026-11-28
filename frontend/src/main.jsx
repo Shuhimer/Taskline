@@ -1143,7 +1143,7 @@ function SignedIn({ user, onExpired }) {
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label="프로젝트 탐색 열기"><Menu size={20}/></button><BarChart3 size={17}/><h1>대시보드</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+          <div className="workspace"><Dashboard userId={user.id} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} reloadProjects={load} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}

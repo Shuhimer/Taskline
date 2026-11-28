@@ -1016,6 +1016,53 @@ def completion_trend(project_id: TaskId, user: User):
                 GROUP BY m ORDER BY m""",(project_id,)).fetchall()
 
 
+DASHBOARD_PROJECTS_SQL = """
+    SELECT p.id, p.name, p.description, u.name AS owner_name
+    FROM projects p LEFT JOIN users u ON u.id=p.owner_id
+    WHERE p.public_intake OR %s OR EXISTS (
+        SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
+"""
+
+
+@app.get("/api/dashboard/developers")
+def developer_dashboard(user: User):
+    with connect() as db:
+        rows = db.execute(f"""
+            WITH visible AS ({DASHBOARD_PROJECTS_SQL}), work AS (
+                SELECT t.* FROM tasks t JOIN visible p ON p.id=t.project_id
+                WHERE t.status='doing' AND t.assignee_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
+            ), people AS (
+                SELECT m.project_id,m.user_id FROM project_members m JOIN visible p ON p.id=m.project_id
+                UNION
+                SELECT project_id,assignee_id FROM work
+            )
+            SELECT u.id,u.name,p.id AS project_id,p.name AS project_name,
+                m.user_id IS NOT NULL AS member,t.id AS task_id,t.title,t.manual_progress AS progress,
+                t.due_date,coalesce(t.due_date<current_date,false) AS overdue
+            FROM people x JOIN users u ON u.id=x.user_id JOIN visible p ON p.id=x.project_id
+            LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=u.id
+            LEFT JOIN work t ON t.project_id=p.id AND t.assignee_id=u.id
+            ORDER BY t.due_date NULLS LAST,t.id,p.name,p.id
+            """, (user["is_admin"], user["id"])).fetchall()
+    people = {}
+    participation = defaultdict(set)
+    for row in rows:
+        person = people.setdefault(row["id"], {"id": row["id"], "name": row["name"], "tasks": [], "overdue": 0})
+        if row["member"]:
+            participation[row["id"]].add(row["project_id"])
+        if row["task_id"] is not None:
+            person["tasks"].append({
+                "id": row["task_id"], "title": row["title"], "progress": row["progress"],
+                "due_date": row["due_date"], "overdue": row["overdue"],
+                "project": {"id": row["project_id"], "name": row["project_name"]},
+            })
+            person["overdue"] += int(row["overdue"])
+    for person in people.values():
+        person["project_count"] = len(participation[person["id"]])
+    return sorted(people.values(), key=lambda person: (-person["overdue"], -len(person["tasks"]), person["name"], person["id"]))
+
+
 @app.get("/api/admin/dashboard")
 def admin_dashboard(user: User):
     if not user["is_admin"]:
@@ -1026,13 +1073,8 @@ def admin_dashboard(user: User):
 @app.get("/api/dashboard")
 def dashboard(user: User):
     with connect() as db:
-        return db.execute("""
-            WITH RECURSIVE visible AS (
-                SELECT p.id, p.name, p.description, u.name AS owner_name
-                FROM projects p LEFT JOIN users u ON u.id=p.owner_id
-                WHERE p.public_intake OR %s OR EXISTS (
-                    SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            ), scoped AS (
+        return db.execute(f"""
+            WITH RECURSIVE visible AS ({DASHBOARD_PROJECTS_SQL}), scoped AS (
                 SELECT t.id, t.project_id, t.parent_id, t.title, t.status, t.due_date, t.assignee_id,
                     NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id) AS is_leaf
                 FROM tasks t JOIN visible p ON p.id=t.project_id
