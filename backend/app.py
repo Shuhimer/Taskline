@@ -57,6 +57,12 @@ class TaskSchedule(BaseModel):
 
 
 class TaskFields(TaskSchedule):
+    @model_validator(mode="after")
+    def default_new_schedule(self):
+        if not self.model_fields_set.intersection({"planned_start", "due_date"}):
+            self.planned_start = self.due_date = date.today()
+        return self
+
     title: Name
     description: Description = ""
     priority: Priority = "normal"

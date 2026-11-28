@@ -189,10 +189,11 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
 }
 
 export function ScheduleFields({ task }) {
-  const [start, setStart] = useState(task?.planned_start || '')
+  const [defaultDate] = useState(() => task ? '' : new Date().toLocaleDateString('sv-SE'))
+  const [start, setStart] = useState(task?.planned_start || defaultDate)
   return <div className="schedule-fields">
     <label>계획 시작일<input name="planned_start" type="date" value={start} onChange={e => setStart(e.target.value)} /></label>
-    <label>마감일<input name="due_date" type="date" defaultValue={task?.due_date || ''} min={start || undefined} /></label>
+    <label>마감일<input name="due_date" type="date" defaultValue={task?.due_date || defaultDate} min={start || undefined} /></label>
   </div>
 }
 

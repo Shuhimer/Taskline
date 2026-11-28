@@ -666,13 +666,19 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
       <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
       </div>
+      <div className="task-overview">
       <dl className="task-facts">
         <div><dt>담당자</dt><dd>{task.assignee_name || '미배정'}</dd></div>
         {task.status !== 'rejected' && <div><dt>진행률</dt><dd><Progress value={task.progress} label="태스크 진행률" />{task.progress}%</dd>
           {!task.is_leaf && <small>{task.completed} / {task.total}개 완료</small>}</div>}
-        <div><dt>계획 시작일</dt><dd>{task.planned_start || '미정'}</dd></div>
-        <div><dt>마감일</dt><dd>{task.due_date || '미정'}{task.overdue && ' · 지연'}</dd></div>
+        {user.guest && <><div><dt>계획 시작일</dt><dd>{task.planned_start || '미정'}</dd></div>
+        <div><dt>마감일</dt><dd>{task.due_date || '미정'}{task.overdue && ' · 지연'}</dd></div></>}
       </dl>
+      {!user.guest && <div className="detail-schedule">
+        <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />
+        {task.overdue && <small>마감 지연</small>}
+      </div>}
+      </div>
       <div className="task-detail-layout"><div className="details detail-main">
         <h3>설명</h3>
         {parent && <div className="card-parent"><GitBranch size={16} /><span>{parent.title}</span></div>}
@@ -684,8 +690,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
         <Attachments user={user} thread={thread} />
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
-        {!user.guest && <details className="task-edit-panel"><summary>일정 · 작업 설정</summary>
-          <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />
+        {!user.guest && <details className="task-edit-panel"><summary>작업 설정</summary>
           <TaskControls task={task} path={path} data={data} user={user} refresh={refresh} close={close} />
         </details>}
         <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
