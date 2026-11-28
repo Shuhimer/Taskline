@@ -93,3 +93,20 @@ export async function readImport(file) {
     }),
   }
 }
+
+export function validateImport(tasks) {
+  if (!tasks.length || tasks.length > 500) throw new Error('태스크를 1~500개 포함한 파일을 선택하세요.')
+  const keys = new Map()
+  tasks.forEach((task, index) => {
+    const row = index + 1
+    const key = typeof task?.key === 'string' && task.key.trim()
+    if (!key || typeof task.title !== 'string' || !task.title.trim()) throw new Error('데이터 ' + row + '행에 key와 title을 입력하세요.')
+    if (keys.has(key)) throw new Error('데이터 ' + row + '행의 key(' + key + ')가 ' + keys.get(key) + '행과 중복됩니다.')
+    keys.set(key, row)
+  })
+  tasks.forEach((task, index) => {
+    if (task.parent_key != null && (typeof task.parent_key !== 'string' || !keys.has(task.parent_key.trim()))) {
+      throw new Error('데이터 ' + (index + 1) + '행에서 지정한 상위 태스크 key(' + task.parent_key + ')를 찾을 수 없습니다.')
+    }
+  })
+}

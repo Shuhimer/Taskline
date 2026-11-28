@@ -6,7 +6,8 @@ import {
   CircleHelp, ClipboardList, Clock3, Folder, FolderOpen, GitBranch, Layers3, MessageSquare, Paperclip, Ban, Menu,
   CalendarDays, GripVertical, Home, KeyRound, LayoutGrid, LogOut, Plus, Search, Upload, UsersRound, X,
 } from 'lucide-react'
-import { api, readImport } from './api'
+import { textMatcher } from './search'
+import { api, readImport, validateImport } from './api'
 import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
 import { Roster } from './roster'
@@ -262,9 +263,9 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
   const [dragging, setDragging] = useState(null)
   const [hoverTarget, setHoverTarget] = useState(null)
   const draggedId = useRef(null)
-  const query = search.trim().toLocaleLowerCase()
+  const matchesText = textMatcher(search)
   const leaves = tasks.filter((task) => task.is_leaf && (!mine || task.assignee_id === user.id) &&
-    [task.title, task.description, task.assignee_name, taskCode(task.id)].some((value) => value?.toLocaleLowerCase().includes(query)))
+    matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
 
   function startDrag(id) {
     draggedId.current = id
@@ -306,6 +307,7 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
         <div><h2>작업 보드</h2><p>{user.guest ? '새 태스크로 할 일을 접수하세요.' : '진행 중으로 끌면 내가 맡고, 할 일로 되돌리면 배정이 해제됩니다.'}</p></div>
         <div className="board-controls">
           <label className="search"><Search size={17} /><input type="search" aria-label="태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+          {(search.trim() || mine) && <button className="date-link" onClick={() => { setSearch(''); setMine(false) }}>검색·내 작업 초기화</button>}
           <button className={'button secondary filter' + (mine ? ' filter-on' : '')} aria-pressed={mine} onClick={() => setMine(!mine)}><UsersRound size={16} /> 내 작업</button>
         </div>
       </div>
@@ -319,8 +321,8 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
                 onAction={onAction} busy={busyId === task.id} openTask={openTask}
                 canDrag={busyId === null && canDropTask(task, user, 'rejected')}
                 dragging={dragging === task.id} startDrag={startDrag} endDrag={endDrag} />)}
-              {!cards.length && <div className="column-empty">{query || mine ? '검색 조건에 맞는 작업이 없습니다.' : id === 'todo' ? '대기 중인 작업이 없습니다.' : '진행 중인 작업이 없습니다.'}</div>}
-              {id === 'todo' && !query && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />태스크 추가</button>}
+              {!cards.length && <div className="column-empty">{search.trim() || mine ? '검색 조건에 맞는 작업이 없습니다.' : id === 'todo' ? '대기 중인 작업이 없습니다.' : '진행 중인 작업이 없습니다.'}</div>}
+              {id === 'todo' && !search.trim() && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />태스크 추가</button>}
             </div>
           </section>
         })}
@@ -480,10 +482,10 @@ function Team({ tasks, members, user, openTask, filters }) {
 
 function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId }) {
   const [search, setSearch] = useState('')
-  const query = search.trim().toLocaleLowerCase()
+  const matchesText = textMatcher(search)
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
-    && [task.title, task.description, task.assignee_name, taskCode(task.id)].some((value) => value?.toLocaleLowerCase().includes(query)))
+    && matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
 
   return <>
     <div className="view-heading">
@@ -538,8 +540,7 @@ function TaskForm({ tasks, kind, initialParent, close, onSubmit }) {
     if (!file) return
     try {
       const parsed = await readImport(file)
-      if (!parsed.tasks.length || parsed.tasks.length > 500) throw new Error('태스크를 1~500개 포함한 파일을 선택하세요.')
-      if (parsed.tasks.some(task => !task || typeof task !== 'object' || !task.key || !task.title)) throw new Error('각 태스크에 key와 title을 입력하세요.')
+      validateImport(parsed.tasks)
       if (version === selection.current) setPreview(parsed)
     } catch (failure) {
       if (version === selection.current) setError(failure.message)
@@ -899,7 +900,8 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
 
 function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
   const [search, setSearch] = useState('')
-  const matches = projects?.filter(project => (project.name + ' ' + project.description).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+  const matchesText = textMatcher(search)
+  const matches = projects?.filter(project => matchesText(project.name, project.description))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>

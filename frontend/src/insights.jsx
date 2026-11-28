@@ -6,13 +6,20 @@ import { SaveForm } from './management'
 const actionLabels = {create:'생성',delete:'삭제',status:'상태',assignee:'담당자',progress:'진행률',reorder:'순서',parent:'상위 변경',schedule:'일정',tag:'태그',relation:'연관 관계',comment:'댓글',attachment:'첨부파일',title:'태스크 이름',description:'설명',actual_start:'실제 시작',actual_end:'실제 종료',legacy_complete:'기존 완료'}
 
 function useRows(path, revision=0) {
-  const [state,setState] = useState({rows:[],error:'',loading:true})
+  const [state,setState] = useState(null)
+  const [attempt,setAttempt] = useState(0)
   useEffect(() => {
     let current=true
-    api(path).then(rows => { if(current) setState({rows,error:''}) }).catch(e => { if(current) setState({rows:[],error:e.message}) })
+    api(path).then(rows => { if(current) setState({path,rows,error:''}) })
+      .catch(e => { if(current) setState({path,rows:[],error:e.message}) })
     return () => { current=false }
-  },[path,revision])
-  return state
+  },[path,revision,attempt])
+  const retry = () => { setState(null); setAttempt(n => n+1) }
+  return state?.path === path ? {...state,loading:false,retry} : {rows:[],error:'',loading:true,retry}
+}
+
+function LoadError({error,retry}) {
+  return <div className="load-error"><p role="alert">{error}</p><button className="button secondary" onClick={retry}>다시 시도</button></div>
 }
 
 export function Badges({task}) {
@@ -68,9 +75,10 @@ export function orderProps(task,tasks,move) {
 export function History({path,revision=0,limit=100}) {
   const [before,setBefore]=useState([])
   const endpoint=before.length?path+(path.includes('?')?'&':'?')+'before='+before.at(-1):path
-  const {rows,error}=useRows(endpoint+(endpoint.includes('?')?'&':'?')+'limit='+limit,revision)
-  return <section className="history"><h3>{limit===10 ? '최근 변경 이력 · 최대 10건' : '전체 변경 이력'}</h3>{error && <p role="alert">{error}</p>}
-    {rows.length===0 && <p>기록된 변경이 없습니다.</p>}
+  const {rows,error,loading,retry}=useRows(endpoint+(endpoint.includes('?')?'&':'?')+'limit='+limit,revision)
+  return <section className="history"><h3>{limit===10 ? '최근 변경 이력 · 최대 10건' : '전체 변경 이력'}</h3>{error && <LoadError error={error} retry={retry} />}
+    {loading && <p role="status">변경 이력을 불러오는 중입니다.</p>}
+    {!loading && !error && rows.length===0 && <p>기록된 변경이 없습니다.</p>}
     <ol>{rows.map(row=><li key={row.id}><strong>{actionLabels[row.action] || row.action}</strong> · #{row.task_id} · {row.actor || '이관'} · {new Date(row.created_at).toLocaleString('ko-KR')}
       <details><summary>변경 내용</summary><pre>{JSON.stringify(row.detail,null,2)}</pre><small>트랜잭션 {row.transaction_id}</small></details></li>)}</ol>
     {before.length>0 && <button className="button secondary" onClick={()=>setBefore(before.slice(0,-1))}>이전 페이지</button>}
@@ -111,12 +119,12 @@ export function TaskControls({task,path,data,user,refresh,close}) {
 
 export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
-  const {rows,error}=useRows(path+'/trend',data)
+  const {rows,error,loading,retry}=useRows(path+'/trend',data)
   const overdue=data.tasks.filter(t=>t.is_leaf && t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
   const max=Math.max(1,...rows.map(r=>r.completed))
   return <section className="insight"><h2>프로젝트 요약</h2>
     <div className="metrics">{[['진행률',data.totals.progress+'%'],['진행 중',data.totals.active],['완료',data.totals.completed],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
-    <h3>최근 13개월 완료 추이</h3>{error && <p role="alert">{error}</p>}
+    <h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
     <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month}><span>{r.completed}</span><i style={{height:(r.completed/max*70+1)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
     <h3>마감 지연 작업</h3>{!overdue.length && <p>지연된 작업이 없습니다.</p>}
     {overdue.map(t=><div key={t.id}><button className="date-link" onClick={()=>openTask(t.id)}>{t.title}</button> · {t.due_date}</div>)}
@@ -126,8 +134,8 @@ export function ProjectInsight({path,data,openTask}) {
 }
 
 export function Dashboard({selectProject, openDeadline, revision}) {
-  const {rows, error, loading} = useRows('/dashboard', revision)
-  if (error) return <p role="alert">{error}</p>
+  const {rows, error, loading, retry} = useRows('/dashboard', revision)
+  if (error) return <LoadError error={error} retry={retry} />
   if (loading) return <p role="status">프로젝트 현황을 불러오는 중입니다.</p>
   if (!rows.length) return <p>접근 가능한 프로젝트가 없습니다.</p>
 
