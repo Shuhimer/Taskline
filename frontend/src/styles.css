@@ -646,7 +646,7 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
 .dashboard-metric > div {display:flex;gap:.5rem;align-items:center;font-weight:650}
 .dashboard-metric strong {font-size:2rem;line-height:1.1;font-variant-numeric:tabular-nums}
 .dashboard-overview small {display:block;color:#53627a;font-size:.8rem}
-.dashboard-metric:nth-child(3) svg,.dashboard-overview .late {color:#a03224}
+.dashboard-metric[data-overdue=true] svg,.dashboard-overview .late {color:#a03224}
 .dashboard-panel {padding:1.1rem 1.2rem;min-width:0}
 .dashboard-panel h2 {font-size:1.08rem;margin:0 0 .8rem}
 .dashboard-table-wrap {overflow:auto;max-height:55dvh}
@@ -841,3 +841,22 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .developer-work .late { color:#a03224; }
 .developer-project h4 { font-size:.85rem; color:#46566d; margin:.85rem 0 .3rem; }
 .developer-project li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:baseline; }
+
+.volume-key,.trend-summary { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .9rem; font-size:.82rem; color:#47556b; }
+.volume-key { margin-bottom:.65rem; }
+.volume-key span { display:inline-flex; align-items:center; gap:.3rem; }
+.volume-key span::before { content:''; width:.65rem; height:.65rem; border-radius:2px; background:#98a6ba; }
+.volume-key .doing::before,.workload-track i { background:#507cad; }
+.volume-key .done::before { background:#52876d; }
+.workload-track { background:#e9edf3; height:.45rem; margin:.7rem 0; border-radius:.3rem; overflow:hidden; }
+.workload-track span { height:100%; display:flex; }
+.workload-track .late-segment { background:#ab4837; }
+.trend-summary strong { color:#223349; }
+.trend>div:last-child i { background:#254b71; }
+.cal-years:has(.calendar-today-label) { padding-bottom:1rem; min-height:4.6rem; }
+.calendar-today-label { position:absolute; left:clamp(0px,var(--today),calc(100% - 2rem)); bottom:0; color:#8d3b28; font-size:.72rem; font-weight:700; }
+.calendar-today-line { position:absolute; left:var(--today); inset-block:0; border-left:2px dashed #8d3b28; pointer-events:none; z-index:1; }
+
+.project-comparison { display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; flex-wrap:wrap; }
+.project-comparison label { color:var(--muted); font-size:.82rem; }
+.project-comparison select { font:inherit; color:inherit; padding:.3rem; border:1px solid var(--border); border-radius:.35rem; background:white; }

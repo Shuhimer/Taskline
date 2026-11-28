@@ -158,7 +158,8 @@ export function ProjectInsight({path,data,openTask}) {
         <div className="overview-status">{Object.entries(statusLabels).map(([status,label])=><span key={status}>{label} {counts[status]}</span>)}</div>
       </section>
       <section><h3>최근 13개월 완료 추이</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">완료 추이를 불러오는 중입니다.</p>}
-        <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month}><span>{r.completed}</span><i style={{height:(r.completed/max*70+1)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
+        {rows.length>1 && <div className="trend-summary"><strong>이번 달 {rows.at(-1).completed}건</strong><span>지난달 {rows.at(-2).completed}건</span></div>}
+        <div className="trend" aria-label="월별 완료 작업 수">{rows.map(r=><div key={r.month} title={r.month+' · 완료 '+r.completed+'건'}><span>{r.completed}</span><i style={{height:(r.completed/max*58)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
       </section>
       <section><h3>최상위 그룹 진척<small>{groups.length}개</small></h3>
         {groups.length ? <ul className="overview-list">{groups.map(task=><li key={task.id}>
@@ -178,7 +179,7 @@ export function ProjectInsight({path,data,openTask}) {
   </section>
 }
 
-function DeveloperCard({person, openDeadline}) {
+function DeveloperCard({person, maxLoad, openDeadline}) {
   const groups = new Map()
   for (const task of person.tasks) {
     if (!groups.has(task.project.id)) groups.set(task.project.id, {project:task.project, tasks:[]})
@@ -188,6 +189,9 @@ function DeveloperCard({person, openDeadline}) {
     <header><div><h3>{person.name}</h3><small>참여 프로젝트 {person.project_count}개</small></div>
       <div className="person-counts"><strong>진행 중 {person.tasks.length}건</strong>
         {person.overdue > 0 && <span className="late">지연 {person.overdue}건</span>}</div></header>
+    <div className="workload-track" aria-hidden="true"><span style={{width:person.tasks.length/maxLoad*100+'%'}}>
+      <i style={{flex:person.tasks.length-person.overdue}}/><i className="late-segment" style={{flex:person.overdue}}/>
+    </span></div>
     {groups.size ? <div className="developer-scroll">{Array.from(groups.values(),({project,tasks})=>
       <section className="developer-project" key={project.id}><h4>{project.name} · {tasks.length}건</h4>
         <ul className="overview-list">{tasks.map(task=><li key={task.id}>
@@ -208,10 +212,11 @@ function DeveloperWork({openDeadline, revision}) {
     [ListTodo,'진행 중 태스크',people.reduce((sum,person)=>sum+person.tasks.length,0),'건'],
     [CloudRain,'마감 지연 태스크',people.reduce((sum,person)=>sum+person.overdue,0),'건'],
   ]
+  const maxLoad = people.reduce((max,person)=>Math.max(max,person.tasks.length),1)
   return <div className="developer-work">
     <div className="dashboard-metrics">{metrics.map(([Icon,label,count,unit])=>
-      <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}<small>{unit}</small></strong></div>)}</div>
-    <div className="developer-cards">{people.map(person=><DeveloperCard key={person.id} person={person} openDeadline={openDeadline}/>)}</div>
+      <div className="dashboard-metric" data-overdue={Icon===CloudRain} key={label}><div><Icon size={17}/>{label}</div><strong>{count}<small>{unit}</small></strong></div>)}</div>
+    <div className="developer-cards">{people.map(person=><DeveloperCard key={person.id} person={person} maxLoad={maxLoad} openDeadline={openDeadline}/>)}</div>
     {!people.length && <p className="muted">조회할 프로젝트 멤버가 없습니다.</p>}
   </div>
 }
@@ -228,12 +233,17 @@ export function Dashboard(props) {
 }
 
 function ProjectDashboard({selectProject, openDeadline, revision}) {
+  const [sort, setSort] = useState('deadline')
   const {rows, error, loading, retry} = useRows('/dashboard', revision)
   if (error) return <LoadError error={error} retry={retry} />
   if (loading) return <p role="status">프로젝트 현황을 불러오는 중입니다.</p>
   if (!rows.length) return <p>접근 가능한 프로젝트가 없습니다.</p>
 
   const sum = key => rows.reduce((total, project) => total + project[key], 0)
+  const volume = project => project.todo + project.doing + project.done
+  const maxVolume = rows.reduce((max,p)=>Math.max(max,volume(p)),0)
+  const projects = sort==='deadline' ? rows : [...rows].sort((a,b)=>
+    (sort==='volume' ? volume(b)-volume(a) : b.doing-a.doing) || a.name.localeCompare(b.name,'ko'))
   const deadlines = rows.flatMap(project => project.deadlines.map(task => ({...task, project})))
     .sort((a,b) => a.date.localeCompare(b.date) || a.id-b.id).slice(0,5)
   const mine = rows.flatMap(project => (project.my_tasks ?? []).map(task => ({...task, project})))
@@ -247,23 +257,27 @@ function ProjectDashboard({selectProject, openDeadline, revision}) {
   ]
   return <div className="dashboard-overview">
     <div className="dashboard-metrics">{metrics.map(([Icon,label,count,detail])=>
-      <div className="dashboard-metric" key={label}><div><Icon size={17}/>{label}</div><strong>{count}</strong><small>{detail}</small></div>)}</div>
+      <div className="dashboard-metric" data-overdue={Icon===CloudRain} key={label}><div><Icon size={17}/>{label}</div><strong>{count}</strong><small>{detail}</small></div>)}</div>
     <section className="dashboard-panel"><h2>내 작업함 · {mine.length}건</h2>
       {mine.length ? <ul className="dashboard-deadlines my-work">{mine.map(t => <li key={t.id} data-overdue={t.days < 0}>
         <span>{t.date || '마감 미정'}</span><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name}</small></div>
         <span className={t.days < 0 ? 'late' : ''}>{t.days == null ? '' : t.days < 0 ? -t.days+'일 지연' : t.days === 0 ? '오늘 마감' : t.days+'일 남음'}</span>
       </li>)}</ul> : <p className="muted">현재 배정된 미완료 태스크가 없습니다.</p>}
     </section>
-    <section className="dashboard-panel"><h2>프로젝트별 현황</h2>
+    <section className="dashboard-panel"><div className="project-comparison"><h2>프로젝트별 현황</h2>
+        <label>정렬 <select aria-label="프로젝트 정렬" value={sort} onChange={e=>setSort(e.target.value)}>
+          <option value="deadline">마감 지연순</option><option value="volume">전체 작업량순</option><option value="doing">진행 중 많은 순</option>
+        </select></label></div>
+      <div className="volume-key" aria-label="작업 구성 범례"><span className="todo">할 일</span><span className="doing">진행 중</span><span className="done">완료</span>{maxVolume>0 && <small>최대 {maxVolume}건 기준</small>}</div>
       <div className="dashboard-table-wrap"><table><thead><tr>{['프로젝트','일정 상태','소유자 · 멤버','작업 구성'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-      <tbody>{rows.map(p=>{
+      <tbody>{projects.map(p=>{
         const Weather = p.overdue ? CloudRain : p.soon ? Cloud : Sun
         return <tr key={p.id}><td><button className="card-title" onClick={()=>selectProject(p.id)}>{p.name}</button>
           {p.description && <small>{p.description}</small>}</td>
           <td><span className={'dashboard-weather '+(p.overdue?'late':p.soon?'soon':'clear')}><Weather size={16}/>
             {p.overdue?'지연 '+p.overdue+'건':p.soon?'마감 임박':'정상'}</span>{p.soon>0 && <small>7일 내 마감 {p.soon}건</small>}</td>
           <td>{p.owner_name || '소유자 미지정'}<small>멤버 {p.member_count}명</small></td>
-          <td><div className="dashboard-bar" aria-hidden="true">{['todo','doing','done'].map(key=>p[key]>0 && <i key={key} className={key} style={{flex:p[key]}}/>)}</div>
+          <td><div className="dashboard-bar" aria-hidden="true">{['todo','doing','done'].map(key=>p[key]>0 && <i key={key} className={key} style={{width:p[key]/maxVolume*100+'%'}}/>)}</div>
             <small>할 일 {p.todo} · 진행 중 {p.doing} · 완료 {p.done}</small></td></tr>
       })}</tbody></table></div></section>
     <section className="dashboard-panel"><h2>먼저 확인할 마감 일정</h2>

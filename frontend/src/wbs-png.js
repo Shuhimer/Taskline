@@ -1,5 +1,5 @@
 // Draw the full selected period, including headers outside the scrolled viewport.
-export async function downloadWbsPng(container, {period, monthCount, ticks, monthStart}) {
+export async function downloadWbsPng(container, {period, monthCount, ticks, monthStart, todayRatio}) {
   await document.fonts.ready
   const rows = Array.from(container.querySelectorAll('.cal-row')).slice(1)
   const labelWidth = Math.ceil(container.querySelector('.cal-label').getBoundingClientRect().width)
@@ -67,6 +67,18 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
     } else text(row.querySelector('.cal-note')?.textContent || '',labelWidth+6,middle)
     top += h
   })
+  if (todayRatio != null) {
+    const x = labelWidth+(width-labelWidth)*todayRatio
+    ctx.save()
+    ctx.strokeStyle = '#8d3b28'
+    ctx.setLineDash([3,3])
+    ctx.beginPath()
+    ctx.moveTo(x,header)
+    ctx.lineTo(x,height)
+    ctx.stroke()
+    ctx.restore()
+    text('오늘',Math.min(x+2,width-30),header-6,'#8d3b28')
+  }
   const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'))
   if (!blob) throw new Error('이미지를 생성할 수 없습니다.')
   const url = URL.createObjectURL(blob)

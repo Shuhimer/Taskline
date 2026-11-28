@@ -49,6 +49,9 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
   const monthEnd = monthPosition(range[1]+'-01')+1
   const start = auto ? dayPosition(dates[0]) : monthStart
   const end = auto ? dayPosition(dates.at(-1),true) : monthEnd
+  const today = new Date().toISOString().slice(0,10)
+  const todayValue = (auto ? dayPosition : monthPosition)(today)
+  const todayRatio = todayValue >= start && todayValue < end ? (todayValue-start)/(end-start) : null
   const first = Math.floor(monthStart/12)
   const yearCount = Math.floor((monthEnd-1)/12)-first+1
   const scroll = useRef(null)
@@ -84,7 +87,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
     try {
       await downloadWbsPng(scroll.current, {
         period: auto ? dates[0]+'~'+dates.at(-1) : range.join('~'),
-        monthCount: auto ? 0 : monthEnd-monthStart, monthStart, ticks,
+        monthCount: auto ? 0 : monthEnd-monthStart, monthStart, ticks, todayRatio,
       })
     } catch (error) { setExportError(error.message) }
     finally { setExporting(false) }
@@ -102,7 +105,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
     </form>}</div>{options}<button className="button secondary" disabled={exporting || !rows.length} onClick={exportPng}>PNG 다운로드</button></div>
     {exportError && <p role="alert">{exportError}</p>}
     <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label="일정표" tabIndex={0}>
-      <div className="calendar-content" style={{ '--years': auto?1:(monthEnd-monthStart)/12, '--divisions':auto?Math.min(5,end-start):monthEnd-monthStart }}>
+      <div className="calendar-content" style={{ '--today':todayRatio==null?undefined:todayRatio*100+'%', '--years': auto?1:(monthEnd-monthStart)/12, '--divisions':auto?Math.min(5,end-start):monthEnd-monthStart }}>
         <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>
           <div className="cal-years">{auto ? <div className="auto-ticks" style={{gridTemplateColumns:'repeat('+Math.min(5,end-start)+',1fr)'}}>
             {Array.from({length:Math.min(5,end-start)},(_,i)=><span key={i}>{new Date((start+Math.floor(i*(end-start)/Math.min(5,end-start)))*86400000).toISOString().slice(0,10)}</span>)}
@@ -115,7 +118,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
                 {Array.from({length:count},(_,i)=><span key={i}>{from%12+i+1}월</span>)}
               </div>
             </div>
-          })}</div>
+          })}{todayRatio!=null && <span className="calendar-today-label" title={today}>오늘</span>}</div>
         </div>
         {!rows.length && <p className="muted calendar-empty">표시할 태스크가 없습니다. 조회 범위나 완료·반려 포함 설정을 확인하세요.</p>}
         {rows.map(task => {
@@ -130,7 +133,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
                 <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label="마감 지연" />}{task.title}
               </button><span className="cal-percent" aria-label="진행률">{Math.round(task.progress)}%</span>
             </div>
-            <div className="cal-track"><CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
+            <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>
         })}
       </div>
