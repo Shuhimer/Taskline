@@ -116,7 +116,7 @@ export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
   const leaves=data.tasks.filter(t=>t.is_leaf)
-  const overdue=leaves.filter(t=>t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
+  const overdue=data.tasks.filter(t=>t.overdue).sort((a,b)=>a.due_date.localeCompare(b.due_date))
   const max=Math.max(1,...rows.map(r=>r.completed))
   return <section className="insight"><h2>프로젝트 요약</h2>
     <div className="metrics">{[['등록',leaves.length],['미접수 할 일',leaves.filter(t=>t.status==='todo').length],['진행 중',data.totals.active],['마감 지연',overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
