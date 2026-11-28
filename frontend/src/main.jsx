@@ -458,7 +458,7 @@ function Team({ tasks, members, user, openTask, filters }) {
             <header><Avatar name={member.name} id={member.id} /><strong>{member.name}{member.id === user.id && <span> (나)</span>}</strong>
               <span className="member-count">{active.length}개</span>
             </header>
-            {active.length ? <ul>{active.map((task) => <li key={task.id}><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><span className="task-code"><TaskStatus status={task.status} /></span></li>)}</ul> :
+            {active.length ? <ul>{active.map((task) => <li key={task.id} data-overdue={task.overdue}><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><span className="task-code"><TaskStatus status={task.status} /></span></li>)}</ul> :
               <p className="muted">진행 중인 작업이 없습니다.</p>}
           </article>
         })}
@@ -680,7 +680,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const [fullHistory, setFullHistory] = useState(false)
   return (
-    <Dialog title={task.title} close={close}>
+    <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close}>
       <div className="task-detail-body">
       <div className="detail-labels"><span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}

@@ -156,7 +156,7 @@ export function Dashboard({selectProject, openDeadline, revision}) {
             <small>할 일 {p.todo} · 진행 중 {p.doing} · 완료 {p.done}</small></td></tr>
       })}</tbody></table></div></section>
     <section className="dashboard-panel"><h2>먼저 확인할 마감 일정</h2>
-      {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id}>
+      {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id} data-overdue={t.days < 0}>
         <time dateTime={t.date}>{t.date}</time><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name} · {t.assignee || '미배정'}</small></div>
         <span className={t.days<0?'late':''}>{t.days<0?-t.days+'일 지연':t.days===0?'오늘 마감':t.days+'일 남음'}</span>
       </li>)}</ul> : <p className="muted">마감일이 지정된 미종료 작업이 없습니다.</p>}

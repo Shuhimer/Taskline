@@ -440,9 +440,9 @@ dialog::backdrop { background: #131d30a0; }
 .cal-months { display:grid; grid-template-columns:repeat(12,1fr); font-size:.76rem; }
 .cal-months span { padding:.3rem 0; border-right:1px solid var(--border); }
 .cal-track { position:relative; display:flex; align-items:center; background:linear-gradient(to left,#e1e6ee 1px,transparent 1px); background-size:calc(100% / (12 * var(--years))) 100%; }
-.cal-bar { position:absolute; height:1rem; border:0; border-radius:.3rem; min-width:2px; background:#527493; }
-.cal-bar.doing { background:#a04c30; }
-.cal-bar.done { background:#34745b; }
+.cal-bar { position:absolute; height:1rem; border:0; border-radius:.3rem; min-width:2px; background:var(--group-color,#527493); }
+.cal-bar.doing { background:var(--group-color,#a04c30); }
+.cal-bar.done { background:var(--group-color,#34745b); }
 .cal-note { margin-left:.5rem; color:#65728a; }
 .relation-panel { padding:.6rem 0; border-block:1px solid var(--border); }
 .relation-panel summary { cursor:pointer; font-weight:650; }
@@ -544,7 +544,8 @@ dialog::backdrop { background: #131d30a0; }
 .tag-filters button[aria-pressed=true]{background:#294365;color:white;}
 .work-badges:empty{display:none;}
 .work-badges small,.work-badges em{font-size:.73rem;font-style:normal;color:#44546a;}
-.work-badges em,[data-overdue=true] .card-title,[data-overdue=true] .cal-title {color:#a32c29;}
+.work-badges em,[data-overdue=true] .card-title,[data-overdue=true] .cal-title,.overdue-title {color:#902821;}
+.due-icon { vertical-align: -.12em; margin-right: .25rem; }
 .task-card[data-overdue=true]{border-left:3px solid #b84940;}
 .insight{display:grid;gap:.8rem;background:white;padding:1rem;border:1px solid var(--border);border-radius:.65rem;margin:.8rem 0;}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.6rem;}
@@ -560,7 +561,6 @@ dialog::backdrop { background: #131d30a0; }
 .agent-markdown table{min-width:auto;}
 .member-setting{flex-wrap:wrap;}
 .cal-track{background-size:calc(100% / var(--divisions)) 100%;}
-.cal-row .cal-bar{background:var(--group-color,#527493);}
 .cal-row .cal-label:has(.cal-title){border-left:3px solid var(--group-color);}
 
 .cal-row .cal-label:has(.cal-title), .cal-track, .wbs-table tbody tr {background-color:var(--row-color,white)}

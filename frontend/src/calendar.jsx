@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { visibleGroupHues } from './wbs-colors'
 import { orderProps } from './insights'
-import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
+import { ChevronDown, ChevronRight, GripVertical, ClockAlert } from 'lucide-react'
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1)
 const thisYear = new Date().getFullYear()
@@ -17,12 +18,12 @@ function dayPosition(value, exclusiveEnd = false) {
   return Date.parse(value + 'T00:00:00Z') / 86400000 + Number(exclusiveEnd)
 }
 
-function rowColors(position, enabled) {
-  if (!enabled) return {}
-  const lightness = 98 - 15 / (1 + position.depth * 0.7)
+function rowColors(depth, hue) {
+  if (hue === undefined) return {}
+  const lightness = 98 - 10 / (1 + depth * 0.85)
   return {
-    '--group-color': 'hsl(' + position.hue + ' 42% 45%)',
-    '--row-color': 'hsl(' + position.hue + ' 65% ' + lightness + '%)',
+    '--group-color': 'hsl(' + hue + ' 43% 36%)',
+    '--row-color': 'hsl(' + hue + ' 48% ' + lightness + '%)',
   }
 }
 
@@ -43,6 +44,7 @@ export function WbsCalendar({ move, colored, options, rows, info, collapsed, tog
   const [draft, setDraft] = useState(range.map(String))
   const [scale,setScale] = useState('year')
   const [month,setMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0,7))
+  const groupHues = colored ? visibleGroupHues(rows, info.positions) : null
   const dates = rows.flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
   const auto = scale==='auto' && dates.length>0
   const monthly = scale==='month'
@@ -106,14 +108,14 @@ export function WbsCalendar({ move, colored, options, rows, info, collapsed, tog
         {!rows.length && <p className="muted calendar-empty">표시할 태스크가 없습니다. 조회 범위나 완료·반려 포함 설정을 확인하세요.</p>}
         {rows.map(task => {
           const position = info.positions.get(task.id)
-          return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={rowColors(position,colored)}>
+          return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={rowColors(position.depth,groupHues?.get(position.root))}>
             <div className="cal-label" style={{ paddingLeft: 'min(' + (.55 + position.depth * 1.15) + 'rem, 65%)' }}>
               {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
               {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
               <button className="cal-title" title={task.title + ' · ' + (task.overdue ? '마감 지연 · ' : '') + task.progress + '%'} onClick={() => openTask(task.id)}>
-                <small>{position.number}</small>{task.title}
+                <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label="마감 지연" />}{task.title}
               </button>
             </div>
             <div className="cal-track"><CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
