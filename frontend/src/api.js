@@ -1,15 +1,19 @@
+import { t, locale } from './i18n.js'
+
 export async function api(path, { method = 'GET', body } = {}) {
   const multipart = body instanceof FormData
   const response = await fetch('/api' + path, {
     method,
-    headers: body === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
+    headers: { 'Accept-Language': locale, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined || multipart ? body : JSON.stringify(body),
   })
   if (response.status === 204) return null
   const data = await response.json().catch(() => null)
   if (!response.ok || data === null) {
-    const detail = typeof data?.detail === 'string' ? data.detail : null
-    throw Object.assign(new Error(detail || '요청을 처리하지 못했습니다. 입력값과 서버 상태를 확인하세요.'), {
+    const detail = Array.isArray(data?.detail)
+      ? data.detail.map(issue => [...(issue.loc || []).filter(part => part !== 'body'), issue.msg].join(': ')).join('\n')
+      : typeof data?.detail === 'string' ? data.detail : null
+    throw Object.assign(new Error(detail || t("The request failed. Check your input and the server status.")), {
       status: response.status,
     })
   }
@@ -47,12 +51,12 @@ function csvRows(input) {
     } else if (char === '"' && !field && !closed) {
       quoted = true
     } else if (closed || char === '"') {
-      throw new Error('CSV의 따옴표 형식을 확인하세요.')
+      throw new Error(t("Check the quotation marks in the CSV file."))
     } else {
       field += char
     }
   }
-  if (quoted) throw new Error('CSV에서 닫히지 않은 따옴표가 있습니다.')
+  if (quoted) throw new Error(t("A quoted CSV field is missing its closing quotation mark."))
   rows.push([...row, field])
   return rows.filter((line) => line.some((value) => value.trim()))
 }
@@ -64,7 +68,7 @@ function readTextCell(value) {
 }
 
 export async function readImport(file) {
-  if (file.size > 1_900_000) throw new Error('1.9MB 이하의 파일을 선택하세요.')
+  if (file.size > 1_900_000) throw new Error(t("Choose a file up to 1.9 MB."))
   const content = (await file.text()).replace(/^\uFEFF/, '')
   if (file.name.toLowerCase().endsWith('.json')) {
     try {
@@ -72,20 +76,20 @@ export async function readImport(file) {
       if (Array.isArray(data)) return { tasks: data }
       if (Array.isArray(data?.tasks)) return data
     } catch {
-      throw new Error('JSON 문법을 확인하세요.')
+      throw new Error(t("Check the JSON syntax."))
     }
-    throw new Error('JSON에는 태스크 배열 또는 tasks 속성이 필요합니다.')
+    throw new Error(t("Provide a JSON array of tasks or an object with a tasks property."))
   }
 
-  if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('CSV 또는 JSON 파일을 선택하세요.')
+  if (!file.name.toLowerCase().endsWith('.csv')) throw new Error(t("Choose a CSV or JSON file."))
   const [header, ...rows] = csvRows(content)
   const labels = header?.map((value) => value.trim()) ?? []
   if (!labels.includes('title') || new Set(labels).size !== labels.length) {
-    throw new Error('CSV 헤더에 중복 없이 title을 지정하세요.')
+    throw new Error(t("Include title in the CSV header and use unique column names."))
   }
   return {
     tasks: rows.map((row, index) => {
-      if (row.length !== labels.length) throw new Error('CSV의 ' + (index + 1) + '번째 데이터 행의 열 개수를 확인하세요.')
+      if (row.length !== labels.length) throw new Error(t(`Check the column count in data row ${index + 1}.`, 'CSV의 ' + (index + 1) + '번째 데이터 행의 열 개수를 확인하세요.', `データ行${index + 1}の列数を確認してください。`))
       const values = Object.fromEntries(labels.map((name, column) => [name, row[column]]))
       return {
         ...(values.key?.trim() && { key: values.key.trim() }),
@@ -102,33 +106,33 @@ export async function readImport(file) {
 }
 
 export function validateImport(tasks) {
-  if (!tasks.length || tasks.length > 500) throw new Error('태스크를 1~500개 포함한 파일을 선택하세요.')
+  if (!tasks.length || tasks.length > 500) throw new Error(t("Include between 1 and 500 tasks."))
   const keys = new Map()
   tasks.forEach((task, index) => {
     const row = index + 1
     const key = typeof task?.key === 'string' && task.key.trim()
-    if (typeof task?.title !== 'string' || !task.title.trim()) throw new Error('데이터 ' + row + '행에 title을 입력하세요.')
+    if (typeof task?.title !== 'string' || !task.title.trim()) throw new Error(t(`Enter a title in row ${row}.`, '데이터 ' + row + '행에 title을 입력하세요.', `${row}行目のtitleを入力してください。`))
     for (const field of ['planned_start', 'due_date']) {
       const date = task[field]
       if (date == null) continue
       const parsed = new Date(date + 'T00:00:00Z')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date)
-        throw new Error('데이터 ' + row + '행의 ' + field + '에 YYYY-MM-DD 형식의 날짜를 입력하세요. 예: 2026-12-01')
+        throw new Error(t(`Row ${row}: enter ${field} as YYYY-MM-DD, for example 2026-12-01.`, '데이터 ' + row + '행의 ' + field + '에 YYYY-MM-DD 형식의 날짜를 입력하세요. 예: 2026-12-01', `${row}行目の${field}はYYYY-MM-DD形式で入力してください（例：2026-12-01）。`))
     }
     if (task.planned_start && task.due_date && task.planned_start > task.due_date)
-      throw new Error('데이터 ' + row + '행의 마감일이 시작일보다 빠릅니다.')
+      throw new Error(t(`Row ${row}: the due date precedes the start date.`, '데이터 ' + row + '행의 마감일이 시작일보다 빠릅니다.', `${row}行目の期限が開始日より前です。`))
     if (task.depth != null && (!Number.isInteger(task.depth) || task.depth < 0 || task.depth > (index ? (tasks[index-1].depth ?? 0)+1 : 0)))
-      throw new Error('데이터 ' + row + '행의 depth를 확인하세요. 최상위는 0이며, 하위 단계는 한 단계씩 증가합니다.')
+      throw new Error(t(`Row ${row}: depth starts at 0 and can only increase one level at a time.`, '데이터 ' + row + '행의 depth를 확인하세요. 최상위는 0이며, 하위 단계는 한 단계씩 증가합니다.', `${row}行目のdepthを確認してください。最上位は0で、深さは1段ずつ増やせます。`))
     if (task.key == null) return
-    if (!key) throw new Error('데이터 ' + row + '행의 key가 비어 있습니다.')
-    if (keys.has(key)) throw new Error('데이터 ' + row + '행의 key(' + key + ')가 ' + keys.get(key) + '행과 중복됩니다.')
+    if (!key) throw new Error(t(`Row ${row}: the key is empty.`, '데이터 ' + row + '행의 key가 비어 있습니다.', `${row}行目のkeyが空です。`))
+    if (keys.has(key)) throw new Error(t(`Row ${row}: key ${key} duplicates row ${keys.get(key)}.`, '데이터 ' + row + '행의 key(' + key + ')가 ' + keys.get(key) + '행과 중복됩니다.', `${row}行目のkey（${key}）は${keys.get(key)}行目と重複しています。`))
     keys.set(key, row)
   })
   if (tasks.some(task => task.depth != null) && tasks.some(task => task.parent_key != null))
-    throw new Error('depth와 parent_key는 같은 파일에서 함께 사용할 수 없습니다.')
+    throw new Error(t("Use either depth or parent_key in a file."))
   tasks.forEach((task, index) => {
     if (task.parent_key != null && (typeof task.parent_key !== 'string' || !keys.has(task.parent_key.trim()))) {
-      throw new Error('데이터 ' + (index + 1) + '행에서 지정한 상위 태스크 key(' + task.parent_key + ')를 찾을 수 없습니다.')
+      throw new Error(t(`Row ${index + 1}: parent key ${task.parent_key} was not found.`, '데이터 ' + (index + 1) + '행에서 지정한 상위 태스크 key(' + task.parent_key + ')를 찾을 수 없습니다.', `${index + 1}行目の親キー（${task.parent_key}）が見つかりません。`))
     }
   })
 }

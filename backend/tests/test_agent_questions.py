@@ -41,3 +41,19 @@ class ClarificationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [])
         self.assertEqual(reply["question"]["options"], ["Alpha", "Beta"])
         self.assertEqual(reply["receipts"], [])
+
+    async def test_japanese_default_prompt_and_fallback(self):
+        def provider(request):
+            body = json.loads(request.content)
+            self.assertIn('Respond in Japanese', body['messages'][0]['content'])
+            return httpx.Response(200, json={'choices': [{'message': {'role': 'assistant', 'content': ''}}]})
+
+        client = httpx.AsyncClient
+        def create_client(**kwargs):
+            kwargs['transport'] = httpx.MockTransport(provider)
+            return client(**kwargs)
+
+        with patch('backend.agent.httpx.AsyncClient', side_effect=create_client), patch.dict('os.environ', OPENAI_MODEL='test'):
+            result = await run_chat(SimpleNamespace(headers={'accept-language': 'ja'}, app=app), Chat(message='Hello'),
+                                    {'id': 1, 'is_admin': True, 'can_create': True})
+        self.assertEqual(result['message'], 'リクエストを処理しました。')

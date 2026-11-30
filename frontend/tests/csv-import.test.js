@@ -7,12 +7,12 @@ function csv(text) {
   return { name: 'tasks.csv', size: new TextEncoder().encode(text).length, text: async () => text }
 }
 
-test('downloadable Korean template imports with hierarchy and explicit schedules', async () => {
-  const text = await readFile(new URL('../public/tasks-example.csv', import.meta.url), 'utf8')
+for (const [file, title] of [['tasks-example.csv','User accounts'], ['tasks-example.ko.csv','사용자 계정'], ['tasks-example.ja.csv','ユーザーアカウント']]) test(file + ' imports with hierarchy and dates', async () => {
+  const text = await readFile(new URL('../public/' + file, import.meta.url), 'utf8')
   const { tasks } = await readImport(csv(text))
   validateImport(tasks)
   assert.equal(tasks.length, 3)
-  assert.equal(tasks[0].title, '사용자 계정')
+  assert.equal(tasks[0].title, title)
   assert.deepEqual(tasks.map(t => t.depth), [0,1,1])
   assert.ok(tasks.every(t => !('key' in t)))
   assert.equal(tasks[1].planned_start,'2026-12-01')

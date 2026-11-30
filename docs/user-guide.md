@@ -1,210 +1,213 @@
-# Taskline 사용자 가이드
+# Taskline User Guide
 
-Taskline에서 팀 프로젝트를 만들고, 작업을 맡고, 팀의 진행률을 확인할 수 있습니다. 홈에는 내가 접근할 수 있는 프로젝트가 표시됩니다.
+English · [한국어](user-guide.ko.md) · [日本語](user-guide.ja.md)
 
-**바로 가기**　[칸반](#칸반에서-작업-맡기) · [태스크 상세](#댓글과-첨부파일) · [대시보드](#현황과-변경-이력) · [근무표](#근무표) · [외부 연결](#외부-도구와-에이전트-연결)
+Taskline selects English, Korean, or Japanese from your browser language by default. Use the language switch on the sign-in screen or in the sidebar to choose a language; your selection is saved.
 
-## 시작하기
+Taskline helps your team create projects, take on tasks, and track progress. Home shows the projects you can access.
 
-1. 팀에서 받은 Taskline 주소에 접속합니다. 설치와 실행은 [설치 가이드](install.md)를 참고하세요.
-2. **처음이신가요? 계정 만들기**를 눌러 이름, 이메일, 비밀번호를 입력합니다. **가입 코드**가 표시되면 팀에서 받은 코드를 사용합니다.
-3. **홈**에서 프로젝트 카드를 선택하거나 **새 프로젝트**를 눌러 만듭니다. 프로젝트를 열면 **칸반 보드**가 먼저 표시됩니다. 탭 목록의 첫 번째 **요약**에서 월별 완료 추이와 지연 작업을 볼 수 있습니다. 상단의 **프로젝트 요약**을 눌러 설명과 집계를 펼칠 수 있습니다. 왼쪽 위 **Taskline** 로고 또는 **홈** 버튼이나 상단 경로의 **홈**을 눌러 프로젝트 선택으로 돌아갑니다.
+**Quick links**: [Kanban](#working-from-the-kanban-board) · [Task details](#comments-and-attachments) · [Dashboard](#status-and-change-history) · [Work schedule](#work-schedule) · [External connections](#connecting-external-tools-and-agents)
 
-![두 프로젝트의 미접수 할 일과 진행 중 건수가 표시된 홈](images/user-guide/home.webp)
+## Getting started
 
-카드에서 작업량을 확인한 뒤 프로젝트 이름을 누르세요. 프로젝트가 열리면 칸반 보드가 보입니다.
+1. Open the Taskline address provided by your team. For installation and startup, see the [installation guide](install.md).
+2. Select **New here? Create an account** and enter your name, email, and password. If a **Sign-up code** field appears, use the code provided by your team.
+3. On **Home**, select a project card or select **New project** to create one. A project opens on the **Kanban board**. The first tab, **Summary**, shows monthly completion trends and overdue tasks. Select **Project summary** at the top to expand the description and totals. Use the Taskline logo, **Home** button, or breadcrumb to return to project selection.
 
-## 태스크 만들기
+![Home showing unclaimed and in-progress task counts for two projects](images/user-guide/en/home.webp)
 
-- 프로젝트 상단의 **새 태스크**를 누릅니다. 제목을 입력하고 필요하면 설명과 우선순위를 지정합니다.
-- **상위 태스크**를 선택하면 해당 태스크 아래에 생성됩니다. **태스크 트리**에서 기존 태스크의 **하위 태스크 추가** 버튼을 눌러도 됩니다.
-- 하위 항목이 없는 최하위 태스크만 칸반에 카드로 표시됩니다. 첫 하위 태스크를 만들면 기존 카드는 상위 태스크가 되고, 상태와 진행률이 하위 태스크를 기준으로 바뀝니다. 진행 중인 최하위 태스크 아래에 작업을 나누려면 먼저 완료하거나 반납합니다.
+Review the workload on a card, then select the project name to open its Kanban board.
 
-![새 태스크의 제목과 일정, 태그 및 상위 태스크 선택란](images/user-guide/new-task.webp)
+## Creating tasks
 
-계획 시작일과 마감일은 오늘로 채워집니다. ‘기능 개발’ 아래에 작업을 추가하려면 하단의 **상위 태스크**에서 ‘기능 개발’을 선택하세요.
+- Select **New task** at the top of a project. Enter a title and, optionally, a description and priority.
+- Select a **Parent task** to create it beneath another task. You can also use **Add subtask** on an existing task in the **Task tree**.
+- Only leaf tasks, which have no children, appear as Kanban cards. Adding the first child turns the card into a parent whose status and progress are calculated from its children. Complete or release an in-progress leaf task before dividing it into subtasks.
 
-## 파일로 태스크 가져오기
+![New task form with title, schedule, tags, and parent selection](images/user-guide/en/new-task.webp)
 
-1. 프로젝트 상단의 **가져오기**를 누릅니다.
-2. UTF-8 CSV 또는 JSON 파일을 선택합니다. 처음이라면 **CSV 예제 다운로드**로 양식을 받아 사용합니다.
-3. 특정 태스크 아래에 가져오려면 **상위 태스크**를 지정하고, **가져오기**를 누릅니다.
+The planned start and due dates default to today. To add work under a group, select it in **Parent task** at the bottom.
 
-![예제 CSV를 선택한 뒤 표시된 등록 대상과 계층별 건수](images/user-guide/import.webp)
+## Importing tasks from a file
 
-가져오기 전에 **등록 대상**을 확인하세요. 이 예제에서는 최상위 1건과 하위 2건이 등록됩니다.
+1. Select **Import** at the top of the project.
+2. Choose a UTF-8 CSV or JSON file. To start with a template, select **Download sample CSV**.
+3. To import beneath a particular task, select a **Parent task**, then select **Import**.
 
-제목(`title`)만 필수입니다. `depth`는 최상위가 0이며, 하위 행은 상위 행 다음에 한 단계 깊게 배치합니다. 생략하면 최상위로 등록합니다. 날짜(`planned_start`, `due_date`)는 `2026-12-01`처럼 YYYY-MM-DD로 입력합니다. CSV에서 두 날짜를 모두 비우면 등록일을 사용합니다. **CSV 예제 다운로드**는 빈 프로젝트에서는 시작일과 마감일이 채워진 상·하위 태스크 3건을, 기존 프로젝트에서는 트리 순서대로 최대 5건의 제목·계층·설명·우선순위·계획 일정을 담습니다. 다시 가져오면 새 할 일로 등록됩니다. 한 파일에 최대 500건을 등록할 수 있습니다.
+![Import preview showing the destination and counts by hierarchy level](images/user-guide/en/import.webp)
 
-## 샘플로 연습하기
+Check the **Importing** before importing. The example adds one top-level task and two children.
 
-1. **고객 포털 연습** 프로젝트를 만듭니다.
-2. **가져오기**에서 **CSV 예제 다운로드**로 받은 파일을 불러옵니다. **태스크 트리**에서 **사용자 계정** 아래에 **로그인 화면**과 **로그아웃**이 있는지 확인합니다.
-3. **칸반 보드**에서 **로그인 화면**을 가져온 뒤 제목을 눌러 댓글을 남기고 파일을 첨부합니다.
-4. 칸반에서 **로그인 화면** 카드를 **완료** 영역으로 끌어 놓습니다. **완료**에서 해당 카드를 조회하고, **WBS**에서 **사용자 계정**의 진행률이 **50%**인지 확인합니다.
-5. 칸반의 **로그아웃** 카드를 **반려** 영역으로 끌어 놓습니다. **반려**에서 항목을 조회하고, WBS에서 **완료·반려 포함**을 켜고 **사용자 계정**이 **100%**로 완료됐는지 확인합니다.
+Only `title` is required. A top-level row has `depth` 0; place each child after its parent at one level deeper. Omitted depth defaults to top level. Enter `planned_start` and `due_date` as YYYY-MM-DD, such as `2026-12-01`. If both dates are blank in a CSV, the import date is used. In an empty project, **Download sample CSV** contains three parent and child tasks with start and due dates. In an existing project it contains up to five tasks in tree order, including titles, hierarchy, descriptions, priorities, and planned dates. Importing it again creates new tasks. A file can contain up to 500 tasks.
 
-## 칸반에서 작업 맡기
+## Practice with the sample
 
-![할 일과 진행 중 카드, 오른쪽의 완료 및 반려 영역](images/user-guide/kanban.webp)
+1. Create a practice project.
+2. Under **Import**, load the file from **Download sample CSV**. In the **Task tree**, check that the two sample children are under the account group.
+3. On the **Kanban board**, claim the first child, open its title, add a comment, and attach a file.
+4. Drag that card to **Done**. Find it under **Done**, then check that its parent is 50% complete in **WBS**.
+5. Drag the other child to **Rejected**. Find it under **Rejected**, then enable **Include done and rejected** in WBS and check that the parent is complete at 100%.
 
-작업을 맡으려면 왼쪽 카드를 가운데 **진행 중**으로 끌어 놓으세요. 끝낸 작업은 오른쪽 위 **완료**, 진행하지 않을 작업은 오른쪽 아래 **반려**로 옮깁니다.
+## Working from the Kanban board
 
-| 현재 상태 | 할 수 있는 일 |
+![To-do and in-progress cards with done and rejected areas on the right](images/user-guide/en/kanban.webp)
+
+To take a task, drag a card from the left into **In progress**. Move finished work to **Done** at the upper right, and work that will not be done to **Rejected** below it.
+
+| Current status | Actions |
 | --- | --- |
-| 할 일 | **진행 중** 열로 끌거나 **작업 가져오기**를 누르면 본인에게 배정되고 진행 중으로 이동합니다. 진행할 필요가 없는 카드는 **반려** 영역에 끌어 놓거나 카드에서 **반려**를 누릅니다. |
-| 진행 중 | 본인이 맡은 카드를 **할 일**로 끌면 반납됩니다. **완료** 또는 **반려** 영역에 끌어 놓습니다. 카드의 **완료 처리** 버튼과 상세 화면의 **반려** 버튼으로도 같은 상태 변경을 할 수 있습니다. **반납**하면 담당자가 해제되고 할 일로 돌아갑니다. |
-| 완료·반려 | 칸반의 **완료** 또는 **반려**를 누르면 해당 상태의 최하위 태스크 목록이 열립니다. |
+| To do | Drag to **In progress** or select **Claim task** to assign it to yourself. Drag an unnecessary card to **Rejected** or use its reject button. |
+| In progress | Drag your card to **To do** to release it, or to **Done** or **Rejected**. You can also complete it from the card or reject it from details. Releasing clears the assignee and returns it to To do. |
+| Done or rejected | Select **Done** or **Rejected** on the board to open the corresponding list of leaf tasks. |
 
-카드 검색은 제목, 설명, 담당자 이름, 태스크 번호를 대상으로 합니다. **내 작업**을 켜면 로그인한 계정에 배정된 진행 중 카드만 표시됩니다. **작업 현황**에서는 이 프로젝트에서 각 팀원이 현재 맡은 작업을 확인할 수 있습니다.
+Card search covers title, description, assignee name, and task number. Enable **My tasks** to show only in-progress cards assigned to you. **Team workload** shows what each member is currently working on in the project.
 
-## 전체 태스크 조회
+## Viewing all tasks
 
-프로젝트 메뉴의 **전체 태스크**에서 상위 태스크와 최하위 태스크를 함께 확인합니다. 제목, 설명, 담당자 이름, 태스크 번호로 검색할 수 있습니다. 상태를 선택하거나 **최하위 태스크만**을 켜서 범위를 좁히고, 제목을 눌러 상세 정보를 엽니다.
+Use **All tasks** in the project menu to see parents and leaf tasks together. Search by title, description, assignee name, or task number. Choose a status or enable **Leaf tasks only** to narrow the list, then select a title to open details.
 
-![전체 태스크의 상태 필터와 작업 목록](images/user-guide/tasks.webp)
+![Status filters and list in All tasks](images/user-guide/en/tasks.webp)
 
-칸반에서 사라진 카드는 목록 위의 상태 필터에서 **완료**나 **반려**를 선택해 찾으세요.
+To find a card that disappeared from Kanban, select **Done** or **Rejected** in the status filter.
 
-**미종료**가 기본값입니다. **완료**, **반려** 또는 **전체**로 전환하면 닫힌 태스크를 볼 수 있습니다. 최하위 태스크의 **대기열로 복귀**를 누르면 담당자가 해제되고 칸반의 **할 일**로 돌아갑니다.
+**Open** is the default. Switch to **Done**, **Rejected**, or **All** to see closed tasks. **Return to queue** on a leaf task clears its assignee and returns it to **To do**.
 
-휴대폰의 전체 태스크 목록에서는 각 제목 아래에 상위 태스크와 담당자가 표시됩니다. 검색 결과가 비어 있으면 **조회 조건 초기화**로 전체 목록에 돌아갈 수 있습니다.
+On a phone, the parent and assignee appear below each title. If a search has no results, use **Reset filters** to return to the full list.
 
-## 댓글과 첨부파일
+## Comments and attachments
 
-카드나 목록에서 태스크 제목을 누르면 상세 화면이 열립니다. **댓글**에 의견을 입력하고 **댓글 등록**을 누릅니다. **첨부파일**에서 파일을 선택한 뒤 **첨부**를 누르고, 내려받으려면 파일 이름을 누릅니다. 파일은 개당 최대 10 MiB입니다.
+Select a task title on a card or list to open details. Enter a comment and select **Post comment**. Under **Attachments**, choose a file and select **Attach**; select its name to download it. Each file may be up to 10 MiB.
 
-![태스크 상세의 태그와 상위·하위·연관 태스크, 첨부파일과 댓글](images/user-guide/detail.webp)
+![Task details showing tags, parent, children, related tasks, attachments, and comments](images/user-guide/en/detail.webp)
 
-진행률은 상단에서 변경합니다. 왼쪽에서 태그와 태스크 관계, 첨부파일을 확인하고 오른쪽에서 댓글과 최근 변경 내역을 확인하세요. 데스크톱에서는 왼쪽과 오른쪽 영역을 각각 스크롤할 수 있습니다.
+Change progress at the top. Check tags, task relationships, and attachments on the left, and comments and recent history on the right. On desktop, the two panes scroll independently.
 
-로그인한 팀원은 담당자가 아니어도 댓글을 남기거나 파일을 첨부할 수 있습니다. 완료하거나 반려된 태스크에도 **전체 태스크**에서 같은 방식으로 접근할 수 있습니다.
+Signed-in team members can comment and attach files even when they are not assigned. Completed and rejected tasks are available in the same way through **All tasks**.
 
-칸반과 전체 태스크에서는 제목, 설명, 담당자, 태스크 번호, 바로 위 상위 태스크 이름을 함께 검색합니다. 예를 들어 `김서윤 결제`를 입력하면 두 단어가 모두 일치하는 작업을 찾습니다.
+Kanban and All tasks search titles, descriptions, assignees, task numbers, and immediate parent names. For example, entering an assignee and a keyword finds tasks matching both words.
 
-## 진행률 확인하기
+## Checking progress
 
-![세 그룹과 그 아래에 들여쓰기 된 하위 작업](images/user-guide/tree.webp)
+![Three groups with indented child tasks](images/user-guide/en/tree.webp)
 
-그룹 왼쪽 화살표로 하위 작업을 펼치세요. 실행할 작업만 보려면 **최하위 태스크만**을 켜세요.
+Use the arrow to the left of a group to expand its children. Enable **Leaf tasks only** to see executable work.
 
-- **태스크 트리**에서 상위 태스크를 접거나 펼치고 하위 태스크의 상태를 확인합니다.
-- **태스크 트리**에서 **최하위 태스크만**을 켜면 실행 단위만 표시됩니다. 트리, WBS, 작업 현황의 **완료·반려 포함**으로 닫힌 작업까지 조회할 수 있습니다.
-- **WBS**에서 번호 옆 화살표를 눌러 하위 행을 접거나 펼칩니다. 태스크 제목이나 일정 막대를 눌러 **계획 시작일**을 수정하세요. 최하위 태스크는 **마감일**도 직접 변경할 수 있습니다. 상위 태스크의 **마감일 · 하위 기준**에는 완료·반려된 작업을 포함하여 하위 작업 중 가장 늦은 마감일이 표시됩니다. 하위 작업이 여러 단계여도 최상위까지 반영되며, 모든 하위 작업의 마감일이 비어 있으면 **미정**입니다.
-- 실제 시작 시각은 작업을 맡을 때, 실제 종료 시각은 완료·반려할 때 기록됩니다. 반납과 대기열 복귀는 현재 작업 주기의 실제 시각을 초기화하고 계획 일정을 유지합니다. 기존 태스크의 과거 실제 시각은 기록이 있을 때 표시합니다.
-- **WBS**의 **조회 범위**를 **전체 태스크**로 두면 프로젝트 전체가 집계됩니다. 상위 태스크를 선택하면 해당 하위 계층의 진행률만 볼 수 있습니다.
-- 담당자는 진행 중인 최하위 태스크의 상세에서 진행률을 10% 단위로 저장합니다. 100%를 저장하면 완료 처리되고 실제 종료 시각이 기록됩니다. 반납하거나 대기열로 복귀하면 진행률은 0%로 돌아갑니다.
-- 상위 진행률은 반려된 항목을 제외한 **직접 하위 태스크 진행률의 산술 평균**입니다. 예를 들어 ‘설계’가 100%, ‘개발’이 40%라면, 각 그룹의 최하위 태스크 수가 달라도 상위 진행률은 70%입니다. 프로젝트 전체는 같은 방식으로 최상위 그룹을 평균냅니다.
-- 집계 대상인 하위 태스크가 모두 완료되면 상위 태스크도 자동으로 완료됩니다. 하위 태스크가 모두 반려되면 상위 태스크도 반려로 표시됩니다.
+- In **Task tree**, collapse or expand parents and check child status. Enable **Include done and rejected** in the tree, WBS, or work status to see closed work.
+- In **WBS**, use the arrow by a number to collapse or expand child rows. Select a task title or schedule bar to edit its **Planned start**. Leaf tasks can also have their **Due date** edited directly. A parent's **Due date · based on subtasks** is the latest child due date, including completed and rejected work. It propagates through multiple levels; if all child due dates are blank, it is unspecified.
+- Actual start is recorded when work is claimed, and actual end when it is completed or rejected. Releasing or returning to the queue resets the current cycle's actual times while retaining planned dates. Historical actual times on existing tasks appear when recorded.
+- Set the WBS **Scope** to **All tasks** for project totals, or select a parent to see progress for that subtree.
+- The assignee can save an in-progress leaf task's progress in 10% increments. Saving 100% completes it and records the actual end time. Releasing or returning it to the queue resets progress to 0%.
+- Parent progress is the **arithmetic mean of its direct children's progress**, excluding rejected children. If Design is 100% and Development is 40%, the parent is 70%, even if the groups contain different numbers of leaf tasks. Project progress averages top-level groups in the same way.
+- A parent automatically completes when all included children are complete. If all children are rejected, the parent is also shown as rejected.
 
-## 연간·다년 일정과 태스크 관계
+## Annual and multi-year schedules and task relationships
 
-WBS는 올해 1월부터 12월까지의 계획 일정을 기본으로 엽니다. **시작 월**과 **종료 월**을 입력하고 **기간 적용**을 누르면 여러 해를 같은 축에서 볼 수 있습니다. 긴 기간은 좌우로 스크롤합니다. 태스크 이름은 왼쪽에 고정됩니다. **올해**를 누르면 처음 범위로 돌아갑니다. 시작일이나 마감일 하나만 입력한 작업은 해당 날짜에 표시됩니다. 계획 일정과 실제 시각은 태스크 제목을 눌러 상세에서 확인합니다.
+WBS opens with January through December of the current year. Enter a **Start month** and **End month** and select **Apply dates** to view multiple years on one axis. Scroll horizontally for long periods; task names remain fixed on the left. Select **This year** to restore the initial range. A task with only a start or due date appears on that date. Select a title to see planned and actual dates in details.
 
-![그룹별 파스텔 색상과 일정 막대가 표시된 연간 WBS](images/user-guide/wbs.webp)
+![Annual WBS with pastel group colors and schedule bars](images/user-guide/en/wbs.webp)
 
-왼쪽에서 계층과 진행률을 보고 오른쪽 막대로 계획 기간을 비교하세요. 보고서에 넣을 때는 **색상 입히기**를 켠 뒤 **PNG 다운로드**를 누르세요.
+Compare hierarchy and progress on the left with planned periods on the right. For a report, enable **Apply colors** and select **Download PNG**.
 
-태스크 상세의 **태스크 관계**에서 현재 상위와 직접 하위 태스크를 확인하고, 하위 태스크 제목을 눌러 해당 상세를 열 수 있습니다. 새 상위를 선택하면 변경 사항이 저장됩니다. **없음**을 선택하면 최상위가 되며, 하위 작업도 함께 이동합니다. 마지막 하위 태스크가 이동하면 이전 상위는 다시 할 일 카드가 됩니다. 마지막으로 계산된 마감일이 남고, 이후에는 직접 수정할 수 있습니다. **연관 태스크**를 연결하면 양쪽 상세에서 상대 태스크를 열거나 연결을 해제할 수 있습니다. 연관은 참고용 양방향 연결이며 진행률은 상하위 구조로 계산합니다.
+In task details, **Task relationships** shows the current parent and direct children. Select a child title to open it. Selecting a new parent saves the change; choosing **None** moves the task and its subtree to the top level. When the last child moves away, its former parent becomes a To do card again. Its last calculated due date remains and can then be edited directly. Link a **Related task** to open or unlink it from either task's details. Related links are bidirectional references; progress is calculated from the parent-child hierarchy.
 
-## 순서, 태그, WBS 시간 단위
+## Ordering, tags, and WBS time scale
 
-트리와 WBS에서 같은 상위 태스크에 속한 행을 끌어 다른 행의 위쪽 또는 아래쪽에 놓으면 앞뒤 순서가 저장됩니다. 행에 키보드 초점을 두고 Alt와 위·아래 화살표를 함께 눌러도 이동합니다. 다른 상위로 옮길 때는 태스크 상세의 **태스크 관계**를 사용하세요.
+In the tree and WBS, drag a row above or below a sibling to save its order. With a row focused, Alt plus the up or down arrow also moves it. Use **Task relationships** in details to move it to another parent.
 
-소유자와 관리자는 **프로젝트 설정**에서 이름·설명·공개 범위를 저장하고 프로젝트 태그를 추가하거나 이름을 바꿀 수 있습니다. 태그를 삭제하면 기존 작업에서도 연결이 해제됩니다. 개발자는 태스크 상세에서 프로젝트 태그를 여러 개 선택할 수 있습니다. 새 태스크를 만들 때도 우선순위 아래에서 태그를 선택할 수 있습니다. 기능 탭 오른쪽의 태그 필터에서 여러 태그를 선택하면 하나라도 일치하는 작업을 찾습니다. 트리는 일치하는 작업의 상위 경로와 하위 작업도 보여줍니다. 완료·반려 항목은 해당 조회 옵션을 켜면 표시됩니다.
+Owners and administrators can save a project's name, description, and visibility, and add or rename project tags in **Project settings**. Deleting a tag also removes it from existing tasks. Developers can select multiple project tags in task details and when creating a task below priority. Select multiple tags in the filter to find tasks matching any of them. The tree also shows matching tasks' ancestor paths and children. Enable the relevant option to include done and rejected items.
 
-WBS의 **보기 방법**에서 연간은 선택한 시작 월부터 종료 월까지 연도·월 헤더와 태스크별 진행률을 표시합니다. 자동은 현재 표시 중인 행에서 가장 이른 일정부터 마지막 일정까지 날짜 축을 맞춥니다. 조회 범위나 그룹 접기를 바꾸면 범위도 바뀝니다. 시작일 또는 마감일만 있는 작업은 해당 날짜에 표시됩니다. 우측 상단 **색상 입히기**를 켜면 캘린더에서 그룹별로 파스텔 배경을 적용하며, 하위 행으로 갈수록 옅어집니다.
+In WBS **View mode**, Annual displays year and month headings and task progress for the selected months. Auto fits the date axis from the earliest to the latest schedule among visible rows; changing scope or collapsed groups changes the range. Tasks with just one date appear on that date. Enable **Apply colors** at the upper right for pastel group backgrounds, lighter at deeper levels.
 
-## 현황과 변경 이력
+## Status and change history
 
-홈은 마지막으로 열어 본 프로젝트부터 표시합니다. 카드의 최하위 태스크 수에는 종료된 작업도 포함됩니다. 프로젝트의 **요약** 탭에서 전체 진행률과 상태별 건수, 최상위 그룹의 진척, 담당자별 진행 중 작업, 마감 지연 및 7일 내 마감 일정을 함께 확인합니다. 그룹명이나 마감 목록의 제목을 누르면 상세가 열립니다. 요약과 전체 대시보드는 상위 태스크도 하위 작업에서 계산한 마감일을 기준으로 지연·임박 건수에 포함합니다. 하위 작업이 모두 완료 또는 반려되어 종료된 그룹은 마감 목록에서 빠집니다. 완료 추이는 이번 달을 포함한 최근 13개월 동안 완료된 서로 다른 태스크 수입니다. 같은 달에 두 번 완료한 작업은 한 번 집계합니다. 이후 삭제하거나 대기열로 복귀해도 이전 완료 기록은 보존됩니다.
+Home lists most recently opened projects first. Leaf-task counts on cards include closed tasks. The project's **Summary** tab shows overall progress, counts by status, top-level group progress, in-progress work by assignee, overdue tasks, and deadlines within seven days. Select a group name or deadline title to open details. Summary and the overall dashboard include parent tasks in overdue and upcoming counts using due dates calculated from children. Groups closed because all children are completed or rejected are omitted from deadline lists. The completion trend counts distinct tasks completed in each of the last 13 months, including this month. A task completed twice in one month counts once; previous completion records remain if it is later deleted or returned to the queue.
 
-![프로젝트 요약의 상태별 건수, 완료 추이, 그룹별 진행률 및 마감 목록](images/user-guide/summary.webp)
+![Project summary with status counts, completion trend, group progress, and deadlines](images/user-guide/en/summary.webp)
 
-지연된 작업을 점검하려면 마감 목록에서 제목을 누르세요. 같은 화면에서 그룹별 진척과 담당자별 작업을 함께 볼 수 있습니다.
+Select a deadline title to inspect overdue work. The same screen shows progress by group and work by assignee.
 
-왼쪽 **대시보드**는 홈과 같은 권한 범위의 프로젝트를 집계합니다. 상단에서 전체 작업 현황을 확인하고, 프로젝트별 표에서 소유자·멤버 수와 할 일·진행 중·완료 구성을 비교합니다. **먼저 확인할 마감 일정**에는 미종료 상위·최하위 태스크 중 마감일이 빠른 최대 5건이 표시됩니다. 전체 관리자는 모든 프로젝트를 볼 수 있습니다. 대시보드에서 지연된 작업이 있는 프로젝트는 비, 지연 없이 오늘부터 7일 뒤까지 마감 예정인 작업이 있는 프로젝트는 구름, 그 외는 맑음으로 표시됩니다.
+The **Dashboard** on the left aggregates projects in the same access scope as Home. Review overall work at the top and compare owners, member counts, and To do, In progress, and Done counts in the project table. **Deadlines to check first** shows up to five open parent or leaf tasks with the earliest deadlines. Global administrators can see every project. A project shows rain if it has overdue work, cloud if it has no overdue work but has a deadline from today through seven days ahead, and sun otherwise.
 
-![대시보드의 프로젝트별 작업 구성과 마감 일정](images/user-guide/dashboard.webp)
+![Dashboard project workload and deadlines](images/user-guide/en/dashboard.webp)
 
-상단에서 전체 미접수·진행 중·지연 건수를 보고 아래 표에서 어느 프로젝트의 작업인지 확인하세요.
+Review overall unclaimed, in-progress, and overdue counts at the top, then identify the projects in the table below.
 
-태스크 상세를 열면 최근 변경 10건이 표시됩니다. **전체 변경 이력 보기**로 전환해 이전 기록을 조회할 수 있습니다. 진행 중인 작업의 담당자는 상세 상단에서 진행률을 바꾸고, 프로젝트 소유자·관리자는 같은 위치에서 담당자를 변경할 수 있습니다. 선택하면 바로 저장됩니다. 작업 이름과 설명은 수정 후 입력란에서 벗어나면 저장됩니다. 댓글은 작성자가 수정하고 첨부파일은 올린 사람이 교체할 수 있습니다. 생성·삭제, 상태, 진행률, 담당자, 순서, 상하위 및 연관 관계, 일정, 태그, 댓글과 첨부 등록이 기록됩니다. 기존 데이터에서는 종료 시각이 남아 있는 완료 작업을 추이에 반영합니다. 댓글·첨부 배지는 현재 작업과 모든 하위 작업의 합계입니다.
+Task details show the latest 10 changes; select **Show full history** for older entries. An assignee can change progress on in-progress work at the top, and project owners and administrators can change its assignee there. Selections save immediately. Task name and description save when you leave the edited field. Comment authors can edit comments and uploaders can replace attachments. History records creation and deletion, status, progress, assignee, order, hierarchy and related links, schedule, tags, comments, and attachments. For existing data, completed tasks with an end time appear in the trend. Comment and attachment badges total the current task and all descendants.
 
-## 프로젝트를 넘나들며 작업하기
+## Working across projects
 
-- **대시보드 → 내 작업함**에서 본인에게 배정된 미완료 작업을 확인합니다. 마감일이 빠른 순이며 마감일이 없는 작업은 마지막에 표시됩니다. 제목을 누르면 해당 태스크 상세가 열립니다.
-- 태스크 상세의 우측 상단 링크 복사 아이콘으로 직접 열 수 있는 주소를 공유합니다. 받은 사람이 로그인하면 해당 계정의 프로젝트 접근 권한이 적용됩니다. 클립보드를 사용할 수 없는 환경에서는 표시된 주소를 직접 복사하세요.
-- **간트 차트 (WBS) → PNG 다운로드**로 현재 기간과 범위의 차트를 저장합니다. 펼친 행, 접힌 그룹, 적용한 색상이 반영됩니다. 매우 큰 이미지에 범위 축소 안내가 나오면 연도 또는 상위 태스크 범위를 줄여 주세요.
+- In **Dashboard → My tasks**, review your incomplete tasks in due-date order, with undated tasks last. Select a title to open details.
+- Use the copy-link icon at the upper right of task details to share a direct URL. The recipient's project permissions apply after sign-in. If the clipboard is unavailable, copy the displayed URL manually.
+- Use **Gantt chart (WBS) → Download PNG** to save the current period and scope, including expanded rows, collapsed groups, and colors. If prompted that the image is too large, narrow the years or parent-task scope.
 
-## 여러 프로젝트의 개발자별 작업 확인
+## Viewing developers' work across projects
 
-**대시보드 → 개발자별 작업 현황**에서 조회 권한이 있는 프로젝트의 개발자별 작업을 확인합니다. 참여 프로젝트 수는 조회 가능한 프로젝트의 멤버 배정 기준입니다. 처음 열면 모든 멤버의 카드가 함께 표시됩니다. 상단에는 조회 가능한 전체 개발자 수, 작업 중인 인원, 진행 중·지연 태스크 수가 집계됩니다. 각 카드에는 그 사람이 접수한 최하위 태스크가 프로젝트별로 표시됩니다. 마감일이 빠른 작업부터 진행률과 마감일을 확인하고, 제목을 눌러 상세를 엽니다. 개인 지연은 해당 작업 자체의 마감일 기준입니다. 소유자와 관리자도 멤버 목록에 포함됩니다.
+In **Dashboard → Developer workload**, review work by developer across accessible projects. Project counts are based on membership in visible projects. All member cards appear initially. Totals show visible developers, people working, and in-progress and overdue tasks. Each card lists the leaf tasks that person has claimed, grouped by project and ordered by due date. Select a title for details. Personal overdue counts use each task's own due date. Owners and administrators are included in the member list.
 
-![개발자별 작업 현황에서 두 프로젝트의 작업을 맡은 이민준의 카드](images/user-guide/developers.webp)
+![Developer work card with tasks in two projects](images/user-guide/en/developers.webp)
 
-한 사람이 여러 프로젝트에 참여하면 그 사람의 카드에 작업이 프로젝트별로 표시됩니다. 예시에서 이민준은 고객 포털 개선과 정산 서비스의 작업을 맡고 있습니다.
+When a person participates in multiple projects, their card groups work by project.
 
-프로젝트별 현황의 작업 구성 막대는 조회 가능한 프로젝트 중 가장 큰 작업량을 기준으로 표시합니다. 마감 지연순, 전체 작업량순, 진행 중 많은 순으로 정렬할 수 있습니다. 개발자 카드에서는 같은 눈금으로 진행 중 작업 수를 비교하며, 지연된 작업 수는 카드 상단에 따로 표시됩니다. 프로젝트 요약의 완료 추이에는 이번 달과 지난달의 완료 건수가 함께 표시됩니다. WBS의 조회 기간에 오늘이 포함되면 일정표와 다운로드한 PNG에 오늘 기준선이 나타납니다.
+Project workload bars are scaled to the largest workload among visible projects. Sort by overdue count, total workload, or in-progress count. Developer cards use the same scale for in-progress counts and separately show overdue counts. The project summary compares completion counts for this month and last month. When today falls within the WBS range, a today line appears in the chart and downloaded PNG.
 
-## 프로젝트 권한과 멤버 배정
+## Project permissions and membership
 
-![프로젝트 설정의 멤버 및 권한 탭](images/user-guide/members.webp)
+![Members and permissions tab in project settings](images/user-guide/en/members.webp)
 
-위쪽에서 가입한 계정의 이메일과 역할을 지정하세요. 기존 멤버의 역할 변경과 배정 해제는 해당 행 오른쪽에 있습니다.
+Enter a registered account's email and role at the top. Change a member's role or remove them using controls on the right of their row.
 
-| 권한 | 할 수 있는 일 |
+| Role | Capabilities |
 | --- | --- |
-| 전체 관리자 | 홈의 **전역 권한 관리**에서 가입 계정에 프로젝트 생성 권한 또는 전체 관리자 권한을 부여하거나 해제합니다. 전체 관리자는 여러 명을 지정할 수 있으며 마지막 한 명은 유지합니다. 모든 프로젝트의 설정과 멤버를 관리할 수 있습니다. |
-| 프로젝트 생성 권한 보유자 | 홈에서 새 프로젝트를 만들고 해당 프로젝트의 소유자이자 관리자가 됩니다. 다른 비공개 프로젝트에는 별도로 배정받아야 합니다. |
-| 프로젝트 관리자 | 해당 프로젝트의 **프로젝트 설정**에서 공개 범위를 변경하고, 가입한 계정의 이메일로 개발자 또는 관리자를 배정합니다. 다시 배정하면 역할이 갱신됩니다. |
-| 프로젝트 개발자 | 배정된 프로젝트에서 태스크 등록, 일정 편집, 작업 접수, 반납, 완료, 반려 및 대기열 복귀를 수행합니다. |
-| 로그인한 일반 사용자 | **공개 접수** 프로젝트에서는 조회, 최상위 할 일 등록, 댓글, 첨부가 가능합니다. **승인 멤버 전용** 프로젝트는 관리자가 먼저 계정을 배정해야 홈에 표시됩니다. |
+| Global administrator | Grant or revoke project creation and global administrator permissions under **Global permissions** on Home. Multiple global administrators are allowed, but the last one must remain. Manage settings and members of all projects. |
+| Project creator | Create a project on Home and become its owner and administrator. Separate membership is required for other private projects. |
+| Project administrator | Change visibility and assign registered accounts as developers or administrators by email in **Project settings**. Reassigning updates the role. |
+| Project developer | Create tasks, edit schedules, claim, release, complete, reject, and return work to the queue in assigned projects. |
+| Signed-in user | In an **Public intake** project, view work, create top-level To do tasks, comment, and attach files. An **Approved members only** project appears on Home only after an administrator assigns the account. |
 
-새 프로젝트의 기본 공개 범위는 **승인 멤버 전용**입니다. 공개 접수를 선택하면 프로젝트의 기존 작업과 첨부파일도 로그인 사용자에게 공개됩니다. 멤버의 배정을 해제하려면 그 사람이 진행 중인 작업부터 완료하거나 반납합니다. 소유자는 해당 프로젝트의 관리자 권한을 유지합니다.
+New projects default to **Approved members only**. Open intake also exposes existing work and attachments to signed-in users. Before removing a member, complete or release their in-progress work. The owner retains administrator permissions in the project.
 
-## 담당자, 권한, 개인 일정
+## Assignees, permissions, and availability
 
-프로젝트 관리자는 진행 중인 최하위 태스크의 담당자를 프로젝트 멤버 중에서 변경할 수 있습니다. 완료·반려된 최하위 태스크에만 삭제 버튼이 표시됩니다. **프로젝트 설정**에서 개발자와 관리자 역할을 변경할 수 있습니다. 소유자 또는 전체 관리자가 소유권을 기존 멤버에게 이전하면 새 소유자는 관리자 역할을 갖습니다.
+Project administrators can change the assignee of an in-progress leaf task to another project member. Delete is available only on completed or rejected leaf tasks. Developer and administrator roles can be changed in **Project settings**. When an owner or global administrator transfers ownership to an existing member, the new owner receives the administrator role.
 
-날짜별 개인 근무 가능률은 `PUT /api/availability/me`로 설정합니다. 기본값은 평일 100%, 주말 0%이며, 저장한 값은 근무표를 활성화한 프로젝트의 **근무표**에 반영됩니다.
+Set personal daily availability through `PUT /api/availability/me`. The default is 100% on weekdays and 0% on weekends. Saved values appear in the **Work schedule** of projects where it is enabled.
 
-## 근무표
+## Work schedule
 
-프로젝트 설정의 **기능관리**에서 **근무표 활성화**를 선택하고 저장하면 프로젝트의 마지막에 **근무표** 탭이 나타납니다. 처음에는 조회 모드로 이번 달과 다음 달을 한 표에 가로로 이어 표시하며 어느 쪽의 화살표를 눌러도 두 달이 함께 한 달씩 이동합니다. 오늘 열은 굵은 글씨와 빨간 테두리로 구분합니다.
+Enable **Work schedule** under **Features** in project settings and save to add the tab at the end of the project tabs. Initially, view mode displays this month and next month side by side. Either arrow moves both months by one month. Today has bold text and a red border.
 
-![두 달을 가로로 이어 표시한 근무표 조회 모드](images/user-guide/roster.webp)
+![Roster view displaying two months side by side](images/user-guide/en/roster.webp)
 
-사람별 행을 가로로 읽으세요. 예를 들어 11월·12월을 보는 중에 다음 달 화살표를 누르면 12월·다음 해 1월이 표시됩니다.
+Read across a person's row. For example, moving forward from November and December displays December and January of the next year.
 
-입력 모드에서 날짜를 클릭하면 해당 날짜의 활성·비활성이 전환됩니다. 같은 사람의 날짜 범위를 드래그하면 범위 안의 각 날짜가 한 번씩 반전되어 저장됩니다. 프로젝트 관리자와 소유자는 멤버 전체, 개발자는 자신의 일정을 편집합니다. 일정은 사용자와 날짜별로 저장되므로 다른 프로젝트에서도 같은 멤버의 일정이 반영됩니다. 기능을 끄면 해당 프로젝트의 탭이 숨겨지고 개인 일정은 보존됩니다.
+In edit mode, click a date to toggle it active or inactive. Drag across one person's dates to invert and save each date in the range. Project administrators and owners can edit all members; developers can edit their own schedule. Schedules are stored by user and date, so the same member's schedule appears in other projects. Disabling the feature hides the tab in that project but preserves schedules.
 
-근무표에서 기존 근무 가능률이 0%인 날은 비활성(–), 0%보다 큰 날은 활성(●)으로 표시합니다.
+Days with existing availability of 0% appear inactive (–); days above 0% appear active (●).
 
-![입력 모드의 월별 날짜 격자와 아래쪽 사용자별 일정 관리](images/user-guide/roster-edit.webp)
+![Monthly date grid and per-user schedule management in edit mode](images/user-guide/en/roster-edit.webp)
 
-일정을 바꾸려면 같은 사람의 행을 따라 드래그하세요. 선택한 날짜들의 근무 여부가 각각 반전됩니다.
+Drag along one person's row to invert the work status of each selected date.
 
-멤버 이름 오른쪽 **초기화** 열의 회전 화살표 아이콘을 누르고 이름과 월을 확인하면 그 사람의 해당 월 일정이 평일 활성·주말 비활성으로 돌아갑니다. 초기화 결과는 그 사람이 참여하는 다른 프로젝트에서도 동일합니다.
+Select the circular arrow in the **Reset** column next to a member and confirm the name and month to restore that month to active weekdays and inactive weekends. The reset also applies in the person's other projects.
 
-입력 모드에서 표 아래 **사용자별 일정 관리**를 켜거나 끕니다. 설정은 해당 사용자가 참여하는 모든 프로젝트에서 공유됩니다. 제외된 사용자는 조회·입력 표에서 모두 숨겨지며 하단 설정에서 다시 포함할 수 있습니다. 이전 일정은 보존됩니다. 프로젝트 관리자와 소유자는 해당 프로젝트의 멤버를, 개발자는 본인을 설정할 수 있습니다.
+In edit mode, toggle **Schedule members** below the table. This setting is shared across projects the user participates in. Excluded users are hidden from both view and edit tables and can be included again below; their previous schedules are preserved. Administrators and owners can configure project members, while developers can configure themselves.
 
-## AI 에이전트
+## AI agent
 
-홈 또는 프로젝트 화면 오른쪽 상단의 **AI 에이전트**에서 “올해 마감할 작업을 담당자별로 정리해 줘” 또는 “고객 인터뷰 할 일을 등록해 줘”처럼 요청하세요. 홈에서는 접근 가능한 프로젝트를 대상으로 하고, 프로젝트 화면에서는 현재 프로젝트를 대상으로 합니다. 변경 제안에서 대상과 입력값을 검토한 후 **적용**을 누르세요. 파일 업로드는 파일을 직접 선택하고 토큰은 기존 토큰 관리 화면에서 발급합니다. 오른쪽 패널을 열어 둔 채 칸반과 WBS를 오갈 수 있습니다. 같은 프로젝트에서 패널을 닫았다 열면 대화와 입력 중인 내용이 유지됩니다. 프로젝트를 바꾸거나 새로고침하면 새 대화가 시작됩니다.
+Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. Closing and reopening the panel in the same project preserves the conversation and draft; changing projects or refreshing starts a new conversation.
 
-![칸반 오른쪽에 열린 AI 패널과 하단 메시지 입력란](images/user-guide/agent.webp)
+![AI panel open beside Kanban with a message field at the bottom](images/user-guide/en/agent.webp)
 
-관리자가 LLM 연결을 설정하면 오른쪽 하단 입력란에서 “마감이 지난 작업을 정리해 줘”처럼 요청할 수 있습니다.
+Once an administrator configures the LLM connection, use the lower-right input to ask, for example, “Summarize overdue tasks.”
 
-에이전트는 필요한 정보를 도구로 조회하고, 선택이 더 필요하면 대화 중에 질문합니다. 제시된 선택지를 누르거나 아래 입력란에 직접 답하세요. Enter로 전송하고 Shift+Enter로 줄을 바꿉니다. **사용한 도구**를 펼치면 실제 호출 결과를 확인할 수 있습니다. **변경 자동 적용**을 켜면 요청한 업무 변경을 현재 계정의 권한으로 실행하고 화면에 반영합니다.
+The agent looks up information using tools and asks follow-up questions when needed. Select an offered choice or type an answer. Enter sends; Shift+Enter inserts a line break. Expand **Tools used** to inspect actual results. Enable **Apply changes automatically** to execute requested work changes with the current account's permissions and reflect them on screen.
 
-## 외부 도구와 에이전트 연결
+## Connecting external tools and agents
 
-왼쪽 아래 **API 토큰**에서 토큰을 발급해 외부 도구에 연결할 수 있습니다. 토큰은 발급 직후 복사해 비밀 저장소에 보관하세요. 90일 동안 유효하며 재발급하거나 폐기하면 기존 토큰은 즉시 무효화됩니다. 토큰으로 실행하는 작업에도 계정의 현재 권한이 적용됩니다.
+Issue a token under **API tokens** at the lower left to connect external tools. Copy it immediately and store it in a secret store. It is valid for 90 days; reissuing or revoking it immediately invalidates the old token. Operations using the token remain subject to the account's current permissions.
 
-![API 토큰 창의 MCP 서버 주소와 Codex 설정 복사 버튼](images/user-guide/connect.webp)
+![API token dialog showing the MCP server address and copy Codex configuration button](images/user-guide/en/connect.webp)
 
-**MCP 서버 주소**에는 현재 브라우저로 접속한 서비스 주소가 반영됩니다. 외부 에이전트에서 접근 가능한 배포 주소로 접속한 뒤 설정을 복사하세요.
+The **MCP server URL** reflects the service address in the current browser. Open Taskline at a deployment address accessible to the external agent before copying the configuration.
 
-REST API, MCP 및 Codex 연결 방법은 [외부 연동 가이드](integrations.md)를 참고하세요.
+For REST API, MCP, and Codex connection instructions, see the [integrations guide](integrations.md).

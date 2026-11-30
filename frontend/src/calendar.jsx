@@ -1,3 +1,4 @@
+import { t, monthLabel } from './i18n.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { downloadWbsPng } from './wbs-png'
 import { orderProps } from './insights'
@@ -30,11 +31,11 @@ function rowColors(depth, hue) {
 function CalendarBar({ task, start, end, position, open }) {
   const last = task.due_date || task.planned_start
   const first = task.planned_start && task.planned_start <= last ? task.planned_start : last
-  if (!first) return <small className="cal-note">일정 미정</small>
+  if (!first) return <small className="cal-note">{t("Unscheduled")}</small>
   const left = Math.max(start, position(first))
   const right = Math.min(end, position(last, true))
-  if (left >= right) return <small className="cal-note">조회 기간 밖</small>
-  const label = [task.planned_start && '시작 ' + task.planned_start, task.due_date && '마감 ' + task.due_date].filter(Boolean).join(' · ')
+  if (left >= right) return <small className="cal-note">{t("Outside the selected period")}</small>
+  const label = [task.planned_start && t("Start ") + task.planned_start, task.due_date && t("Due ") + task.due_date].filter(Boolean).join(' · ')
   return <button className={'cal-bar ' + task.status} aria-label={task.title + ' · ' + label} title={label} onClick={open}
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
@@ -92,21 +93,21 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
     } catch (error) { setExportError(error.message) }
     finally { setExporting(false) }
   }
-  return <section className="wbs-calendar" aria-label="WBS 일정 캘린더">
+  return <section className="wbs-calendar" aria-label={t("WBS calendar")}>
     <div className="calendar-controls"><div className="calendar-period">
-    <label>보기 방법 <select aria-label="보기 방법" value={scale} onChange={e=>setScale(e.target.value)}><option value="year">연간</option><option value="auto">자동</option></select></label>
-    {scale==='auto' && <span>{auto ? dates[0]+' ~ '+dates.at(-1) : '표시할 일정이 없습니다.'}</span>}
+    <label>{t("View ")}<select aria-label={t("View")} value={scale} onChange={e=>setScale(e.target.value)}><option value="year">{t("Annual")}</option><option value="auto">{t("Auto")}</option></select></label>
+    {scale==='auto' && <span>{auto ? dates[0]+' ~ '+dates.at(-1) : t("No scheduled tasks.")}</span>}
     {scale==='year' &&
     <form className="calendar-toolbar" onSubmit={e => { e.preventDefault(); apply(...draft) }}>
-      <input aria-label="시작 월" type="month" required min="0001-01" max="9999-12" value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} />
-      <span aria-hidden="true">–</span><input aria-label="종료 월" type="month" required min={draft[0]} max="9999-12" value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} />
-      <button className="button secondary">기간 적용</button>
-      <button type="button" className="date-link" onClick={() => apply(...currentRange(thisYear))}>올해</button>
-    </form>}</div>{options}<button className="button secondary" disabled={exporting || !rows.length} onClick={exportPng}>PNG 다운로드</button></div>
+      <input aria-label={t("Start month")} type="month" required min="0001-01" max="9999-12" value={draft[0]} onChange={e => setDraft([e.target.value, draft[1]])} />
+      <span aria-hidden="true">–</span><input aria-label={t("End month")} type="month" required min={draft[0]} max="9999-12" value={draft[1]} onChange={e => setDraft([draft[0], e.target.value])} />
+      <button className="button secondary">{t("Apply dates")}</button>
+      <button type="button" className="date-link" onClick={() => apply(...currentRange(thisYear))}>{t("This year")}</button>
+    </form>}</div>{options}<button className="button secondary" disabled={exporting || !rows.length} onClick={exportPng}>{t("Download PNG")}</button></div>
     {exportError && <p role="alert">{exportError}</p>}
-    <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label="일정표" tabIndex={0}>
+    <div ref={scroll} onScroll={measure} className="calendar-scroll" role="region" aria-label={t("Schedule", "일정표", "日程表")} tabIndex={0}>
       <div className="calendar-content" style={{ '--today':todayRatio==null?undefined:todayRatio*100+'%', '--years': auto?1:(monthEnd-monthStart)/12, '--divisions':auto?Math.min(5,end-start):monthEnd-monthStart }}>
-        <div className="cal-row"><strong className="cal-label cal-head">태스크</strong>
+        <div className="cal-row"><strong className="cal-label cal-head">{t("Task")}</strong>
           <div className="cal-years">{auto ? <div className="auto-ticks" style={{gridTemplateColumns:'repeat('+Math.min(5,end-start)+',1fr)'}}>
             {Array.from({length:Math.min(5,end-start)},(_,i)=><span key={i}>{new Date((start+Math.floor(i*(end-start)/Math.min(5,end-start)))*86400000).toISOString().slice(0,10)}</span>)}
           </div> : years.map(year => {
@@ -114,24 +115,24 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
             const until = Math.min(monthEnd,(year+1)*12)
             const count = until-from
             return <div key={year} className="cal-year-group" style={{left:(from-monthStart)/(monthEnd-monthStart)*100+'%',width:count/(monthEnd-monthStart)*100+'%'}}>
-              <strong>{year}년</strong><div className="cal-months" style={{gridTemplateColumns:'repeat('+count+',1fr)'}}>
-                {Array.from({length:count},(_,i)=><span key={i}>{from%12+i+1}월</span>)}
+              <strong>{year}{t('', '년', '年')}</strong><div className="cal-months" style={{gridTemplateColumns:'repeat('+count+',1fr)'}}>
+                {Array.from({length:count},(_,i)=><span key={i}>{monthLabel(from%12+i+1)}</span>)}
               </div>
             </div>
-          })}{todayRatio!=null && <span className="calendar-today-label" title={today}>오늘</span>}</div>
+          })}{todayRatio!=null && <span className="calendar-today-label" title={today}>{t("Today")}</span>}</div>
         </div>
-        {!rows.length && <p className="muted calendar-empty">표시할 태스크가 없습니다. 조회 범위나 완료·반려 포함 설정을 확인하세요.</p>}
+        {!rows.length && <p className="muted calendar-empty">{t("No tasks to display. Check the scope or include completed and rejected tasks.")}</p>}
         {rows.map(task => {
           const position = info.positions.get(task.id)
           return <div className="cal-row" key={task.id} data-overdue={task.overdue} {...orderProps(task,rows,move)} style={rowColors(position.depth,groupHues?.get(position.root))}>
             <div className="cal-label" style={{ paddingLeft: 'min(' + (.55 + position.depth * 1.15) + 'rem, 65%)' }}>
               {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
-              {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
+              {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? t(" · expand") : t(" · collapse"))} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
-              <button className="cal-title" title={task.title + ' · ' + (task.overdue ? '마감 지연 · ' : '') + task.progress + '%'} onClick={() => openTask(task.id)}>
-                <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label="마감 지연" />}{task.title}
-              </button><span className="cal-percent" aria-label="진행률">{Math.round(task.progress)}%</span>
+              <button className="cal-title" title={task.title + ' · ' + (task.overdue ? t("Overdue · ", "마감 지연 · ", "期限超過 · ") : '') + task.progress + '%'} onClick={() => openTask(task.id)}>
+                <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label={t("Overdue", "마감 지연", "期限超過")} />}{task.title}
+              </button><span className="cal-percent" aria-label={t("Progress")}>{Math.round(task.progress)}%</span>
             </div>
             <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>

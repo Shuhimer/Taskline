@@ -1,0 +1,93 @@
+# インストールと実行
+
+[English](install.md) | [한국어](install.ko.md)
+
+Taskline は React フロントエンド、FastAPI サーバー、PostgreSQL で構成されます。特に指定がなければ、以下のコマンドはリポジトリのルートで実行します。機能と操作は[ユーザーガイド](user-guide.ja.md)を参照してください。
+
+初めてインストールする場合はソースを取得します。
+
+```sh
+git clone https://github.com/Shuhimer/taskline.git
+cd taskline
+```
+
+## Docker Compose で実行
+
+Docker と Docker Compose が必要です。設定を変更する場合はサンプルをコピーして `.env` を編集します。
+
+```sh
+cp .env.example .env
+docker compose up --build -d
+```
+
+`.env` がなければ Compose の既定値を使用します。データベースの準備後に API と Web が順に起動します。[http://localhost:8080](http://localhost:8080) を開いてください。起動時に API がデータベースのスキーマを作成または更新します。
+
+外部エージェントが利用する場合は、エージェントからアクセスできるドメインのルートに Web アプリを配置し、同じドメインの `/api/` リクエストを API に転送してください。標準の Compose の Nginx 設定はこのパスを処理します。接続ガイドはブラウザーのアドレスを使用します。
+
+### 設定
+
+| 変数 | 既定値 | 説明 |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | `taskline_dev` | Compose PostgreSQL のパスワード |
+| `BIND_ADDRESS` | `127.0.0.1` | Web サービスが待ち受けるホストアドレス |
+| `PORT` | `8080` | Web サービスのホストポート |
+| `SIGNUP_CODE` | 空 | 設定すると登録に必要なチームコード |
+| `COOKIE_SECURE` | `false` | `true` の場合、セッション Cookie を HTTPS のみで送信 |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI 互換 API のルート |
+| `OPENAI_MODEL` | 空 | モデル ID。空の場合 AI 機能は無効 |
+| `OPENAI_API_KEY` | 空 | プロバイダーの API キー。不要なサーバーでは空にできる |
+
+共有サーバーでは HTTPS、強力な `POSTGRES_PASSWORD`、`SIGNUP_CODE`、`COOKIE_SECURE=true` を設定してください。外部接続が必要な場合は `BIND_ADDRESS` も環境に合わせて変更します。AI モデルは Chat Completions の function calling に対応する必要があり、質問と取得された業務データは設定したプロバイダーに送信されます。設定変更後は `docker compose up -d` でコンテナを再作成します。既存 DB ボリュームのパスワードは `.env` の変更だけでは更新されないため、DB アカウントのパスワードも別途変更してください。
+
+## コンテナを使わないローカル開発
+
+基準環境は PostgreSQL 16、Python 3.12、Node.js 22 で、以下は Bash のコマンドです。PostgreSQL 管理者権限でロールと DB を一度作成し、プロンプトでパスワードを入力します。
+
+```sh
+createuser --pwprompt taskline
+createdb --owner=taskline taskline
+```
+
+最初のターミナルで API を起動します。DB 接続情報と任意の設定は API プロセスの環境変数として渡します。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=taskline PGUSER=taskline
+read -rsp "PostgreSQL password: " PGPASSWORD
+export PGPASSWORD
+printf '\n'
+.venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1 --port 18081
+```
+
+別のターミナルでフロントエンドを起動します。`API_TARGET` は Vite が `/api` リクエストを転送する API アドレスです。
+
+```sh
+cd frontend
+npm ci
+API_TARGET=http://127.0.0.1:18081 npm run dev -- --host 127.0.0.1 --port 5173
+```
+
+[http://127.0.0.1:5173](http://127.0.0.1:5173) を開きます。ポートが使用中の場合は Vite が表示したアドレスを使ってください。ローカル API にも `SIGNUP_CODE`、`COOKIE_SECURE`、`OPENAI_BASE_URL`、`OPENAI_MODEL`、`OPENAI_API_KEY` を環境変数として設定できます。`COOKIE_SECURE=true` は HTTPS 接続で使用します。
+
+## 最初の管理者を指定
+
+まず Web 画面でアカウントを登録し、運用者が信頼できるアカウントのメールアドレスを指定します。
+
+```sh
+docker compose exec api python grant_admin.py admin@example.com
+```
+
+コンテナを使わない場合は、API と同じ PostgreSQL 環境変数を設定したターミナルから次を実行します。
+
+```sh
+.venv/bin/python backend/grant_admin.py admin@example.com
+```
+
+メールアドレスを登録済みアカウントのものに置き換えます。そのアカウントで画面を更新するとプロジェクトを作成でき、ホームのグローバル権限管理から他のアカウントに作成権限を付与できます。
+
+## 動作確認と終了
+
+Compose では `docker compose ps` でサービスの状態を確認し、[ヘルスチェック](http://localhost:8080/api/health)が `{"status":"ok"}` を返すことを確認します。ログは `docker compose logs api` で確認できます。ローカル開発のヘルスチェックは [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health) です。API ドキュメントは各アドレスの `/api/docs` で参照できます。
+
+Compose サービスは `docker compose down` で停止します。PostgreSQL のデータと添付ファイルは名前付きボリューム `taskline-data` に残り、次回も使用できます。`docker compose down -v` はボリュームとデータを削除します。ローカル開発サーバーは各ターミナルで Ctrl+C を押して停止し、データはローカル PostgreSQL に残ります。

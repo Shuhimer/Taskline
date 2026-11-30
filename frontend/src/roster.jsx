@@ -1,8 +1,9 @@
+import { t, locale, isKorean } from './i18n.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { api } from './api'
 
-const weekday = '일월화수목금토'
+const weekday = new Intl.DateTimeFormat(locale, {weekday: isKorean ? 'narrow' : 'short'})
 const iso = date => date.toLocaleDateString('sv-SE')
 const monthAt = offset => {
   const now = new Date()
@@ -14,7 +15,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     const month = monthAt(offset + index)
     const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
     const days = Array.from({length:count}, (_,i) => new Date(month.getFullYear(), month.getMonth(), i+1))
-    return {days, title:month.toLocaleDateString('ko-KR', {year:'numeric', month:'long'})}
+    return {days, title:month.toLocaleDateString(locale, {year:'numeric', month:'long'})}
   })
   const monthKeys = groups.map(group=>iso(group.days[0])).join(',')
   const days = groups.flatMap(group=>group.days)
@@ -64,12 +65,12 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
         for(const row of changed) next.set(memberId+'/'+row.day,row.capacity)
         return next
       })
-      notify(start+(start===end?'':' ~ '+end)+' 일정을 저장했습니다.')
+      notify(start+(start===end?'':' ~ '+end)+t(' schedule saved.'))
     })
   }
   function resetMonth(member) {
     const title = groups[0].title
-    if (!window.confirm(member.name+'님의 '+title+' 근무표를 평일 활성·주말 비활성으로 초기화할까요? 모든 참여 프로젝트에 반영됩니다.')) return
+    if (!window.confirm(t(`Reset ${member.name}’s schedule for ${title} to active weekdays and inactive weekends across all their projects?`, `${member.name}님의 ${title} 근무표를 평일 활성·주말 비활성으로 초기화할까요? 모든 참여 프로젝트에 반영됩니다.`, `${member.name}さんの${title}の勤務表を平日勤務・週末休みに戻しますか？参加するすべてのプロジェクトに反映されます。`))) return
     return save(async () => {
       await api(path+'/roster/members/'+member.id+'/month?month='+monthKeys,{method:'DELETE'})
       setSaved(previous => {
@@ -77,7 +78,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
         for (const day of days) next.delete(member.id+'/'+iso(day))
         return next
       })
-      notify(member.name+'님의 '+title+' 근무표를 초기화했습니다.')
+      notify(t(`Reset ${member.name}’s schedule for ${title}.`, `${member.name}님의 ${title} 근무표를 초기화했습니다.`, `${member.name}さんの${title}の勤務表をリセットしました。`))
     })
   }
   const [selectionStart, selectionEnd] = selection ? [selection.from,selection.to].sort() : []
@@ -85,29 +86,29 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     const day=date.getDay()
     return {'data-weekend':day===6?'sat':day===0?'sun':undefined,'data-today':iso(date)===today || undefined}
   }
-  return <section className="roster-month" aria-label="월별 근무표">
-    {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>다시 조회</button></p>}
+  return <section className="roster-month" aria-label={t("Monthly work schedule")}>
+    {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>{t("Retry", "다시 조회", "再読み込み")}</button></p>}
     {saved ? <div className="roster-scroll"><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
       <colgroup><col className="roster-name-col"/>{editable && <col className="roster-reset-col"/>}</colgroup>
       {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
-      <thead><tr><th scope="col" rowSpan={2}>멤버</th>
-        {editable && <th scope="col" rowSpan={2} className="roster-reset">초기화</th>}
+      <thead><tr><th scope="col" rowSpan={2}>{t("Member")}</th>
+        {editable && <th scope="col" rowSpan={2} className="roster-reset">{t("Reset")}</th>}
         {groups.map(({title,days},index)=><th key={index} colSpan={days.length} scope="colgroup">
-          <div className="roster-month-nav"><button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
-            <h3>{title}</h3><button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
+          <div className="roster-month-nav"><button className="icon-button" aria-label={title+t(" · previous month")} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
+            <h3>{title}</h3><button className="icon-button" aria-label={title+t(" · next month")} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
-        {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
+        {date.getDate()}<small>{weekday.format(date)}</small></th>)}</tr></thead>
       <tbody>{members.map(member=><tr key={member.id}><th scope="row">
-          <div className="roster-member"><span title={member.name}>{member.name}</span><small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small></div>
+          <div className="roster-member"><span title={member.name}>{member.name}</span><small>{member.id===project.owner_id?t("Owner", "소유자", "所有者"):member.role==='admin'?t("Admin"):t("Developer")}</small></div>
         </th>
         {editable && <td className="roster-reset">{(project.role==='admin' || user.id===member.id) &&
-          <button type="button" className="icon-button" disabled={busy} title={member.name+' '+groups[0].title+' 일정 초기화'}
-            aria-label={member.name+' '+groups[0].title+' 일정 초기화'} onClick={()=>resetMonth(member)}><RotateCcw size={15} aria-hidden="true"/></button>}
+          <button type="button" className="icon-button" disabled={busy} title={member.name+' '+groups[0].title+t(" · reset schedule")}
+            aria-label={member.name+' '+groups[0].title+t(" · reset schedule")} onClick={()=>resetMonth(member)}><RotateCcw size={15} aria-hidden="true"/></button>}
         </td>}
         {days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
-          const text=value>0?'활성':'비활성'
+          const text=value>0?t("Active"):t("Inactive")
           const mark=value>0?'●':'–'
           const label=member.name+' '+day+' '+text
           const edit=editable && (project.role==='admin' || user.id===member.id)
@@ -121,7 +122,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
               {mark}</button> : <span title={label} aria-label={label}>{mark}</span>}
           </td>
         })}</tr>)}</tbody>
-    </table></div> : !error && <p role="status">근무표를 불러오는 중입니다.</p>}
+    </table></div> : !error && <p role="status">{t("Loading work schedule…")}</p>}
   </section>
 }
 
@@ -144,16 +145,16 @@ export function Roster({path,members,project,user,refresh}) {
   }
   const props={path,members:managed,project,user,notify:setNotice}
   return <div className="roster">
-    <header className="roster-heading"><div><h2>근무표</h2><p>관리 대상 {managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.</p></div>
-      <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>조회 모드</button>
-      {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
+    <header className="roster-heading"><div><h2>{t("Work schedule")}</h2><p>{t(`Scheduled members: ${managed.length}. Each person’s settings and workdays apply across all their projects.`, `관리 대상 ${managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.`, `対象メンバー：${managed.length}名。勤務予定と対象者の設定は、その人が参加するすべてのプロジェクトに適用されます。`)}</p></div>
+      <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>{t("View mode")}</button>
+      {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>{t("Edit mode")}</button>}</div></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {managed.length ? <><small className="roster-key">● 활성　– 비활성{edit && '　·　날짜를 클릭하거나 범위를 드래그하면 각 날짜의 상태가 반전됩니다.'}</small>
+    {managed.length ? <><small className="roster-key">{t("● Active　– Inactive")}{edit && t("　·　Click a day or drag across dates to toggle each day.")}</small>
     <MonthGrid key={path+'/'+edit+'/'+left+'/'+managed.map(m=>m.id).join(',')}
       offset={left} navigate={value=>{setLeft(value);setNotice('')}}
-      editable={edit} {...props}/></> : <p>이 프로젝트의 일정 관리 대상이 없습니다.</p>}
-    {edit && <fieldset className="roster-person-settings"><legend>사용자별 일정 관리</legend>
-      {members.map(member=><label key={member.id}><input type="checkbox" aria-label={member.name+' 일정 관리'}
+      editable={edit} {...props}/></> : <p>{t("No members are included in this schedule.")}</p>}
+    {edit && <fieldset className="roster-person-settings"><legend>{t("Schedule members")}</legend>
+      {members.map(member=><label key={member.id}><input type="checkbox" aria-label={member.name+t(" · include in schedule")}
         checked={savingMember?.id===member.id?savingMember.managed:member.roster_managed}
         disabled={!!savingMember || (project.role!=='admin' && member.id!==user.id)}
         onChange={()=>toggleMember(member)}/>{member.name}</label>)}

@@ -1,64 +1,66 @@
-# 설치와 실행
+# Installation and setup
 
-Taskline은 React 화면, FastAPI 서버, PostgreSQL로 구성됩니다. 아래 명령은 별도 표시가 없으면 저장소 루트에서 실행합니다. 기능과 사용 절차는 [사용자 가이드](user-guide.md)를 참고하세요.
+[한국어](install.ko.md) | [日本語](install.ja.md)
 
-처음 설치한다면 다음 명령으로 소스를 받습니다.
+Taskline consists of a React frontend, FastAPI server, and PostgreSQL. Run the commands below from the repository root unless otherwise noted. See the [user guide](user-guide.md) for features and workflows.
+
+To get the source for a first installation:
 
 ```sh
 git clone https://github.com/Shuhimer/taskline.git
 cd taskline
 ```
 
-## Docker Compose로 실행
+## Run with Docker Compose
 
-Docker와 Docker Compose가 필요합니다. 설정을 변경하려면 예제 파일을 복사하고 `.env`를 편집합니다.
+Install Docker and Docker Compose. To customize settings, copy the example file and edit `.env`:
 
 ```sh
 cp .env.example .env
 docker compose up --build -d
 ```
 
-`.env` 없이 실행하면 Compose의 기본값을 사용합니다. DB가 준비된 후 API와 웹이 순서대로 시작됩니다. 기본 주소는 [http://localhost:8080](http://localhost:8080)입니다. 최초 실행 시 API가 데이터베이스 스키마를 생성하고 기존 스키마를 갱신합니다.
+Without `.env`, Compose uses its defaults. The API and web start in order after the database is ready. Open [http://localhost:8080](http://localhost:8080). On startup, the API creates or updates the database schema.
 
-외부 에이전트가 접근할 도메인의 루트에 웹을 배포하고 `/api/` 요청도 같은 도메인에서 API로 전달하세요. 기본 Compose의 Nginx가 이 경로를 처리합니다. 연결 가이드에는 브라우저로 접속한 주소가 사용됩니다.
+For external agents, deploy the web app at the root of a domain they can reach and forward `/api/` requests to the API on that same domain. The default Compose Nginx configuration handles this path. The connection guide uses the address in the browser.
 
-### 설정
+### Configuration
 
-| 변수 | 기본값 | 설명 |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `POSTGRES_PASSWORD` | `taskline_dev` | Compose PostgreSQL 비밀번호 |
-| `BIND_ADDRESS` | `127.0.0.1` | 웹 서비스가 수신할 호스트 주소 |
-| `PORT` | `8080` | 웹 서비스의 호스트 포트 |
-| `SIGNUP_CODE` | 빈 값 | 설정하면 가입 시 필요한 팀 코드 |
-| `COOKIE_SECURE` | `false` | `true`이면 세션 쿠키를 HTTPS에서만 전송 |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI 호환 API 루트 |
-| `OPENAI_MODEL` | 빈 값 | 모델 ID. 비워 두면 AI 기능 비활성화 |
-| `OPENAI_API_KEY` | 빈 값 | 공급자 API 키. 키가 필요 없는 서버에서는 비울 수 있음 |
+| `POSTGRES_PASSWORD` | `taskline_dev` | Compose PostgreSQL password |
+| `BIND_ADDRESS` | `127.0.0.1` | Host address on which the web service listens |
+| `PORT` | `8080` | Web service host port |
+| `SIGNUP_CODE` | empty | Team code required for registration when set |
+| `COOKIE_SECURE` | `false` | When `true`, send session cookies only over HTTPS |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API root |
+| `OPENAI_MODEL` | empty | Model ID; an empty value disables AI features |
+| `OPENAI_API_KEY` | empty | Provider API key; may be empty for servers that do not require one |
 
-팀이 공유하는 서버는 HTTPS를 구성하고 강력한 `POSTGRES_PASSWORD`, `SIGNUP_CODE`, `COOKIE_SECURE=true`를 설정하세요. 외부에서 접속해야 한다면 `BIND_ADDRESS`도 환경에 맞게 변경합니다. AI 모델은 Chat Completions의 function calling을 지원해야 하며, 질문과 조회된 업무 데이터는 설정한 공급자로 전송됩니다. 설정 변경 후 `docker compose up -d`로 컨테이너를 다시 만듭니다. 기존 DB 볼륨의 비밀번호는 `.env`를 수정하는 것만으로 변경되지 않으므로 DB 계정 비밀번호도 별도로 변경해야 합니다.
+For a shared server, configure HTTPS, a strong `POSTGRES_PASSWORD`, `SIGNUP_CODE`, and `COOKIE_SECURE=true`. Change `BIND_ADDRESS` as needed for remote access. The AI model must support Chat Completions function calling; questions and retrieved work data are sent to the configured provider. After changing settings, run `docker compose up -d` to recreate containers. Changing `.env` alone does not change the password in an existing database volume; change the database account password separately as well.
 
-## 컨테이너 없이 개발 환경 실행
+## Run locally without containers
 
-기준 환경은 PostgreSQL 16, Python 3.12, Node.js 22이며 아래 명령은 Bash 기준입니다. PostgreSQL 관리자 권한으로 역할과 DB를 한 번 생성합니다. 비밀번호는 프롬프트에 입력합니다.
+The reference environment is PostgreSQL 16, Python 3.12, and Node.js 22; these commands use Bash. Create a role and database once with PostgreSQL administrator privileges. Enter a password at the prompt.
 
 ```sh
 createuser --pwprompt taskline
 createdb --owner=taskline taskline
 ```
 
-첫 번째 터미널에서 API를 실행합니다. DB 접속 정보와 선택적 설정은 API 프로세스 환경 변수로 전달합니다.
+Start the API in one terminal. Pass database credentials and optional settings as environment variables to the API process.
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
 export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=taskline PGUSER=taskline
-read -rsp "PostgreSQL 비밀번호: " PGPASSWORD
+read -rsp "PostgreSQL password: " PGPASSWORD
 export PGPASSWORD
 printf '\n'
 .venv/bin/python -m uvicorn backend.app:app --host 127.0.0.1 --port 18081
 ```
 
-다른 터미널에서 프런트엔드를 실행합니다. `API_TARGET`은 Vite가 `/api` 요청을 전달할 API 주소입니다.
+Start the frontend in another terminal. `API_TARGET` is the API address to which Vite proxies `/api` requests.
 
 ```sh
 cd frontend
@@ -66,26 +68,26 @@ npm ci
 API_TARGET=http://127.0.0.1:18081 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-[http://127.0.0.1:5173](http://127.0.0.1:5173)에 접속합니다. 포트가 사용 중이면 Vite가 출력한 주소를 사용하세요. 로컬 API에도 `SIGNUP_CODE`, `COOKIE_SECURE`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`를 환경 변수로 설정할 수 있습니다. `COOKIE_SECURE=true`는 HTTPS 접속에서 사용하세요.
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). If that port is in use, use the address printed by Vite. You can also set `SIGNUP_CODE`, `COOKIE_SECURE`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, and `OPENAI_API_KEY` in the local API environment. Use `COOKIE_SECURE=true` with HTTPS.
 
-## 첫 관리자 지정
+## Set the first administrator
 
-웹 화면에서 먼저 계정을 가입한 후 운영자가 신뢰할 수 있는 계정의 이메일을 지정합니다.
+Register an account in the web app first, then have the operator designate its trusted email address:
 
 ```sh
 docker compose exec api python grant_admin.py admin@example.com
 ```
 
-컨테이너 없이 실행한다면 API와 같은 PostgreSQL 환경 변수가 설정된 터미널에서 다음을 실행합니다.
+Without containers, run this from a terminal with the same PostgreSQL environment variables as the API:
 
 ```sh
 .venv/bin/python backend/grant_admin.py admin@example.com
 ```
 
-이메일을 가입한 계정으로 바꿉니다. 해당 계정으로 화면을 새로고침한 뒤 프로젝트를 만들고 홈의 **전역 권한 관리**에서 다른 계정에 생성 권한을 부여할 수 있습니다.
+Replace the example email with the registered account. Refresh the page as that account to create projects and grant other accounts creation rights from **Global permissions** on the home page.
 
-## 동작 확인과 종료
+## Verify and stop
 
-Compose에서는 `docker compose ps`로 서비스 상태를 확인하고 [헬스 체크](http://localhost:8080/api/health)에서 `{"status":"ok"}` 응답을 확인합니다. 로그는 `docker compose logs api`로 확인할 수 있습니다. 로컬 개발 환경의 헬스 체크는 [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health)입니다. API 문서는 각 주소의 `/api/docs`에서 볼 수 있습니다.
+For Compose, check service status with `docker compose ps` and confirm that the [health check](http://localhost:8080/api/health) returns `{"status":"ok"}`. Inspect logs with `docker compose logs api`. The local development health check is [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health). API documentation is available at `/api/docs` on either address.
 
-Compose 서비스를 종료하려면 `docker compose down`을 실행합니다. PostgreSQL 데이터와 첨부파일은 명명된 `taskline-data` 볼륨에 남아 다음 실행에서도 유지됩니다. `docker compose down -v`는 이 볼륨을 삭제하므로 데이터도 사라집니다. 로컬 개발 서버는 각 터미널에서 Ctrl+C로 종료하며, 데이터는 로컬 PostgreSQL에 남습니다.
+Run `docker compose down` to stop Compose services. PostgreSQL data and attachments remain in the named `taskline-data` volume for the next run. `docker compose down -v` deletes that volume and its data. Stop local development servers with Ctrl+C in each terminal; data remains in local PostgreSQL.

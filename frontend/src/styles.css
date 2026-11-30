@@ -322,7 +322,7 @@ dialog::backdrop { background: #131d30a0; }
 .auth-illustration > div:nth-child(3) span { color: #abe1cf; background: #335951; }
 .auth-illustration i { height: .32rem; background: #536076; border-radius: 1rem; }
 .auth-illustration i:last-child { width: 60%; }
-.auth-form-wrap { display: grid; place-items: center; padding: 2rem 1.2rem; }
+.auth-form-wrap { display: grid; align-content:center; justify-items:center; gap:1.2rem; padding: 2rem 1.2rem; }
 .auth-form { width: min(100%, 23rem); position: relative; gap: .95rem; }
 .auth-form h2 { font-size: 1.65rem; letter-spacing: -.04em; }
 .auth-form > p.muted { margin-top: -.6rem; margin-bottom: .2rem; }
@@ -765,7 +765,7 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .task-facts dd:has(.progress) { min-width: 7rem; white-space: nowrap; }
 .task-overview:has(.detail-schedule) .task-facts { flex: 0 0 auto; }
 .order-grip { flex: none; color: #62728a; cursor: grab; }
-.tree-row:focus-visible .tree-name::after, .cal-row:focus-visible .cal-label::after { content: 'Alt + ↑↓ 순서 이동'; font-size: .75rem; color: #47566d; background: white; padding: .2rem; }
+.tree-row:focus-visible .tree-name::after, .cal-row:focus-visible .cal-label::after { content: var(--reorder-hint, 'Alt + ↑↓ to reorder'); font-size: .75rem; color: #47566d; background: white; padding: .2rem; }
 .import-preview, .agent-unavailable { background: #edf3fa; color: #344b68; padding: .75rem; border-radius: .5rem; }
 .my-work { max-height: 22rem; overflow: auto; }
 .workspace-navigation .view-tabs { margin-right:auto; }
@@ -880,3 +880,10 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .agent-connect-guide ol { padding-left:1.35rem; }
 .agent-connect-guide label,.agent-connect-guide p { margin:.65rem 0; }
 .agent-connect-guide code { overflow-wrap:anywhere; }
+
+:lang(ko) { --reorder-hint: 'Alt + ↑↓ 순서 이동'; }
+:lang(ja) { --reorder-hint: 'Alt + ↑↓ で並べ替え'; }
+.language-picker { display:inline-flex; align-items:center; gap:.4rem; font-size:.85rem; }
+.language-picker select { color:inherit; background:transparent; border:1px solid currentColor; border-radius:.35rem; padding:.3rem; max-width:100%; font:inherit; }
+.language-picker option { color:#172033; background:white; }
+.sidebar-footer .language-picker { padding:.3rem .6rem; }

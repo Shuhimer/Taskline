@@ -1,3 +1,4 @@
+import { t, monthLabel } from './i18n.js'
 // Draw the full selected period, including headers outside the scrolled viewport.
 export async function downloadWbsPng(container, {period, monthCount, ticks, monthStart, todayRatio}) {
   await document.fonts.ready
@@ -8,7 +9,7 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
   const heights = rows.map(row => Math.ceil(row.getBoundingClientRect().height))
   const height = header + heights.reduce((total, h) => total + h, 0)
   const scale = Math.min(2, 16384 / width, 16384 / height, Math.sqrt(32000000 / (width * height)))
-  if (scale < 0.7) throw new Error('이미지가 너무 큽니다. 조회 기간이나 태스크 범위를 줄여 주세요.')
+  if (scale < 0.7) throw new Error(t("The image is too large. Choose a shorter period or fewer tasks."))
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(width * scale)
   canvas.height = Math.ceil(height * scale)
@@ -27,11 +28,11 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
   const count = monthCount || ticks.length
   const step = (width-labelWidth) / count
   fill('#eff3f8',0,0,width,header)
-  text('태스크',12,header/2)
+  text(t("Task"),12,header/2)
   for (let i=0; i<count; i++) {
     const x = labelWidth + step*i
-    if (monthCount && (i===0 || (monthStart+i)%12===0)) text(Math.floor((monthStart+i)/12)+'년',x+5,14)
-    text(monthCount ? ((monthStart+i)%12+1)+'월' : ticks[i],x+3,40)
+    if (monthCount && (i===0 || (monthStart+i)%12===0)) text(Math.floor((monthStart+i)/12)+t('', '년', '年'),x+5,14)
+    text(monthCount ? monthLabel((monthStart+i)%12+1) : ticks[i],x+3,40)
   }
   if (!monthCount) text(period,labelWidth+5,14)
   let top = header
@@ -77,10 +78,10 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
     ctx.lineTo(x,height)
     ctx.stroke()
     ctx.restore()
-    text('오늘',Math.min(x+2,width-30),header-6,'#8d3b28')
+    text(t("Today"),Math.min(x+2,width-30),header-6,'#8d3b28')
   }
   const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'))
-  if (!blob) throw new Error('이미지를 생성할 수 없습니다.')
+  if (!blob) throw new Error(t("Could not create the image."))
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

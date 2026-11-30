@@ -3,14 +3,15 @@ import { MessageSquare, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
+import { t as tr } from './i18n'
 
 const labels = {
-  projects: '프로젝트 목록 조회', project_workspace: '태스크 및 일정 조회', task_discussion: '댓글·첨부 조회',
-  create_project: '프로젝트 생성', create_task: '태스크 등록', import_tasks: '일괄 등록', change_task: '상태 변경',
-  add_comment: '댓글 등록', schedule_task: '일정 변경', move_task: '상위 태스크 변경', link_tasks: '태스크 연결',
-  unlink_tasks: '연결 해제', assign_member: '멤버 배정', remove_member: '멤버 해제', project_access: '공개 범위 변경',
-  issue_token: 'API 토큰 발급', revoke_token: 'API 토큰 폐기', logout: '로그아웃',
-  creation_permission: '프로젝트 생성 권한 변경', add_attachment: '파일 첨부', download_attachment: '첨부파일 다운로드',
+  projects: tr("List projects"), project_workspace: tr("View tasks and schedules"), task_discussion: tr("View comments and attachments"),
+  create_project: tr("Create projects"), create_task: tr("Create task","태스크 등록","タスクを登録"), import_tasks: tr("Import tasks","일괄 등록","一括登録"), change_task: tr("Change status"),
+  add_comment: tr("Add comment"), schedule_task: tr("Change schedule"), move_task: tr("Change parent task"), link_tasks: tr("Link tasks"),
+  unlink_tasks: tr("Unlink"), assign_member: tr("Add member"), remove_member: tr("Remove member","멤버 해제","メンバーを解除"), project_access: tr("Change visibility"),
+  issue_token: tr("Create API token"), revoke_token: tr("Revoke API token"), logout: tr("Log out"),
+  creation_permission: tr("Change project creation permissions"), add_attachment: tr("Attach file"), download_attachment: tr("Download attachment"),
 }
 
 function Proposal({ action, changed, record, openToken, logout }) {
@@ -28,16 +29,16 @@ function Proposal({ action, changed, record, openToken, logout }) {
       if (upload) { body = new FormData(); body.append('file', file) }
       const result = await api(action.path.slice(4), { method: action.method, body })
       setState('done')
-      record((labels[action.name] || action.name) + ' 적용 완료 ' + (result?.id ? '#' + result.id : ''))
+      record((labels[action.name] || action.name) + tr(" applied ") + (result?.id ? '#' + result.id : ''))
       changed()
     } catch (failure) { setError(failure.message); setState('') }
   }
   return <div className="agent-proposal"><strong>{labels[action.name] || action.name}</strong>
     <small>{action.method} {action.path}</small>
     {action.body && <pre>{JSON.stringify(action.body, null, 2)}</pre>}
-    {upload && <input aria-label="첨부할 파일" type="file" onChange={e => setFile(e.target.files[0])} />}
-    {action.name === 'download_attachment' ? <a href={action.path} download>다운로드</a> :
-      <button className="button secondary" disabled={!!state || (upload && !file)} onClick={apply}>{state === 'done' ? '적용 완료' : state === 'busy' ? '적용 중' : '적용'}</button>}
+    {upload && <input aria-label={tr("File to attach")} type="file" onChange={e => setFile(e.target.files[0])} />}
+    {action.name === 'download_attachment' ? <a href={action.path} download>{tr("Download")}</a> :
+      <button className="button secondary" disabled={!!state || (upload && !file)} onClick={apply}>{state === 'done' ? tr("Applied") : state === 'busy' ? tr("Applying") : tr("Apply")}</button>}
     {error && <p role="alert" className="error">{error}</p>}
   </div>
 }
@@ -91,35 +92,35 @@ export function Assistant({ project, visible, close, changed, openToken, logout 
 
   return <aside id="task-agent-panel" className="agent-panel" hidden={!visible} aria-labelledby="agent-heading"
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
-    <header><div><h2 id="agent-heading"><MessageSquare size={19} /> AI 에이전트</h2>
-      <small>{project?.name || '프로젝트 홈'}{config?.model && ' · ' + config.model}</small></div>
-      <button className="icon-button" onClick={close} aria-label="AI 패널 닫기"><X size={19} /></button></header>
-    <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label="대화 내역">
-      {config && !config.enabled && <p className="agent-unavailable" role="status">관리자가 AI 연결을 설정하면 대화를 시작할 수 있습니다.</p>}
-      {!turns.length && config?.enabled && <div className="agent-starters" aria-label="추천 요청">
-        {(project ? ['진행 중인 작업을 담당자별로 정리해 줘.', '다가오는 마감 일정을 알려줘.'] : ['접근 가능한 프로젝트를 정리해 줘.']).map(prompt =>
+    <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
+      <small>{project?.name || tr("Project home")}{config?.model && ' · ' + config.model}</small></div>
+      <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></header>
+    <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
+      {config && !config.enabled && <p className="agent-unavailable" role="status">{tr("You can start a conversation once an administrator configures the AI connection.")}</p>}
+      {!turns.length && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
+        {(project ? [tr("Summarize work in progress by assignee."), tr("Show me upcoming deadlines.")] : [tr("Summarize the projects I can access.")]).map(prompt =>
           <button key={prompt} className="button secondary" onClick={() => send(prompt)}>{prompt}</button>)}
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
-        <strong>{turn.role === 'user' ? '나' : 'AI 에이전트'}</strong>
+        <strong>{turn.role === 'user' ? tr("Me") : tr("AI agent")}</strong>
         {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
-        {!!turn.tools?.length && <details><summary>사용한 도구 {turn.tools.length}건</summary>
-          <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? '성공' : '실패 ' + tool.status}</li>)}</ul></details>}
+        {!!turn.tools?.length && <details><summary>{tr("Tools used")} {turn.tools.length}{tr("","건","件")}</summary>
+          <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? tr("Succeeded") : tr("Failed: ") + tool.status}</li>)}</ul></details>}
         {turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}
           record={content => setTurns(prev => [...prev, { role: 'assistant', content }])} />)}
         {turn.question && i === turns.length - 1 && <div className="agent-options">
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}
       </section>)}
-      {busy && <p role="status" className="muted">요청을 처리하는 중입니다…</p>}
+      {busy && <p role="status" className="muted">{tr("Processing your request…")}</p>}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
       {error && <p role="alert" className="error">{error}</p>}
-      <label>{pending ? '질문에 답하기' : '메시지'}<textarea ref={inputRef} disabled={config?.enabled === false} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
-        placeholder={pending ? '답변을 입력하세요.' : '이 프로젝트에 대해 물어보세요.'}
+      <label>{pending ? tr("Answer the question") : tr("Message")}<textarea ref={inputRef} disabled={config?.enabled === false} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
+        placeholder={pending ? tr("Enter your answer.") : tr("Ask about this project.")}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(message) } }} /></label>
-      <div className="agent-send"><label><input type="checkbox" checked={autoApply} disabled={busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />변경 자동 적용</label>
-        <button className="button primary" disabled={!config?.enabled || busy || !message.trim()}>보내기</button></div>
+      <div className="agent-send"><label><input type="checkbox" checked={autoApply} disabled={busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />{tr("Apply changes automatically")}</label>
+        <button className="button primary" disabled={!config?.enabled || busy || !message.trim()}>{tr("Send")}</button></div>
     </form>
   </aside>
 }

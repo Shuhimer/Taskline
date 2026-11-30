@@ -1,3 +1,5 @@
+import { t, locale } from './i18n'
+import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -16,25 +18,25 @@ import { AutoSaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSett
 import './styles.css'
 
 const statuses = [
-  { id: 'todo', label: '할 일', icon: Circle },
-  { id: 'doing', label: '진행 중', icon: Clock3 },
-  { id: 'done', label: '완료', icon: CheckCircle2 },
-  { id: 'rejected', label: '반려', icon: Ban },
+  { id: 'todo', label: t("To do"), icon: Circle },
+  { id: 'doing', label: t("In progress"), icon: Clock3 },
+  { id: 'done', label: t("Done"), icon: CheckCircle2 },
+  { id: 'rejected', label: t("Rejected", "반려", "却下"), icon: Ban },
 ]
-const priorityLabels = { high: '높음', normal: '보통', low: '낮음' }
+const priorityLabels = { high: t("High"), normal: t("Normal"), low: t("Low") }
 const tabItems = [
-  { id: 'insight', label: '요약', icon: BarChart3 },
-  { id: 'board', label: '칸반 보드', icon: LayoutGrid },
-  { id: 'tree', label: '태스크 트리', icon: GitBranch },
-  { id: 'wbs', label: '간트 차트 (WBS)', icon: BarChart3 },
-  { id: 'team', label: '작업 현황', icon: UsersRound },
-  { id: 'tasks', label: '전체 태스크', icon: ClipboardList },
+  { id: 'insight', label: t("Overview"), icon: BarChart3 },
+  { id: 'board', label: t("Kanban board"), icon: LayoutGrid },
+  { id: 'tree', label: t("Task tree"), icon: GitBranch },
+  { id: 'wbs', label: t("Gantt chart (WBS)"), icon: BarChart3 },
+  { id: 'team', label: t("Team workload"), icon: UsersRound },
+  { id: 'tasks', label: t("All tasks"), icon: ClipboardList },
 ]
 const taskCode = (id) => 'TASK-' + String(id).padStart(3, '0')
 
 function Brand({ openHome }) {
   const content = <><img src="/mark.svg" alt="" /><span>Taskline</span></>
-  return openHome ? <button className="brand brand-home" type="button" aria-label="Taskline 홈" onClick={openHome}>{content}</button> : <div className="brand">{content}</div>
+  return openHome ? <button className="brand brand-home" type="button" aria-label={t("Taskline home")} onClick={openHome}>{content}</button> : <div className="brand">{content}</div>
 }
 
 function Avatar({ name, id }) {
@@ -66,7 +68,7 @@ function Dialog({ title, children, close, headerAction }) {
     <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="dialog-heading">
         <h2 id="dialog-title">{title}</h2>{headerAction}
-        <button type="button" className="icon-button" onClick={close} aria-label="닫기"><X size={21} /></button>
+        <button type="button" className="icon-button" onClick={close} aria-label={t("Close")}><X size={21} /></button>
       </div>
       {children}
     </dialog>
@@ -99,8 +101,8 @@ function AuthScreen({ onAuth }) {
       <section className="auth-intro">
         <Brand />
         <div className="auth-copy">
-          <h1>팀의 작업과 진행률을<br />한눈에.</h1>
-          <p>프로젝트를 태스크로 나누고, 팀이 맡은 작업을 칸반 보드에서 확인하세요.</p>
+          <h1>{t("Your team's work and progress")}<br />{t("at a glance.")}</h1>
+          <p>{t("Break projects into tasks and track your team's work on the Kanban board.")}</p>
         </div>
         <div className="auth-illustration" aria-hidden="true">
           <div><span><GitBranch size={23} /></span><i /><i /></div>
@@ -109,17 +111,18 @@ function AuthScreen({ onAuth }) {
         </div>
       </section>
       <section className="auth-form-wrap">
+        <LanguagePicker />
         <form className="auth-form form" onSubmit={submit}>
-          <h2>{signup ? '계정 만들기' : '로그인'}</h2>
-          <p className="muted">{signup ? '팀 워크스페이스에 참여하세요.' : '계정으로 팀 워크스페이스에 접속하세요.'}</p>
-          {signup && <label>이름<input name="name" autoComplete="name" maxLength="120" required /></label>}
-          <label>이메일<input type="email" name="email" autoComplete="username" placeholder="name@company.com" maxLength="254" required /></label>
-          <label>비밀번호<input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'} placeholder="8자 이상" minLength="8" maxLength="128" required /></label>
-          {signup && requiresCode && <label>가입 코드<input name="signup_code" type="password" maxLength="256" required /></label>}
+          <h2>{signup ? t("Create account") : t("Sign in")}</h2>
+          <p className="muted">{signup ? t("Join your team's workspace.") : t("Sign in to your team's workspace.")}</p>
+          {signup && <label>{t("Name")}<input name="name" autoComplete="name" maxLength="120" required /></label>}
+          <label>{t("Email")}<input type="email" name="email" autoComplete="username" placeholder="name@company.com" maxLength="254" required /></label>
+          <label>{t("Password")}<input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'} placeholder={t("At least 8 characters")} minLength="8" maxLength="128" required /></label>
+          {signup && requiresCode && <label>{t("Sign-up code")}<input name="signup_code" type="password" maxLength="256" required /></label>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="button primary" disabled={busy}>{signup ? '가입하기' : '로그인'}</button>
+          <button className="button primary" disabled={busy}>{signup ? t("Sign up") : t("Sign in")}</button>
           <button type="button" className="text-button" disabled={busy} onClick={() => { setSignup(!signup); setError('') }}>
-            {signup ? '이미 계정이 있어요 · 로그인' : '처음이신가요? 계정 만들기'}
+            {signup ? t("Already have an account? Sign in") : t("New here? Create an account")}
           </button>
         </form>
       </section>
@@ -145,15 +148,15 @@ function NewProject({ close, onCreate }) {
   }
 
   return (
-    <Dialog title="새 프로젝트" close={() => { if (!busy) close() }}>
+    <Dialog title={t("New project")} close={() => { if (!busy) close() }}>
       <form className="form" onSubmit={submit}>
         <AccessSelect />
-        <label>프로젝트 이름<input name="name" required maxLength="120" placeholder="예: 고객 포털 리뉴얼" autoFocus /></label>
-        <label>설명 <span className="muted">(선택)</span><textarea name="description" maxLength="2000" rows="3" /></label>
+        <label>{t("Project name")}<input name="name" required maxLength="120" placeholder={t("e.g. Customer portal redesign")} autoFocus /></label>
+        <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea name="description" maxLength="2000" rows="3" /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
-          <button type="button" className="button secondary" onClick={close} disabled={busy}>취소</button>
-          <button className="button primary" disabled={busy}>프로젝트 만들기</button>
+          <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
+          <button className="button primary" disabled={busy}>{t("Create project")}</button>
         </div>
       </form>
     </Dialog>
@@ -163,15 +166,15 @@ function NewProject({ close, onCreate }) {
 function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
-      {mobileOpen && <button type="button" className="nav-overlay" aria-label="프로젝트 탐색 닫기" onClick={closeMobile} />}
+      {mobileOpen && <button type="button" className="nav-overlay" aria-label={t("Close project navigation")} onClick={closeMobile} />}
       <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
         <Brand openHome={openHome} />
         <button className={'project-link home-link' + (!dashboard && projectId === null ? ' current' : '')}
-          aria-current={!dashboard && projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />홈</button>
-        <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />대시보드</button>
-        <nav className="project-nav" aria-label="프로젝트">
-          <div className="section-label"><span>프로젝트</span>{openProject && <button className="nav-add" aria-label="새 프로젝트" title="새 프로젝트" onClick={openProject}><Plus size={18} /></button>}</div>
-          {!projects.length && <p className="nav-empty">등록된 프로젝트가 없습니다.</p>}
+          aria-current={!dashboard && projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />{t("Home")}</button>
+        <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />{t("Dashboard")}</button>
+        <nav className="project-nav" aria-label={t("Projects", "프로젝트", "プロジェクト")}>
+          <div className="section-label"><span>{t("Projects", "프로젝트", "プロジェクト")}</span>{openProject && <button className="nav-add" aria-label={t("New project")} title={t("New project")} onClick={openProject}><Plus size={18} /></button>}</div>
+          {!projects.length && <p className="nav-empty">{t("No projects yet.")}</p>}
           {projects.map((project) => (
             <button key={project.id} title={project.name} className={'project-link' + (projectId === project.id ? ' current' : '')}
               aria-current={projectId === project.id ? 'page' : undefined} onClick={() => selectProject(project.id)}>
@@ -181,12 +184,13 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
           ))}
         </nav>
         <div className="sidebar-footer">
-          <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} /> API 토큰</button>
-          <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} /> API 문서</a>
+          <LanguagePicker />
+          <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} />{t(" API token")}</button>
+          <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} />{t(" API documentation")}</a>
           <div className="profile">
             <Avatar name={user.name} id={user.id} />
             <div className="profile-name"><strong>{user.name}</strong><span title={user.email}>{user.email}</span></div>
-            <button className="nav-add" type="button" onClick={logout} title="로그아웃" aria-label="로그아웃"><LogOut size={17} /></button>
+            <button className="nav-add" type="button" onClick={logout} title={t("Sign out")} aria-label={t("Sign out")}><LogOut size={17} /></button>
           </div>
         </div>
       </aside>
@@ -197,22 +201,22 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
 const isClosed = task => ['done', 'rejected'].includes(task.status)
 
 function IncludeClosed({ checked, change }) {
-  return <label className="leaf-filter"><input type="checkbox" checked={checked} onChange={e => change(e.target.checked)} />완료·반려 포함</label>
+  return <label className="leaf-filter"><input type="checkbox" checked={checked} onChange={e => change(e.target.checked)} />{t("Include done and rejected")}</label>
 }
 
 function ActionButtons({ task, user, onAction, busy, detail = false }) {
   if (!task.is_leaf || user.guest) return null
   if (task.status === 'todo') {
     return <div className="task-actions">
-      <button className="task-action claim" disabled={busy} onClick={() => onAction(task.id, 'claim')}><Plus size={15} /> 작업 가져오기</button>
-      <button className="task-action reject" disabled={busy} onClick={() => onAction(task.id, 'reject')}><Ban size={14} /> 반려</button>
+      <button className="task-action claim" disabled={busy} onClick={() => onAction(task.id, 'claim')}><Plus size={15} />{t(" Claim task")}</button>
+      <button className="task-action reject" disabled={busy} onClick={() => onAction(task.id, 'reject')}><Ban size={14} />{t(" Rejected")}</button>
     </div>
   }
   if (task.status === 'doing' && task.assignee_id === user.id) {
     return <div className="task-actions">
-      <button className="task-action complete" disabled={busy} onClick={() => onAction(task.id, 'complete')}><Check size={15} /> 완료 처리</button>
-      <button className="task-action release" disabled={busy} onClick={() => onAction(task.id, 'release')}>반납</button>
-      {detail && <button className="task-action reject" disabled={busy} onClick={() => onAction(task.id, 'reject')}><Ban size={14} /> 반려</button>}
+      <button className="task-action complete" disabled={busy} onClick={() => onAction(task.id, 'complete')}><Check size={15} />{t(" Complete")}</button>
+      <button className="task-action release" disabled={busy} onClick={() => onAction(task.id, 'release')}>{t("Release")}</button>
+      {detail && <button className="task-action reject" disabled={busy} onClick={() => onAction(task.id, 'reject')}><Ban size={14} />{t(" Rejected")}</button>}
     </div>
   }
   return null
@@ -240,17 +244,17 @@ function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragg
       </div>
       <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
       <Badges task={task} />
-      {task.due_date && <small className="due-tag">마감 {task.due_date}</small>}
+      {task.due_date && <small className="due-tag">{t("Due ")}{task.due_date}</small>}
       {parent && <div className="card-parent"><GitBranch size={14} /><span>{parent.title}</span></div>}
       {task.description && <p className="card-description">{task.description}</p>}
       {task.status === 'doing' && <div className="card-progress">
-        <span>진행률</span>
-        <Progress value={task.progress} label={task.title + ' 진행률'} />
+        <span>{t("Progress")}</span>
+        <Progress value={task.progress} label={task.title + t(" Progress")} />
         <strong>{task.progress}%</strong>
       </div>}
       <div className="card-footer">
         <div className="assignee">
-          {task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} /><span>{task.assignee_name}</span></> : <span className="unassigned">미배정</span>}
+          {task.assignee_name ? <><Avatar name={task.assignee_name} id={task.assignee_id} /><span>{task.assignee_name}</span></> : <span className="unassigned">{t("Unassigned")}</span>}
         </div>
         <ActionButtons task={task} user={user} onAction={onAction} busy={busy} />
       </div>
@@ -305,11 +309,11 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
   return (
     <>
       <div className="view-heading">
-        <div><h2>작업 보드</h2><p>{user.guest ? '새 태스크로 할 일을 접수하세요.' : '진행 중으로 끌면 내가 맡고, 할 일로 되돌리면 배정이 해제됩니다.'}</p></div>
+        <div><h2>{t("Task board")}</h2><p>{user.guest ? t("Submit a new task.") : t("Drag a task to In progress to claim it, or back to To do to release it.")}</p></div>
         <div className="board-controls">
-          <label className="search"><Search size={17} /><input type="search" aria-label="태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-          {(search.trim() || mine) && <button className="date-link" onClick={() => { setSearch(''); setMine(false) }}>검색·내 작업 초기화</button>}
-          <button className={'button secondary filter' + (mine ? ' filter-on' : '')} aria-pressed={mine} onClick={() => setMine(!mine)}><UsersRound size={16} /> 내 작업</button>
+          <label className="search"><Search size={17} /><input type="search" aria-label={t("Search tasks")} placeholder={t("Search tasks")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+          {(search.trim() || mine) && <button className="date-link" onClick={() => { setSearch(''); setMine(false) }}>{t("Clear search and My tasks")}</button>}
+          <button className={'button secondary filter' + (mine ? ' filter-on' : '')} aria-pressed={mine} onClick={() => setMine(!mine)}><UsersRound size={16} />{t(" My tasks")}</button>
         </div>
       </div>
       <div className="kanban">
@@ -317,17 +321,17 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
           const cards = leaves.filter((task) => task.status === id)
           return <section className={'kanban-column ' + id + (hoverTarget === id ? ' drop-over' : '')} {...dropProps(id)} key={id} aria-label={label}>
             <div className="column-heading"><Icon size={19} /><h3>{label}</h3><span>{cards.length}</span></div>
-            <div className="column-items" role="region" aria-label={label + ' 카드 목록'} tabIndex={0}>
+            <div className="column-items" role="region" aria-label={label + t(' cards')} tabIndex={0}>
               {cards.map((task) => <TaskCard key={task.id} task={task} parent={byId.get(task.parent_id)} user={user}
                 onAction={onAction} busy={busyId === task.id} openTask={openTask}
                 canDrag={busyId === null && canDropTask(task, user, 'rejected')}
                 dragging={dragging === task.id} startDrag={startDrag} endDrag={endDrag} />)}
-              {!cards.length && <div className="column-empty">{search.trim() || mine ? '검색 조건에 맞는 작업이 없습니다.' : id === 'todo' ? '대기 중인 작업이 없습니다.' : '진행 중인 작업이 없습니다.'}</div>}
-              {id === 'todo' && !search.trim() && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />태스크 추가</button>}
+              {!cards.length && <div className="column-empty">{search.trim() || mine ? t("No tasks match your search.") : id === 'todo' ? t("No tasks waiting.") : t("No tasks in progress.")}</div>}
+              {id === 'todo' && !search.trim() && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />{t("Add task")}</button>}
             </div>
           </section>
         })}
-        <aside className="board-archive" aria-label="완료·반려">
+        <aside className="board-archive" aria-label={t("Done and rejected")}>
           {statuses.slice(2).map(({ id, label, icon: Icon }) => {
             const eligible = dragging !== null && canDropTask(byId.get(dragging), user, id)
             const targetClass = eligible ? (hoverTarget === id ? ' drop-over' : ' drop-ready') : dragging !== null ? ' drop-blocked' : ''
@@ -335,7 +339,7 @@ function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTas
               <button className={'archive-link ' + id + targetClass} key={id} onClick={() => openTasks(id)}
                 {...dropProps(id)}>
                 <span className="archive-icon"><Icon size={19} /></span>
-                <span className="archive-label"><strong>{label}</strong><small>{user.guest ? '태스크 조회' : '카드를 놓아 ' + label}</small></span>
+                <span className="archive-label"><strong>{label}</strong><small>{user.guest ? t("View tasks") : t("Drop card to ") + label}</small></span>
                 <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
                 <ChevronRight className="archive-arrow" size={16} />
               </button>
@@ -388,9 +392,9 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
   const { collapsed, toggle, hidden } = useBranches(tasks)
   return (
     <>
-      <div className="view-heading"><div><h2>태스크 트리</h2><p>작업을 계층으로 나누고 하위 태스크를 추가하세요.</p></div><div className="inline-filters">{filters}<label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={e => setLeafOnly(e.target.checked)} />최하위 태스크만</label></div></div>
-      {!tasks.length && <Empty icon={GitBranch} title="표시할 태스크가 없습니다." text="새 태스크를 추가하거나 완료·반려 포함을 켜세요." />}
-      <div className="tree-list" role="region" aria-label="태스크 계층 목록" tabIndex={0}>{tasks.filter(task => task.parent_id === null).map((root) => (
+      <div className="view-heading"><div><h2>{t("Task tree")}</h2><p>{t("Organize work into a hierarchy and add subtasks.")}</p></div><div className="inline-filters">{filters}<label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={e => setLeafOnly(e.target.checked)} />{t("Leaf tasks only")}</label></div></div>
+      {!tasks.length && <Empty icon={GitBranch} title={t("No tasks to display.")} text={t("Add a task or include done and rejected tasks.")} />}
+      <div className="tree-list" role="region" aria-label={t("Task hierarchy")} tabIndex={0}>{tasks.filter(task => task.parent_id === null).map((root) => (
         <section key={root.id} className="tree-group" aria-label={root.title}>
           {tasks.filter((task) => info.positions.get(task.id).root === root.id && (leafOnly ? task.is_leaf : !hidden.has(task.id))).map((task) => {
             const { depth } = info.positions.get(task.id)
@@ -399,7 +403,7 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
                 <div className="tree-name">
                   {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
                   {task.is_leaf ? <span className="tree-leaf"><ClipboardList size={17} /></span> :
-                    <button className="icon-button tree-toggle" aria-label={task.title + (collapsed.has(task.id) ? ' 펼치기' : ' 접기')}
+                    <button className="icon-button tree-toggle" aria-label={task.title + (collapsed.has(task.id) ? t(" Expand") : t(" Collapse"))}
                       aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                       {collapsed.has(task.id) ? <ChevronRight size={19} /> : <ChevronDown size={19} />}
                     </button>}
@@ -407,7 +411,7 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
                 </div>
                 <div className="tree-meta"><Badges task={task} />
                   <TaskStatus status={task.status} /><span className="tree-percent">{task.progress}%</span>
-                  <button className="icon-button add-child" title="하위 태스크 추가" aria-label={task.title + ' 하위 태스크 추가'} disabled={!newTask || (task.is_leaf && ['doing', 'rejected'].includes(task.status))} onClick={() => newTask(task.id)}><Plus size={18} /></button>
+                  <button className="icon-button add-child" title={t("Add subtask")} aria-label={task.title + t(" Add subtask")} disabled={!newTask || (task.is_leaf && ['doing', 'rejected'].includes(task.status))} onClick={() => newTask(task.id)}><Plus size={18} /></button>
                 </div>
               </div>
             )
@@ -440,8 +444,8 @@ function Wbs({ move, tasks, info, openTask, filters }) {
     }
   }
   const options = (
-    <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={!!preferences} onChange={toggleColors}/>색상 입히기</label>{filters}<label className="scope-label">조회 범위 <span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
-          <option value="">전체 태스크</option>
+    <div className="inline-filters"><label className="leaf-filter"><input type="checkbox" checked={!!preferences} onChange={toggleColors}/>{t("Apply colors")}</label>{filters}<label className="scope-label">{t("Scope ")}<span className="select-wrap"><select value={selected ? scope : ''} onChange={(event) => setScope(event.target.value)}>
+          <option value="">{t("All tasks")}</option>
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
   )
@@ -459,21 +463,21 @@ function Team({ tasks, members, user, openTask, filters }) {
   }
   const roster = [...members]
   for (const [id, items] of byUser) {
-    if (!roster.some(member => member.id === id)) roster.push({ id, name: items[0].assignee_name || '미배정' })
+    if (!roster.some(member => member.id === id)) roster.push({ id, name: items[0].assignee_name || t("Unassigned") })
   }
   return (
     <>
-      <div className="view-heading"><div><h2>작업 현황</h2><p>이 프로젝트에서 담당자별 작업과 상태를 확인하세요.</p></div>{filters}</div>
-      {!roster.length && <p className="muted">이 프로젝트에 배정된 멤버가 없습니다.</p>}
+      <div className="view-heading"><div><h2>{t("Team workload")}</h2><p>{t("View tasks and status by assignee in this project.")}</p></div>{filters}</div>
+      {!roster.length && <p className="muted">{t("No members assigned to this project.")}</p>}
       <div className="member-grid">
         {roster.map((member) => {
           const active = byUser.get(member.id) ?? []
           return <article className="member-card" key={member.id ?? 'unassigned'}>
-            <header><Avatar name={member.name} id={member.id} /><strong>{member.name}{member.id === user.id && <span> (나)</span>}</strong>
-              <span className="member-count">{active.length}개</span>
+            <header><Avatar name={member.name} id={member.id} /><strong>{member.name}{member.id === user.id && <span>{t(" (me)", " (나)", " （自分）")}</span>}</strong>
+              <span className="member-count">{active.length}{t(" items")}</span>
             </header>
             {active.length ? <ul>{active.map((task) => <li key={task.id} data-overdue={task.overdue}><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><span className="task-code"><TaskStatus status={task.status} /></span></li>)}</ul> :
-              <p className="muted">진행 중인 작업이 없습니다.</p>}
+              <p className="muted">{t("No tasks in progress.")}</p>}
           </article>
         })}
       </div>
@@ -490,34 +494,34 @@ function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeaf
 
   return <>
     <div className="view-heading">
-      <div><h2>전체 태스크</h2><p>상위 태스크와 최하위 태스크를 검색하고 조회하세요.</p></div>
-      <label className="search"><Search size={17} /><input type="search" aria-label="전체 태스크 검색" placeholder="태스크 검색" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <div><h2>{t("All tasks")}</h2><p>{t("Search and view parent and leaf tasks.")}</p></div>
+      <label className="search"><Search size={17} /><input type="search" aria-label={t("Search all tasks")} placeholder={t("Search tasks")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
     <div className="task-list-controls">
-      <div className="task-filters" aria-label="태스크 상태">
-        {[{ id: '', label: '미종료' }, { id: 'all', label: '전체' }, ...statuses].map(({ id, label }) => (
+      <div className="task-filters" aria-label={t("Task status")}>
+        {[{ id: '', label: t("Open") }, { id: 'all', label: t("All") }, ...statuses].map(({ id, label }) => (
           <button key={id} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
-      <div className="inline-filters"><span role="status" className="result-count">{matches.length}개 태스크</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />최하위 태스크만</label></div>
+      <div className="inline-filters"><span role="status" className="result-count">{matches.length}{t(" tasks", "개 태스크", "件のタスク")}</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />{t("Leaf tasks only")}</label></div>
     </div>
     {matches.length ? <div className="table-card">
       <table className="task-list-table">
-        <thead><tr><th scope="col">태스크</th><th scope="col">상위 태스크</th><th scope="col">상태</th><th scope="col">담당자</th></tr></thead>
+        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name"><span className="task-code">{taskCode(task.id)}</span>
               <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
-            <td><span className="mobile-caption">상위 태스크 </span>{byId.get(task.parent_id)?.title || '없음'}</td>
-            <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>대기열로 복귀</button>}</td>
-            <td><span className="mobile-caption">담당자 </span>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? '미배정' : '—'}</td>
+            <td><span className="mobile-caption">{t("Parent task ")}</span>{byId.get(task.parent_id)?.title || t("None")}</td>
+            <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>{t("Return to queue")}</button>}</td>
+            <td><span className="mobile-caption">{t("Assignee ")}</span>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? t("Unassigned") : '—'}</td>
           </tr>
         ))}</tbody>
       </table>
-    </div> : byId.size ? <Empty icon={ClipboardList} title="조건에 맞는 태스크가 없습니다." text="다른 검색어나 상태로 다시 조회해 보세요."
-      action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false); clearTags() }}>조회 조건 초기화</button>} /> :
-      <Empty icon={ClipboardList} title="아직 태스크가 없습니다." text="첫 태스크를 등록하면 이곳에서 상태와 담당자를 확인할 수 있습니다."
-        action={<button className="button primary" onClick={() => newTask(null)}><Plus size={16} />첫 태스크 등록</button>} />}
+    </div> : byId.size ? <Empty icon={ClipboardList} title={t("No tasks match the filters.")} text={t("Try another search or status.")}
+      action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false); clearTags() }}>{t("Clear filters")}</button>} /> :
+      <Empty icon={ClipboardList} title={t("No tasks yet.")} text={t("Add your first task to see its status and assignee here.")}
+        action={<button className="button primary" onClick={() => newTask(null)}><Plus size={16} />{t("Add first task")}</button>} />}
   </>
 }
 
@@ -579,39 +583,39 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
     }
   }
   return (
-    <Dialog title={isImport ? '태스크 가져오기' : '새 태스크'} close={() => { if (!busy) close() }}>
+    <Dialog title={isImport ? t("Import tasks", "태스크 가져오기", "タスクをインポート") : t("New task")} close={() => { if (!busy) close() }}>
       <form className="form" onSubmit={submit}>
         {isImport ? <>
-          {tasks.length ? <button type="button" className="button secondary" onClick={downloadSampleCsv}><ArrowDown size={16} /> CSV 예제 다운로드</button> :
-          <a className="inline-link" href="/tasks-example.csv" download><ArrowDown size={16} /> CSV 예제 다운로드</a>}
-          <p className="muted">제목(title)만 필수입니다. 계층을 만들려면 상위 행부터 작성하고 depth에 0(최상위), 1(하위), 2(그 아래)를 입력하세요.</p>
-          <p className="muted">시작일(planned_start)과 마감일(due_date)은 2026-12-01처럼 YYYY-MM-DD로 입력하세요. 한 번에 최대 500건이며, 업로드할 때마다 새 태스크가 생성됩니다.</p>
-          <label>CSV 또는 JSON 파일<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
-          {preview && <p role="status" className="import-preview">등록 대상 {preview.tasks.length}건 · 파일 내 최상위 {preview.tasks.filter(t => !t.parent_key && !t.depth).length}건 · 하위 {preview.tasks.filter(t => t.parent_key || t.depth).length}건</p>}
+          {tasks.length ? <button type="button" className="button secondary" onClick={downloadSampleCsv}><ArrowDown size={16} />{t(" Download sample CSV")}</button> :
+          <a className="inline-link" href={t("/tasks-example.csv")} download><ArrowDown size={16} />{t(" Download sample CSV")}</a>}
+          <p className="muted">{t("Only title is required. List parents first and use depth 0 (root), 1 (child), or 2 (grandchild) to create a hierarchy.")}</p>
+          <p className="muted">{t("Enter planned_start and due_date as YYYY-MM-DD, for example 2026-12-01. Import up to 500 tasks at a time; each upload creates new tasks.")}</p>
+          <label>{t("CSV or JSON file")}<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
+          {preview && <p role="status" className="import-preview">{t("Importing ")}{preview.tasks.length}{t(" tasks · root tasks in file: ")}{preview.tasks.filter(t => !t.parent_key && !t.depth).length}{t(" · subtasks: ")}{preview.tasks.filter(t => t.parent_key || t.depth).length}{t(" tasks", "건", "件")}</p>}
         </> : <>
-          <label>태스크 제목<input name="title" required maxLength="120" placeholder="예: 로그인 화면 구현" autoFocus /></label>
-          <label>설명 <span className="muted">(선택)</span><textarea name="description" rows="3" maxLength="2000" /></label>
+          <label>{t("Task title", "태스크 제목", "タスクのタイトル")}<input name="title" required maxLength="120" placeholder={t("e.g. Implement sign-in screen")} autoFocus /></label>
+          <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea name="description" rows="3" maxLength="2000" /></label>
           <ScheduleFields />
-          <label>우선순위<span className="select-wrap"><select name="priority" defaultValue="normal">
+          <label>{t("Priority")}<span className="select-wrap"><select name="priority" defaultValue="normal">
             {Object.entries(priorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select><ChevronDown size={16} /></span></label>
-          {!!tags.length && <fieldset className="new-task-tags"><legend>태그 (선택)</legend>{tags.map(tag=><label key={tag.id}><input type="checkbox" name="tag_ids" value={tag.id}/>{tag.name}</label>)}</fieldset>}
+          {!!tags.length && <fieldset className="new-task-tags"><legend>{t("Tags (optional)")}</legend>{tags.map(tag=><label key={tag.id}><input type="checkbox" name="tag_ids" value={tag.id}/>{tag.name}</label>)}</fieldset>}
         </>}
-        <label>상위 태스크<span className="select-wrap"><select value={parentId} onChange={(event) => setParentId(event.target.value)}>
-          <option value="">{isImport ? '파일에 지정된 계층 사용' : '없음 · 최상위 태스크'}</option>
+        <label>{t("Parent task")}<span className="select-wrap"><select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+          <option value="">{isImport ? t("Use hierarchy from file") : t("None · root task")}</option>
           {allowParent && tasks.map((task) => <option key={task.id} value={task.id} disabled={task.is_leaf && ['doing', 'rejected'].includes(task.status)}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
-          <button type="button" className="button secondary" onClick={close} disabled={busy}>취소</button>
-          <button className="button primary" disabled={busy || (isImport && !preview)}>{isImport ? '가져오기' : '태스크 만들기'}</button>
+          <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
+          <button className="button primary" disabled={busy || (isImport && !preview)}>{isImport ? t("Import") : t("Create task", "태스크 만들기", "タスクを作成")}</button>
         </div>
       </form>
     </Dialog>
   )
 }
 
-const commentDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+const commentDate = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
 
 function useDiscussion(path, refresh) {
   const [discussion, setDiscussion] = useState(null)
@@ -642,7 +646,7 @@ function useDiscussion(path, refresh) {
     setError('')
     try {
       if (kind === 'attachments' && fields.get('file').size > 10 * 1024 * 1024) {
-        throw new Error('첨부파일은 10MB 이하여야 합니다.')
+        throw new Error(t("Attachments must be 10MB or smaller."))
       }
       await api(path + '/' + kind, {
         method: 'POST', body: kind === 'comments' ? { body: fields.get('body') } : fields,
@@ -663,19 +667,19 @@ function useDiscussion(path, refresh) {
 function Attachments({ user, thread }) {
   const { path, refresh, discussion, busy, load, submit, setError } = thread
   return <section className="discussion-section" aria-labelledby="attachments-heading">
-      <h3 id="attachments-heading"><Paperclip size={18} /> 첨부파일 <span>{discussion?.attachments.length ?? ''}</span></h3>
+      <h3 id="attachments-heading"><Paperclip size={18} />{t(" Attachments ")}<span>{discussion?.attachments.length ?? ''}</span></h3>
       {!!discussion?.attachments.length && <ul className="attachment-list">{discussion.attachments.map((file) => (
-        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
-          {file.uploaded_by === user.id && <details><summary>파일 교체</summary><form onSubmit={async e=>{
+        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString(locale, { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
+          {file.uploaded_by === user.id && <details><summary>{t("Replace file")}</summary><form onSubmit={async e=>{
             e.preventDefault()
             const form=e.currentTarget
             try { await api(path+'/attachments/'+file.id,{method:'PUT',body:new FormData(form)}); form.reset(); await load(); await refresh() }
             catch(failure){setError(failure.message)}
-          }}><input type="file" name="file" required aria-label="교체할 파일"/><button className="button secondary">교체 저장</button></form></details>}</li>
+          }}><input type="file" name="file" required aria-label={t("Replacement file")}/><button className="button secondary">{t("Save replacement")}</button></form></details>}</li>
       ))}</ul>}
       <form className="attachment-form" onSubmit={(event) => submit(event, 'attachments')}>
-        <input name="file" type="file" aria-label="첨부할 파일" required />
-        <button className="button secondary" disabled={!!busy}><Upload size={16} /> 첨부</button>
+        <input name="file" type="file" aria-label={t("File to attach")} required />
+        <button className="button secondary" disabled={!!busy}><Upload size={16} />{t(" Attach")}</button>
       </form>
     </section>
 }
@@ -683,20 +687,20 @@ function Attachments({ user, thread }) {
 function Comments({ user, thread }) {
   const { path, refresh, discussion, busy, load, submit } = thread
   return <section className="discussion-section" aria-labelledby="comments-heading">
-      <h3 id="comments-heading"><MessageSquare size={18} /> 댓글 <span>{discussion?.comments.length ?? ''}</span></h3>
-      {discussion && (!discussion.comments.length ? <p className="muted">아직 댓글이 없습니다.</p> :
+      <h3 id="comments-heading"><MessageSquare size={18} />{t(" Comments ")}<span>{discussion?.comments.length ?? ''}</span></h3>
+      {discussion && (!discussion.comments.length ? <p className="muted">{t("No comments yet.")}</p> :
         <ul className="comment-list">{discussion.comments.map((comment) => (
           <li key={comment.id}><Avatar name={comment.author_name} id={comment.author_id} /><div>
             <div className="comment-meta"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{commentDate.format(new Date(comment.created_at))}</time></div>
             <p>{comment.body}</p>
-            {comment.author_id === user.id && <details><summary>댓글 수정</summary><AutoSaveForm submit={async v=>{
+            {comment.author_id === user.id && <details><summary>{t("Edit comment", "댓글 수정", "コメントを編集")}</summary><AutoSaveForm submit={async v=>{
               await api(path+'/comments/'+comment.id,{method:'PUT',body:{body:v.body}}); await load(); await refresh()
-            }}><textarea name="body" aria-label="수정할 댓글" defaultValue={comment.body} required maxLength={2000}/></AutoSaveForm></details>}
+            }}><textarea name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></AutoSaveForm></details>}
           </div></li>
         ))}</ul>)}
       <form className="form comment-form" onSubmit={(event) => submit(event, 'comments')}>
-        <textarea name="body" aria-label="댓글 내용" placeholder="의견을 남겨 주세요." required maxLength="2000" rows="2" />
-        <button className="button primary" disabled={!!busy}>댓글 등록</button>
+        <textarea name="body" aria-label={t("Comment")} placeholder={t("Leave a comment.")} required maxLength="2000" rows="2" />
+        <button className="button primary" disabled={!!busy}>{t("Post comment")}</button>
       </form>
     </section>
 }
@@ -711,7 +715,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
     try {
       await api(path+'/tasks/'+task.id+'/'+field,{method:'PUT',body})
       await refresh()
-      setSaveNote({text:'저장했습니다.'})
+      setSaveNote({text:t("Saved.")})
     } catch(error) { setSaveNote({text:error.message,error:true}) }
     finally {setSaving(false)}
   }
@@ -727,53 +731,53 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
   const [fullHistory, setFullHistory] = useState(false)
   return (
     <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close}
-      headerAction={<button className="icon-button task-share" title="태스크 링크 복사" aria-label="태스크 링크 복사" onClick={copyLink}><Link2 size={18}/></button>}>
+      headerAction={<button className="icon-button task-share" title={t("Copy task link")} aria-label={t("Copy task link")} onClick={copyLink}><Link2 size={18}/></button>}>
       <div className="task-detail-body">
       <div className="detail-labels">
-        {copyStatus === 'copied' && <small role="status">복사했습니다.</small>}
-        {copyStatus === 'manual' && <input aria-label="태스크 공유 링크" readOnly value={shareUrl} autoFocus onFocus={e => e.target.select()} />}
+        {copyStatus === 'copied' && <small role="status">{t("Copied.")}</small>}
+        {copyStatus === 'manual' && <input aria-label={t("Task sharing link")} readOnly value={shareUrl} autoFocus onFocus={e => e.target.select()} />}
         <span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
       </div>
       <div className="task-overview">
       <dl className="task-facts">
-        <div><dt>담당자</dt><dd>{activeLeaf && data.project.role==='admin' ? <select aria-label="담당자 변경" value={task.assignee_id} disabled={saving}
-          onChange={e=>saveField('assignee',{user_id:Number(e.target.value)})}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select> : task.assignee_name || '미배정'}</dd></div>
-        {task.status !== 'rejected' && <div><dt>진행률</dt><dd><Progress value={task.progress} label="태스크 진행률" />{activeLeaf && !user.guest && task.assignee_id===user.id ?
-          <select aria-label="진행률 변경" value={task.progress} disabled={saving} onChange={e=>saveField('progress',{percent:Number(e.target.value)})}>
-            {Array.from({length:11},(_,i)=><option key={i} value={i*10}>{i*10}%{i===10?' · 완료':''}</option>)}</select> : Math.round(task.progress)+'%'}</dd>
-          {!task.is_leaf && <small>{task.completed} / {task.total}개 완료</small>}</div>}
-        {user.guest && <><div><dt>계획 시작일</dt><dd>{task.planned_start || '미정'}</dd></div>
-        <div><dt>마감일</dt><dd>{task.due_date || '미정'}{task.overdue && ' · 지연'}</dd></div></>}
+        <div><dt>{t("Assignee")}</dt><dd>{activeLeaf && data.project.role==='admin' ? <select aria-label={t("Change assignee")} value={task.assignee_id} disabled={saving}
+          onChange={e=>saveField('assignee',{user_id:Number(e.target.value)})}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select> : task.assignee_name || t("Unassigned")}</dd></div>
+        {task.status !== 'rejected' && <div><dt>{t("Progress")}</dt><dd><Progress value={task.progress} label={t("Task progress")} />{activeLeaf && !user.guest && task.assignee_id===user.id ?
+          <select aria-label={t("Change progress")} value={task.progress} disabled={saving} onChange={e=>saveField('progress',{percent:Number(e.target.value)})}>
+            {Array.from({length:11},(_,i)=><option key={i} value={i*10}>{i*10}%{i===10?t(' · Done'):''}</option>)}</select> : Math.round(task.progress)+'%'}</dd>
+          {!task.is_leaf && <small>{task.completed} / {task.total}{t(" completed")}</small>}</div>}
+        {user.guest && <><div><dt>{t("Planned start")}</dt><dd>{task.planned_start || t("Not set")}</dd></div>
+        <div><dt>{t("Due date")}</dt><dd>{task.due_date || t("Not set")}{task.overdue && t(' · Overdue')}</dd></div></>}
       </dl>
       {!user.guest && <div className="detail-schedule">
         <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />
-        {task.overdue && <small>마감 지연</small>}
+        {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
       </div>}
       </div>
       {saveNote && <small role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
-      <div className="task-detail-layout"><section className="details detail-main" aria-label="태스크 정보" tabIndex={0}>
-        <h3>설명</h3>
-        <p className="detail-description">{task.description || '등록된 설명이 없습니다.'}</p>
-        {!user.guest && <details><summary>이름·설명 수정</summary><AutoSaveForm submit={async v=>{
+      <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
+        <h3>{t("Description")}</h3>
+        <p className="detail-description">{task.description || t("No description provided.")}</p>
+        {!user.guest && <details><summary>{t("Edit title and description")}</summary><AutoSaveForm submit={async v=>{
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
-        }}><label>태스크 이름<input name="title" required maxLength={120} defaultValue={task.title}/></label>
-        <label>설명<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
+        }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
+        <label>{t("Description")}<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
-        <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
+        <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
         {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}
         <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
         </section>
-        <section className="details detail-conversation" aria-label="댓글과 변경 이력" tabIndex={0}>
+        <section className="details detail-conversation" aria-label={t("Comments and history")} tabIndex={0}>
           <Comments user={user} thread={thread} />
           <History key={String(fullHistory)} limit={fullHistory ? 100 : 10} path={path + '/history?task_id=' + task.id} revision={data} />
-          <button className="date-link" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? '최근 10건만 보기' : '전체 변경 이력 보기'}</button>
+          <button className="date-link" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? t("Show latest 10") : t("Show full history")}</button>
         </section>
       </div>
       </div>
         <div className="detail-actions">
-          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} /> 하위 태스크 추가</button>}
+          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}
@@ -782,7 +786,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
 }
 
 function AgentButton({ openAgent, expanded }) {
-  return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />AI 에이전트</button>
+  return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />{t("AI agent")}</button>
 }
 
 function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
@@ -839,7 +843,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
     setNotice(null)
     try {
       await api(path + '/tasks/' + id, { method: 'PATCH', body: { action } })
-      setNotice({ message: { claim: '작업을 가져왔습니다.', complete: '작업을 완료했습니다.', release: '작업을 반납했습니다.', reject: '작업을 반려했습니다.', reopen: '할 일 대기열로 복귀했습니다.' }[action] })
+      setNotice({ message: { claim: t("Task claimed."), complete: t("Task completed."), release: t("Task released."), reject: t("Task rejected."), reopen: t("Returned to the queue.") }[action] })
     } catch (failure) {
       setNotice({ message: failure.message, error: true })
     } finally {
@@ -853,7 +857,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
     const importing = dialog.kind === 'import'
     const result = await api(path + (importing ? '/tasks/import' : '/tasks'), { method: 'POST', body })
     setDialog(importing ? null : { kind: 'detail', id: result.id })
-    setNotice({ message: importing ? result.count + '개 태스크를 가져왔습니다.' : '태스크를 추가했습니다.' })
+    setNotice({ message: importing ? result.count + t(" tasks imported.") : t("Task added.") })
     await refresh()
   }
 
@@ -891,43 +895,43 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
     setDialog(null)
   })
   const taskDialogs = data && <>
-          {!deadline && dialog?.kind === 'detail' && !current && <Dialog title="태스크 조회" close={closeDialog}><p>태스크를 찾을 수 없습니다.</p></Dialog>}
+          {!deadline && dialog?.kind === 'detail' && !current && <Dialog title={t("View tasks")} close={closeDialog}><p>{t("Task not found.")}</p></Dialog>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
-    <Dialog title="마감 태스크" close={closeDialog}><p role="status">{loadError || (data ? '태스크를 찾을 수 없습니다.' : '태스크를 불러오는 중입니다.')}</p></Dialog>
+    <Dialog title={t("Deadline tasks")} close={closeDialog}><p role="status">{loadError || (data ? t("Task not found.") : t("Loading tasks."))}</p></Dialog>
 
   return (
     <main id="workspace-content" className="main-area" tabIndex={-1}>
       <header className="topbar">
-        <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
-        <button className="breadcrumb-home" onClick={openHome}>홈</button><ChevronRight size={15} /><h1>{data?.project.name || project.name}</h1>
+        <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
+        <button className="breadcrumb-home" onClick={openHome}>{t("Home")}</button><ChevronRight size={15} /><h1>{data?.project.name || project.name}</h1>
         <div className="project-actions">
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
-          {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>프로젝트 설정</button>}
-          <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>가져오기</button>
-          <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} /> 새 태스크</button>
+          {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>{t("Project settings")}</button>}
+          <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>
+          <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>
         </div>
       </header>
       <div className="workspace project-workspace">
-        {loadError && <div className="load-error"><p role="alert">{loadError}</p><button className="button secondary" onClick={refresh}>다시 시도</button></div>}
-        {!data && !loadError && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
+        {loadError && <div className="load-error"><p role="alert">{loadError}</p><button className="button secondary" onClick={refresh}>{t("Try again")}</button></div>}
+        {!data && !loadError && <p role="status" className="muted">{t("Loading projects.")}</p>}
         {data && <>
 
-          <div className="workspace-navigation"><nav className="view-tabs" aria-label="프로젝트 보기">
-            {(data.project.roster_enabled ? [...tabItems, {id:'roster',label:'근무표',icon:CalendarDays}] : tabItems).map(({ id, label, icon: Icon }) => (
+          <div className="workspace-navigation"><nav className="view-tabs" aria-label={t("Project views")}>
+            {(data.project.roster_enabled ? [...tabItems, {id:'roster',label:t("Work schedule"),icon:CalendarDays}] : tabItems).map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
           {tab !== 'roster' && tab !== 'insight' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
-            {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}프로젝트 요약 · 진행률 {data.totals.progress}%
+            {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
-          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}집계 대상 {data.totals.total}개 · 진행 중 {data.totals.active}개 · 완료 {data.totals.completed}개</p></>}
+          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}{t("Total: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}</p></>}
           </div>
 
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
@@ -943,7 +947,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
       </div>
       {notice && <div className={'toast' + (notice.error ? ' toast-error' : '')} role={notice.error ? 'alert' : 'status'}>
         {notice.error ? <CircleHelp size={19} /> : <CheckCircle2 size={19} />}<span>{notice.message}</span>
-        <button className="icon-button" onClick={() => setNotice(null)} aria-label="알림 닫기"><X size={17} /></button>
+        <button className="icon-button" onClick={() => setNotice(null)} aria-label={t("Close notification")}><X size={17} /></button>
       </div>}
     </main>
   )
@@ -955,22 +959,22 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
   const matches = projects?.filter(project => matchesText(project.name, project.description))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
-      <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label="프로젝트 탐색 열기"><Menu size={20} /></button>
-      <Home size={17} /><h1>프로젝트</h1>
-      <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>전역 권한 관리</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} /> 새 프로젝트</button>}</div>
+      <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
+      <Home size={17} /><h1>{t("Projects", "프로젝트", "プロジェクト")}</h1>
+      <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>{t("Global permissions")}</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} />{t(" New project")}</button>}</div>
     </header>
     <div className="workspace home-workspace">
-      {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label="프로젝트 검색" placeholder="이름 또는 설명 검색" value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
-      {!!projects?.length && !matches.length && <Empty icon={Search} title="일치하는 프로젝트가 없습니다." action={<button className="button secondary" onClick={() => setSearch('')}>검색 초기화</button>} />}
-      {missingProject && <p className="error home-error" role="alert">프로젝트를 찾을 수 없습니다. 아래 목록에서 선택하세요.</p>}
-      {projects?.length === 0 && <Empty icon={FolderOpen} title="등록된 프로젝트가 없습니다." text={openProject ? "새 프로젝트를 만들어 시작하세요." : "프로젝트 관리자에게 멤버 배정을 요청하세요."} />}
-      {!projects && !error && <p role="status" className="muted">프로젝트를 불러오는 중입니다.</p>}
+      {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label={t("Search projects")} placeholder={t("Search name or description")} value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
+      {!!projects?.length && !matches.length && <Empty icon={Search} title={t("No projects match.")} action={<button className="button secondary" onClick={() => setSearch('')}>{t("Clear search")}</button>} />}
+      {missingProject && <p className="error home-error" role="alert">{t("Project not found. Choose one below.")}</p>}
+      {projects?.length === 0 && <Empty icon={FolderOpen} title={t("No projects yet.")} text={openProject ? t("Create a project to get started.") : t("Ask a project administrator to add you.")} />}
+      {!projects && !error && <p role="status" className="muted">{t("Loading projects.")}</p>}
       {!!matches?.length && <div className="home-projects">
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
-            <span className="home-project-text"><strong>{project.name}</strong><small>최하위 작업 {project.leaf_count ?? 0}개</small>
-              <span className="home-work-counts"><b>미접수 할 일 {project.todo ?? 0}개</b><b>진행 중 {project.doing ?? 0}개</b></span>{project.description && <span>{project.description}</span>}</span>
+            <span className="home-project-text"><strong>{project.name}</strong><small>{t("Leaf tasks: ")}{project.leaf_count ?? 0}{t(" items")}</small>
+              <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span>{project.description && <span>{project.description}</span>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
@@ -1007,7 +1011,7 @@ function TokenDialog({ close, onExpired }) {
       const result = await api('/auth/token', revoking ? { method } : { method, body: {} })
       setDetails({ expires_at: result?.expires_at || null })
       setToken(result?.token || '')
-      if (revoking) setMessage('API 토큰을 폐기했습니다.')
+      if (revoking) setMessage(t("API token revoked."))
     } catch (failure) {
       handleError(failure)
     } finally {
@@ -1018,9 +1022,9 @@ function TokenDialog({ close, onExpired }) {
   async function copyToken() {
     try {
       await navigator.clipboard.writeText(token)
-      setMessage('API 토큰을 복사했습니다.')
+      setMessage(t("API token copied."))
     } catch {
-      setMessage('토큰 입력란에서 값을 직접 복사하세요.')
+      setMessage(t("Copy the token from the field manually."))
     }
   }
 
@@ -1029,37 +1033,37 @@ function TokenDialog({ close, onExpired }) {
   async function copyMcpConfig() {
     try {
       await navigator.clipboard.writeText(mcpConfig)
-      setMessage('MCP 설정을 복사했습니다.')
+      setMessage(t("MCP configuration copied."))
     } catch {
-      setMessage('MCP 설정 입력란에서 내용을 직접 복사하세요.')
+      setMessage(t("Copy the MCP configuration from the field manually."))
     }
   }
 
-  return <Dialog title="API 토큰" close={() => { if (!busy) close() }}>
+  return <Dialog title={t("API token")} close={() => { if (!busy) close() }}>
     <div className="form">
-      <p className="muted">외부 도구의 Authorization 헤더에 Bearer 토큰으로 넣으세요. 발급한 토큰은 90일 동안 사용할 수 있습니다.</p>
-      <details className="agent-connect-guide" open><summary>외부 에이전트 연결 가이드</summary>
+      <p className="muted">{t("Use this token as a Bearer token in an external tool's Authorization header. Tokens are valid for 90 days.")}</p>
+      <details className="agent-connect-guide" open><summary>{t("External agent connection guide")}</summary>
         <ol>
-          <li>이 창에서 발급한 토큰을 에이전트 실행 환경의 <code>TASKLINE_API_TOKEN</code>에 저장하세요.</li>
-          <li>클라이언트에서 <strong>Streamable HTTP</strong>를 선택하고 아래 서버 주소를 등록하세요. 인증은 Bearer를 선택해 저장한 토큰을 연결하세요.</li>
+          <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{t("in the agent's environment.")}</li>
+          <li>{t("Select ")}<strong>Streamable HTTP</strong>{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
         </ol>
-        <label>MCP 서버 주소<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
-        <label>Codex 설정 파일에 추가<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
-        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>MCP 설정 복사</button></div>
-        <p>설정을 다시 불러온 뒤 <code>projects</code> 도구를 실행하세요. 접근 가능한 프로젝트 목록이 반환되면 연결된 것입니다.</p>
-        <p>REST 연동 주소는 <code>{window.location.origin}/api</code>입니다. 같은 토큰을 <code>Authorization: Bearer</code> 헤더에 사용하세요. <a href="/api/docs" target="_blank" rel="noreferrer">API 문서 열기</a></p>
+        <label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
+        <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
+        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
+        <p>{t("Reload the configuration, then run the ")}<code>projects</code>{t(" tool. A list of accessible projects confirms the connection.")}</p>
+        <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
       </details>
-      {details?.expires_at && <p className="muted">만료일 {commentDate.format(new Date(details.expires_at))}. 새 토큰을 발급하면 기존 토큰은 즉시 폐기됩니다.</p>}
+      {details?.expires_at && <p className="muted">{t("Expires: ")}{commentDate.format(new Date(details.expires_at))}{t(". Issuing a new token immediately revokes the old one.")}</p>}
       {token && <div className="token-result">
-        <label>발급된 토큰<input value={token} readOnly onFocus={(event) => event.target.select()} /></label>
-        <button className="button secondary" onClick={copyToken}>복사</button>
-        <p className="muted">이 창을 닫기 전에 복사하여 연동 도구의 비밀 저장소에 보관하세요.</p>
+        <label>{t("Issued token")}<input value={token} readOnly onFocus={(event) => event.target.select()} /></label>
+        <button className="button secondary" onClick={copyToken}>{t("Copy")}</button>
+        <p className="muted">{t("Copy it to your integration's secret store before closing this dialog.")}</p>
       </div>}
       {message && <p className="muted" role="status">{message}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
-        {details?.expires_at && <button className="button secondary" disabled={busy} onClick={() => changeToken('DELETE')}>토큰 폐기</button>}
-        {details && <button className="button primary" disabled={busy} onClick={() => changeToken('POST')}>{details.expires_at ? '토큰 재발급' : '토큰 발급'}</button>}
+        {details?.expires_at && <button className="button secondary" disabled={busy} onClick={() => changeToken('DELETE')}>{t("Revoke token")}</button>}
+        {details && <button className="button primary" disabled={busy} onClick={() => changeToken('POST')}>{details.expires_at ? t("Reissue token") : t("Issue token")}</button>}
       </div>
     </div>
   </Dialog>
@@ -1154,21 +1158,21 @@ function SignedIn({ user, onExpired }) {
       <a className="skip-workspace" href="#workspace-content" onClick={e => {
         e.preventDefault()
         document.getElementById('workspace-content')?.focus()
-      }}>본문으로 이동</a>
+      }}>{t("Skip to content")}</a>
       <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
-      {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>다시 시도</button></div>}
+      {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {project ? <Workspace reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
-          <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label="프로젝트 탐색 열기"><Menu size={20}/></button><BarChart3 size={17}/><h1>대시보드</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
+          <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
           <div className="workspace"><Dashboard selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} reloadProjects={load} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
-      {permissions && <Dialog title="전역 권한 관리" close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
+      {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
       {agentOpen !== null && <Assistant key={'agent-' + (project?.id ?? 'home')} project={project} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
@@ -1192,8 +1196,8 @@ function App() {
     }
   }, [])
   useEffect(() => { load() }, [load])
-  if (error) return <main className="startup"><p role="alert">{error}</p><button className="button primary" onClick={load}>다시 시도</button></main>
-  if (user === undefined) return <main className="startup"><Brand /><p role="status">워크스페이스를 불러오는 중입니다.</p></main>
+  if (error) return <main className="startup"><p role="alert">{error}</p><button className="button primary" onClick={load}>{t("Try again")}</button></main>
+  if (user === undefined) return <main className="startup"><Brand /><p role="status">{t("Loading workspace.")}</p></main>
   return user ? <SignedIn user={user} onExpired={expire} /> : <AuthScreen onAuth={setUser} />
 }
 

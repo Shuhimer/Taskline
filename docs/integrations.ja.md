@@ -1,0 +1,101 @@
+# 外部エージェント連携ガイド
+
+[English](integrations.md) | [한국어](integrations.ko.md)
+
+Taskline の「API トークン → 外部エージェント接続ガイド」から、現在のサービスに合ったアドレスと Codex の設定をコピーできます。画面はブラウザーのプロトコル・ホスト・ポート（`window.location.origin`）を使用します。例えば `https://tasks.example.org:8443/projects/7` で開くと MCP アドレスは `https://tasks.example.org:8443/api/mcp` です。外部エージェントがアクセス可能な公開または社内ドメインで画面を開いてください。
+
+| 用途 | 現在のサービスのパス |
+| --- | --- |
+| REST API | `/api` |
+| Swagger UI / OpenAPI スキーマ | `/api/docs` / `/api/openapi.json` |
+| MCP（Streamable HTTP） | `/api/mcp` |
+
+RESTおよびMCPクライアントは、`Accept-Language`ヘッダーに`en`、`ko`、`ja`を指定してメッセージの言語を選択できます。既定は英語です。内蔵AIアシスタントは、別の言語を依頼しない限り、選択された言語で回答します。
+
+## API でタスクを作成
+
+Taskline 左下の API トークンからトークンを発行し、外部ツールのサーバーや自動化で `Authorization: Bearer <token>` ヘッダーを使用します。リクエストは発行したユーザーの現在のプロジェクト・タスク権限で実行されます。ローカルアドレスには別のコンピューター上のサービスから直接アクセスできないため、リモート連携には外部サービスが到達できる Taskline のアドレスが必要です。
+
+| メソッドとパス | 機能 |
+| --- | --- |
+| `GET /api/projects` | プロジェクト一覧と ID を取得 |
+| `PUT /api/admin/project-creation` | 全体管理者がメールアドレスと `allowed` で作成権限を変更 |
+| `PUT /api/projects/{project_id}/access` | プロジェクト管理者が `public_intake` で公開受付を変更 |
+| `POST /api/projects/{project_id}/members` | `email` と `role`（`admin` または `developer`）でメンバーを割り当て、または役割を変更 |
+| `DELETE /api/projects/{project_id}/members/{member_id}` | プロジェクトメンバーを削除 |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | `planned_start` と `due_date` を同時に保存。`null` で対象の日付を解除 |
+| `POST /api/projects` | プロジェクトを作成 |
+| `GET /api/projects/{project_id}` | 未終了タスクと全体進捗を取得。完了・却下を含めるには `?include_closed=true` |
+| `POST /api/projects/{project_id}/tasks` | タスクを 1 件作成。`parent_id` で既存の親を指定可能 |
+| `POST /api/projects/{project_id}/tasks/import` | ファイルインポートと同じ形式の JSON `tasks` 配列を一括登録 |
+| `PATCH /api/projects/{project_id}/tasks/{task_id}` | `action` に `claim`、`complete`、`release`、`reject`、`reopen` を指定。かんばんと同じ状態変更ルールが適用される |
+
+```bash
+TASKLINE_URL=https://taskline.example.com   # 実際のサービスアドレスに変更
+read -rsp "Taskline API token: " TASKLINE_API_TOKEN
+printf '\n'
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  "$TASKLINE_URL/api/projects"
+
+curl -fsS -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"ログイン画面","description":"メールログイン UI を実装"}' \
+  "$TASKLINE_URL/api/projects/1/tasks"
+```
+
+例のプロジェクト ID `1` は一覧で取得した ID に置き換えます。トークンはツールのサーバーに保管し、ブラウザーに配布するコードには含めないでください。
+
+## 外部 MCP エージェントを接続
+
+外部 MCP クライアントは同じ個人 Bearer トークンを使い、Taskline の `POST /api/mcp` Streamable HTTP エンドポイントに接続します。サーバーはステートレスで、ツールはトークン発行者の現在の権限で実行されます。クライアントがアクセスできるアドレスを使用してください。REST API 契約は `/api/openapi.json`、対話型ドキュメントは `/api/docs` にあります。
+
+例えば Codex を実行する環境でトークンを非表示で入力し、環境変数に設定します。
+
+```bash
+read -rsp "Taskline API token: " TASKLINE_API_TOKEN
+printf '\n'
+export TASKLINE_API_TOKEN
+```
+
+Codex の `config.toml` に以下を追加し、URL を実際のアドレスに変更します。
+
+```toml
+[mcp_servers.taskline]
+url = "https://taskline.example.com/api/mcp"
+bearer_token_env_var = "TASKLINE_API_TOKEN"
+```
+
+「API トークン → 外部エージェント接続ガイド」から現在のアドレスに合わせた設定をコピーできます。他のクライアントでは Streamable HTTP を選択し、サーバー URL と Bearer ヘッダーを設定します。リモート接続には HTTPS を使用してください。読み取り専用の `projects` ツールで接続を確認できます。空の一覧も正常な応答です。HTTP 401 の場合、トークンの期限・再発行と環境変数の受け渡しを確認します。
+
+接続後、クライアントはツール一覧と入力スキーマを取得できます。例えば `project_workspace` に `{"project_id": 1}` を渡してプロジェクトを確認し、`create_task` に `{"project_id": 1, "body": {"title": "ログイン画面"}}` を渡してタスクを作成できます。ID は実際の取得結果を使います。パスとクエリの引数は最上位に、JSON リクエスト本文は `body` に入れます。トークンの発行・無効化、ログイン・ログアウトなどの認証情報・セッション操作、およびバイナリ添付ファイルの転送は MCP で提供されません。添付ファイルには認証済み REST API を使います。
+
+トークンは秘密情報ストアで管理し、設定ファイル、ソースコード、チャット、ログに入れないでください。再発行または無効化すると以前のトークンは即座に無効になります。
+
+## WBS とタスク関係 API
+
+親の変更と関連付けはプロジェクト管理者と開発者が行います。次のパスは `/api/projects/{project_id}/tasks/{task_id}` の下にあります。
+
+| リクエスト | 動作 |
+| --- | --- |
+| `PUT /parent` | `{"parent_id":123}` でサブツリー全体を移動。`null` で最上位へ移動 |
+| `PUT /related/{other_id}` | 同一プロジェクトの 2 タスクを双方向に関連付け |
+| `DELETE /related/{other_id}` | どちら側からでも関連を解除 |
+
+プロジェクト取得結果の各タスクには `parent_id` と `related_ids` が含まれます。
+
+## 共通 LLM と外部エージェント
+
+サーバーのモデル設定は[インストールガイド](install.ja.md)を参照してください。
+
+`GET /api/agent/status` で有効状態とモデル名を確認します。Web セッションまたは個人 Bearer トークンで `POST /api/agent/chat` を呼び出します。
+
+```json
+{"project_id": 1, "message": "進行中の作業と期限をまとめてください", "apply_changes": false}
+```
+
+右側のチャットパネルはプロジェクト画面と一緒に開きます。モデルは `ask_user` ツールで必要な情報を質問できます。応答の `question` は質問と選択肢、`tools` は実行したツール名と HTTP ステータスを含みます。API クライアントは元のリクエストと質問を `history` に含め、次の `message` に回答を送って会話を続けます。
+
+応答には `message`、`proposals`（method、path、body）、`receipts`（実行した変更と HTTP 結果）が含まれます。プロジェクト ID を省略するとホームの範囲になります。続きの会話では user/assistant メッセージを `history` に渡します。既定では変更を提案します。外部エージェントが `apply_changes: true` を明示すると、現在のユーザーの権限で業務 API の変更を直接実行します。同じリクエスト内の重複ツール呼び出しは再利用されます。別のチャットリクエストは新しい実行なので、再試行前に POST の結果を確認してください。
+
+エージェントは OpenAPI からプロジェクト、権限、メンバー、タスク、予定、関係、コメント、添付のツール入力契約を読み取ります。ファイル転送、トークン発行・無効化、ログアウトはクライアントに委ね、ファイルと認証情報をモデル応答から分離します。登録・ログインは既存の認証 API を使用します。外部エージェントがツールを直接構成する場合は `/api/openapi.json` と既存 REST API をそのまま使用できます。

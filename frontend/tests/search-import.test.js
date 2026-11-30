@@ -14,7 +14,7 @@ test('import validation identifies rows and accepts children before parents', ()
   const child = {key:'b',title:'개발',parent_key:'a'}
   const parent = {key:'a',title:'프로젝트'}
   assert.doesNotThrow(() => validateImport([child,parent]))
-  assert.throws(() => validateImport([child]), /1행.*상위/)
-  assert.throws(() => validateImport([parent,{...parent,key:' a '}]), /2행.*1행.*중복/)
-  assert.throws(() => validateImport([null]), /1행/)
+  assert.throws(() => validateImport([child]), /Row 1.*parent key/)
+  assert.throws(() => validateImport([parent,{...parent,key:' a '}]), /Row 2.*duplicates row 1/)
+  assert.throws(() => validateImport([null]), /row 1/)
 })

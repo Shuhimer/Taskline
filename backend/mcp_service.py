@@ -5,6 +5,11 @@ import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
+try:
+    from .locale_messages import language, translate
+except ImportError:
+    from locale_messages import language, translate
+
 VERSIONS = ("2025-11-25", "2025-06-18")
 DESCRIPTIONS = {
     "projects": "List accessible projects and their IDs. Start here to choose a project.",
@@ -19,7 +24,7 @@ def reply(request_id, result):
     return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
-def error(request_id, code, message, status=200):
+def rpc_error(request_id, code, message, status=200):
     return JSONResponse({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}, status_code=status)
 
 
@@ -49,7 +54,8 @@ async def call_tool(request, entry, name, arguments):
         raise ValueError("offset must be a nonnegative integer.")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline") as client:
         response = await client.request(method, path, params=query, json=body,
-                                        headers={"Authorization": request.headers["authorization"]})
+                                        headers={"Authorization": request.headers["authorization"],
+                                                 "Accept-Language": request.headers.get("accept-language", "en")})
     output = response.json() if response.content else {"ok": True}
     if response.is_error:
         output = {"status": response.status_code, "detail": output}
@@ -60,6 +66,11 @@ async def call_tool(request, entry, name, arguments):
 
 
 async def handle(request: Request, user, catalog):
+    lang = language(request.headers.get("accept-language"))
+
+    def error(request_id, code, message, status=200):
+        return rpc_error(request_id, code, translate(message, lang), status)
+
     # This endpoint is for server-to-server agents. Reject browser origins.
     if "origin" in request.headers:
         return error(None, -32600, "Browser origins are not supported.", 403)
@@ -85,7 +96,7 @@ async def handle(request: Request, user, catalog):
         requested = params.get("protocolVersion")
         return reply(rid, {"protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                            "capabilities": {"tools": {}}, "serverInfo": {"name": "taskline", "version": "1.0"},
-                           "instructions": "Start with projects, then project_workspace. Use project_id from the results. Mutating tools apply immediately."})
+                           "instructions": translate("Start with projects, then project_workspace. Use project_id from the results. Mutating tools apply immediately.", lang)})
     if method == "ping":
         return reply(rid, {})
     if method not in ("tools/list", "tools/call"):
@@ -93,7 +104,7 @@ async def handle(request: Request, user, catalog):
     tools = external_tools(request.app, user, catalog)
     if method == "tools/list":
         return reply(rid, {"tools": [
-            {"name": name, "description": DESCRIPTIONS.get(name, entry[0]["function"]["description"]),
+            {"name": name, "description": translate(DESCRIPTIONS.get(name, entry[0]["function"]["description"]), lang),
              "inputSchema": entry[0]["function"]["parameters"], "annotations": {"readOnlyHint": entry[1] == "GET"}}
             for name, entry in tools.items()]})
     name = params.get("name")

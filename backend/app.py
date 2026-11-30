@@ -11,6 +11,10 @@ from urllib.parse import quote
 
 import psycopg
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
@@ -54,7 +58,7 @@ class TaskFields(TaskSchedule):
     @model_validator(mode="after")
     def valid_interval(self):
         if self.planned_start and self.due_date and self.planned_start > self.due_date:
-            raise ValueError("마감일은 계획 시작일 이후여야 합니다.")
+            raise ValueError("The due date must be on or after the planned start date.")
         return self
 
     @model_validator(mode="after")
@@ -115,6 +119,34 @@ async def lifespan(_app):
 app = FastAPI(lifespan=lifespan, title="Taskline API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 
 
+try:
+    from .locale_messages import language, translate
+except ImportError:
+    from locale_messages import language, translate
+
+
+@app.exception_handler(StarletteHTTPException)
+async def localized_http_error(request: Request, exc: StarletteHTTPException):
+    lang = language(request.headers.get("accept-language"))
+    return JSONResponse({"detail": translate(exc.detail, lang)}, status_code=exc.status_code,
+                        headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def localized_validation_error(request: Request, exc: RequestValidationError):
+    errors = exc.errors()
+    lang = language(request.headers.get("accept-language"))
+    if lang in ("ko", "ja"):
+        for error in errors:
+            message = error.get("msg", "")
+            if message.startswith("Value error, "):
+                error["msg"] = translate(message[len("Value error, "):], lang)
+            else:
+                # The field and error type remain available for clients and diagnostics.
+                error["msg"] = "입력값을 확인하세요." if lang == "ko" else "入力内容を確認してください。"
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
 def password_digest(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
@@ -139,7 +171,7 @@ def start_session(db, response, user_id):
 def session_user(request: Request):
     token = request.cookies.get(COOKIE)
     if not token:
-        raise HTTPException(401, "로그인이 필요합니다.")
+        raise HTTPException(401, "Please sign in.")
     with connect() as db:
         user = db.execute(
             """SELECT u.id, u.name, u.email, u.can_create, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
@@ -147,7 +179,7 @@ def session_user(request: Request):
             (token_digest(token),),
         ).fetchone()
     if user is None:
-        raise HTTPException(401, "로그인 세션이 만료되었습니다.")
+        raise HTTPException(401, "Your session has expired.")
     return user
 
 
@@ -173,7 +205,7 @@ def api_token_user(credentials: Annotated[HTTPAuthorizationCredentials | None, D
             ).fetchone()
         if user is not None:
             return user
-    raise HTTPException(401, "유효한 API 토큰이 필요합니다.", headers={"WWW-Authenticate": "Bearer"})
+    raise HTTPException(401, "A valid API token is required.", headers={"WWW-Authenticate": "Bearer"})
 
 
 User = Annotated[dict, Depends(current_user)]
@@ -195,10 +227,10 @@ def auth_config():
 @app.post("/api/auth/register", status_code=201)
 def register(data: Registration, response: Response):
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", data.email):
-        raise HTTPException(422, "이메일 주소를 확인하세요.")
+        raise HTTPException(422, "Please check the email address.")
     signup_code = os.getenv("SIGNUP_CODE")
     if signup_code and not secrets.compare_digest(signup_code.encode(), data.signup_code.encode()):
-        raise HTTPException(403, "가입 코드가 올바르지 않습니다.")
+        raise HTTPException(403, "The signup code is invalid.")
     salt = secrets.token_bytes(16)
     stored = salt.hex() + ":" + password_digest(data.password, salt)
     try:
@@ -209,7 +241,7 @@ def register(data: Registration, response: Response):
             ).fetchone()
             start_session(db, response, user["id"])
     except UniqueViolation:
-        raise HTTPException(409, "이미 가입한 이메일입니다.") from None
+        raise HTTPException(409, "This email address is already registered.") from None
     return user
 
 
@@ -222,7 +254,7 @@ def login(data: Credentials, response: Response):
         salt, digest = user.pop("password_hash").split(":") if user else ("00" * 16, "0" * 128)
         matches = secrets.compare_digest(password_digest(data.password, bytes.fromhex(salt)), digest)
         if user is None or not matches:
-            raise HTTPException(401, "이메일 또는 비밀번호를 확인하세요.")
+            raise HTTPException(401, "Please check your email address or password.")
         start_session(db, response, user["id"])
     return user
 
@@ -293,7 +325,7 @@ class CreationPermission(MemberInput):
 @app.get("/api/admin/project-creation")
 def list_creators(user: User):
     if not user["is_admin"]:
-        raise HTTPException(403, "관리자 권한이 필요합니다.")
+        raise HTTPException(403, "Administrator access is required.")
     with connect() as db:
         return db.execute("SELECT name, email, is_admin FROM users WHERE is_admin OR can_create ORDER BY name, id").fetchall()
 
@@ -305,14 +337,14 @@ def administrator_permission(data: CreationPermission, user: User):
         db.execute("SELECT pg_advisory_xact_lock(78516432)")
         actor = db.execute("SELECT is_admin FROM users WHERE id=%s", (user["id"],)).fetchone()
         if not actor or not actor["is_admin"]:
-            raise HTTPException(403, "전체 관리자 권한이 필요합니다.")
+            raise HTTPException(403, "System administrator access is required.")
         target = db.execute("SELECT id, is_admin FROM users WHERE email=%s FOR UPDATE", (data.email,)).fetchone()
         if not target:
-            raise HTTPException(404, "등록된 계정을 찾을 수 없습니다.")
+            raise HTTPException(404, "The registered account was not found.")
         if target["is_admin"] and not data.allowed and not db.execute(
             "SELECT 1 FROM users WHERE is_admin AND id<>%s LIMIT 1", (target["id"],)
         ).fetchone():
-            raise HTTPException(409, "마지막 전체 관리자 권한은 해제할 수 없습니다.")
+            raise HTTPException(409, "The last system administrator cannot be removed.")
         return db.execute("UPDATE users SET is_admin=%s WHERE id=%s RETURNING id, name, is_admin",
                           (data.allowed, target["id"])).fetchone()
 
@@ -320,14 +352,14 @@ def administrator_permission(data: CreationPermission, user: User):
 @app.put("/api/admin/project-creation")
 def creation_permission(data: CreationPermission, user: User):
     if not user["is_admin"]:
-        raise HTTPException(403, "관리자 권한이 필요합니다.")
+        raise HTTPException(403, "Administrator access is required.")
     with connect() as db:
         if not data.allowed and db.execute("SELECT 1 FROM users WHERE email=%s AND is_admin", (data.email,)).fetchone():
-            raise HTTPException(409, "전체 관리자는 항상 프로젝트를 생성할 수 있습니다.")
+            raise HTTPException(409, "System administrators can always create projects.")
         account = db.execute("UPDATE users SET can_create = %s WHERE email = %s RETURNING id, name, can_create",
                              (data.allowed, data.email)).fetchone()
         if not account:
-            raise HTTPException(404, "등록된 계정을 찾을 수 없습니다.")
+            raise HTTPException(404, "The registered account was not found.")
         return account
 
 
@@ -372,7 +404,7 @@ def edit_task_text(project_id: TaskId, task_id: TaskId, data: TaskText, user: Us
 @app.post("/api/projects", status_code=201)
 def create_project(data: ProjectInput, user: User):
     if not (user["is_admin"] or user["can_create"]):
-        raise HTTPException(403, "프로젝트 생성 권한이 필요합니다.")
+        raise HTTPException(403, "Permission to create projects is required.")
     with connect() as db:
         project = db.execute(
             "INSERT INTO projects (name, description, owner_id, public_intake) VALUES (%s, %s, %s, %s) RETURNING id, name, description, owner_id, public_intake",
@@ -389,7 +421,7 @@ def get_project(db, project_id, user, *, lock=False):
     member = db.execute("SELECT role FROM project_members WHERE project_id=%s AND user_id=%s",
                         (project_id, user["id"])).fetchone()
     if not project or not (project["public_intake"] or member or user["is_admin"]):
-        raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
+        raise HTTPException(404, "Project not found.")
     project["role"] = "admin" if user["is_admin"] or project["owner_id"] == user["id"] else member["role"] if member else "guest"
     return project
 
@@ -397,7 +429,7 @@ def get_project(db, project_id, user, *, lock=False):
 def require_manager(db, project_id, user):
     project = get_project(db, project_id, user, lock=True)
     if project["role"] != "admin":
-        raise HTTPException(403, "프로젝트 관리자 권한이 필요합니다.")
+        raise HTTPException(403, "Project administrator access is required.")
     return project
 
 
@@ -415,9 +447,9 @@ def assign_member(project_id: TaskId, data: MemberRole, user: User):
         project = require_manager(db, project_id, user)
         member = db.execute("SELECT id, name FROM users WHERE email=%s", (data.email,)).fetchone()
         if not member:
-            raise HTTPException(404, "등록된 계정을 찾을 수 없습니다.")
+            raise HTTPException(404, "The registered account was not found.")
         if member["id"] == project["owner_id"] and data.role != "admin":
-            raise HTTPException(409, "소유자의 관리자 권한은 유지해야 합니다.")
+            raise HTTPException(409, "The owner must retain administrator access.")
         db.execute("""INSERT INTO project_members (project_id,user_id,role) VALUES (%s,%s,%s)
                    ON CONFLICT (project_id,user_id) DO UPDATE SET role=excluded.role""",
                    (project_id, member["id"], data.role))
@@ -429,10 +461,10 @@ def remove_member(project_id: TaskId, member_id: TaskId, user: User):
     with connect() as db:
         project = require_manager(db, project_id, user)
         if project["owner_id"] == member_id:
-            raise HTTPException(409, "프로젝트 소유자는 해제할 수 없습니다.")
+            raise HTTPException(409, "The project owner cannot be removed.")
         if db.execute("SELECT 1 FROM tasks WHERE project_id=%s AND assignee_id=%s AND status='doing'",
                       (project_id, member_id)).fetchone():
-            raise HTTPException(409, "진행 중인 작업을 먼저 완료하거나 반납하세요.")
+            raise HTTPException(409, "Complete or release the active task first.")
         db.execute("DELETE FROM project_members WHERE project_id=%s AND user_id=%s", (project_id, member_id))
 
 
@@ -442,7 +474,7 @@ def get_task(db, project_id, task_id):
         (project_id, task_id),
     ).fetchone()
     if task is None:
-        raise HTTPException(404, "태스크를 찾을 수 없습니다.")
+        raise HTTPException(404, "Task not found.")
     return task
 
 
@@ -460,9 +492,9 @@ def prepare_parent(db, project_id, parent_id):
     if has_children(db, project_id, parent_id):
         return
     if parent["status"] == "doing":
-        raise HTTPException(409, "진행 중인 작업을 먼저 완료하거나 반납하세요.")
+        raise HTTPException(409, "Complete or release the active task first.")
     if parent["status"] == "rejected":
-        raise HTTPException(409, "반려된 태스크에는 하위 태스크를 추가할 수 없습니다.")
+        raise HTTPException(409, "Children cannot be added to a rejected task.")
     db.execute("UPDATE tasks SET status = 'todo', manual_progress=0, assignee_id = NULL, started_at=NULL, ended_at=NULL WHERE id = %s", (parent_id,))
 
 
@@ -566,7 +598,7 @@ def create_task(project_id: TaskId, data: TaskInput, user: User):
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
         if project["role"] == "guest" and data.parent_id is not None:
-            raise HTTPException(403, "공개 접수는 최상위에 등록하세요.")
+            raise HTTPException(403, "Public submissions must be top-level tasks.")
         prepare_parent(db, project_id, data.parent_id)
         task = insert_task(db, project_id, data.parent_id, data)
         refresh_due_dates(db, project_id)
@@ -576,32 +608,32 @@ def create_task(project_id: TaskId, data: TaskInput, user: User):
                 SELECT project_id,%s,id FROM project_tags WHERE project_id=%s AND id=ANY(%s)""",
                 (task["id"], project_id, list(tag_ids)))
             if result.rowcount != len(tag_ids):
-                raise HTTPException(422, "이 프로젝트에 등록된 태그를 선택하세요.")
+                raise HTTPException(422, "Select tags registered in this project.")
         return task
 
 
 def order_import(tasks):
     if any(task.depth is not None for task in tasks):
         if any(task.parent_key is not None for task in tasks):
-            raise HTTPException(422, "depth와 parent_key는 같은 파일에서 함께 사용할 수 없습니다.")
+            raise HTTPException(422, "depth and parent_key cannot be used together in the same file.")
         ancestors = []
         resolved = []
         for row, task in enumerate(tasks, 1):
             depth = task.depth or 0
             if depth > len(ancestors):
-                raise HTTPException(422, f"데이터 {row}행의 depth에 해당하는 상위 태스크가 없습니다.")
+                raise HTTPException(422, f"No parent task exists for the depth in data row {row}.")
             del ancestors[depth:]
             resolved.append(task.model_copy(update={"parent_key": ancestors[-1] if ancestors else None}))
             ancestors.append(task.key)
         tasks = resolved
     by_key = {task.key: task for task in tasks}
     if len(by_key) != len(tasks):
-        raise HTTPException(422, "가져오기 파일에 중복된 key가 있습니다.")
+        raise HTTPException(422, "The import file contains duplicate keys.")
 
     children = defaultdict(list)
     for task in tasks:
         if task.parent_key is not None and task.parent_key not in by_key:
-            raise HTTPException(422, f"상위 태스크 key를 찾을 수 없습니다. ({task.parent_key})")
+            raise HTTPException(422, f"Parent task key not found: {task.parent_key}.")
         children[task.parent_key].append(task)
 
     queue = deque(children[None])
@@ -611,7 +643,7 @@ def order_import(tasks):
         ordered.append(task)
         queue.extend(children[task.key])
     if len(ordered) != len(tasks):
-        raise HTTPException(422, "태스크의 상위 관계가 순환합니다.")
+        raise HTTPException(422, "The task hierarchy contains a cycle.")
     return ordered
 
 
@@ -622,7 +654,7 @@ def import_tasks(project_id: TaskId, data: TaskImport, user: User):
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
         if project["role"] == "guest" and data.parent_id is not None:
-            raise HTTPException(403, "공개 접수는 최상위에 등록하세요.")
+            raise HTTPException(403, "Public submissions must be top-level tasks.")
         prepare_parent(db, project_id, data.parent_id)
         for task in ordered:
             parent_id = data.parent_id if task.parent_key is None else ids[task.parent_key]
@@ -633,7 +665,7 @@ def import_tasks(project_id: TaskId, data: TaskImport, user: User):
 
 def require_task_editor(db, project_id, user):
     if get_project(db, project_id, user, lock=True)["role"] == "guest":
-        raise HTTPException(403, "프로젝트 개발자 권한이 필요합니다.")
+        raise HTTPException(403, "Project developer access is required.")
 
 
 @app.put("/api/projects/{project_id}/tasks/{task_id}/parent", status_code=204)
@@ -648,7 +680,7 @@ def move_task(project_id: TaskId, task_id: TaskId, data: ParentChange, user: Use
                     SELECT t.id, t.parent_id FROM tasks t JOIN ancestors a ON t.id=a.parent_id
                 ) SELECT 1 FROM ancestors WHERE id=%s""", (project_id, data.parent_id, task_id)).fetchone()
             if cycle:
-                raise HTTPException(409, "자신이나 하위 태스크로 이동할 수 없습니다.")
+                raise HTTPException(409, "A task cannot be moved under itself or a descendant.")
         prepare_parent(db, project_id, data.parent_id)
         old_parent = db.execute("SELECT parent_id FROM tasks WHERE id=%s", (task_id,)).fetchone()["parent_id"]
         db.execute("UPDATE tasks SET parent_id=%s WHERE id=%s", (data.parent_id, task_id))
@@ -664,7 +696,7 @@ def link_tasks(project_id: TaskId, task_id: TaskId, other_id: TaskId, user: User
         get_task(db, project_id, task_id)
         get_task(db, project_id, other_id)
         if task_id == other_id:
-            raise HTTPException(422, "다른 태스크를 선택하세요.")
+            raise HTTPException(422, "Select a different task.")
         first, second = sorted((task_id, other_id))
         db.execute("INSERT INTO task_relations VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (project_id, first, second))
 
@@ -691,7 +723,7 @@ def schedule_task(project_id: TaskId, task_id: TaskId, data: TaskSchedule, user:
                 (data.planned_start, task_id),
             ).fetchone()
         if data.planned_start and data.due_date and data.planned_start > data.due_date:
-            raise HTTPException(422, "마감일은 계획 시작일 이후여야 합니다.")
+            raise HTTPException(422, "The due date must be on or after the planned start date.")
         result = db.execute(
             "UPDATE tasks SET planned_start = %s, due_date = %s WHERE id = %s RETURNING planned_start, due_date",
             (data.planned_start, data.due_date, task_id),
@@ -706,31 +738,31 @@ def change_task(project_id: TaskId, task_id: TaskId, data: TaskAction, user: Use
         require_task_editor(db, project_id, user)
         task = get_task(db, project_id, task_id)
         if has_children(db, project_id, task_id):
-            raise HTTPException(409, "최하위 태스크에서만 작업 상태를 바꿀 수 있습니다.")
+            raise HTTPException(409, "Only leaf task status can be changed.")
 
         status, owner = task["status"], task["assignee_id"]
         if data.action == "claim":
             if status == "todo":
                 status, owner = "doing", user["id"]
             elif status != "doing" or owner != user["id"]:
-                raise HTTPException(409, "이미 배정되었거나 완료된 작업입니다.")
+                raise HTTPException(409, "This task is already assigned or completed.")
         elif data.action == "complete":
             if owner != user["id"] or status not in ("doing", "done"):
-                raise HTTPException(409, "본인이 가져온 작업만 완료할 수 있습니다.")
+                raise HTTPException(409, "You can only complete tasks you claimed.")
             status = "done"
         elif data.action == "reject":
             if status == "todo" or (status == "doing" and owner == user["id"]):
                 status, owner = "rejected", None
             elif status != "rejected":
-                raise HTTPException(409, "미배정 태스크 또는 본인이 진행 중인 태스크만 반려할 수 있습니다.")
+                raise HTTPException(409, "You can only reject unassigned tasks or tasks you are working on.")
         elif data.action == "reopen":
             if status not in ("done", "rejected", "todo"):
-                raise HTTPException(409, "이미 진행 중인 작업입니다.")
+                raise HTTPException(409, "This task is already in progress.")
             status, owner = "todo", None
         elif status == "doing" and owner == user["id"]:
             status, owner = "todo", None
         elif status != "todo":
-            raise HTTPException(409, "본인이 진행 중인 작업만 반납할 수 있습니다.")
+            raise HTTPException(409, "You can only release tasks you are working on.")
 
         if status == task["status"]:
             return task
@@ -782,16 +814,16 @@ def edit_comment(project_id: TaskId, task_id: TaskId, comment_id: TaskId, data: 
         get_task(db, project_id, task_id)
         if not db.execute("UPDATE task_comments SET body=%s WHERE id=%s AND task_id=%s AND author_id=%s",
                           (data.body, comment_id, task_id, user["id"])).rowcount:
-            raise HTTPException(404, "수정 가능한 댓글을 찾을 수 없습니다.")
+            raise HTTPException(404, "Editable comment not found.")
 
 
 def read_attachment(file):
     filename = re.split(r"[/\\]", file.filename or "")[-1].strip()
     if not filename or len(filename) > 255 or any(ord(char) < 32 for char in filename):
-        raise HTTPException(422, "첨부파일 이름을 확인하세요.")
+        raise HTTPException(422, "Please check the attachment name.")
     content = file.file.read(MAX_ATTACHMENT + 1)
     if not content or len(content) > MAX_ATTACHMENT:
-        raise HTTPException(422, "첨부파일은 1바이트 이상 10MB 이하여야 합니다.")
+        raise HTTPException(422, "Attachments must be between 1 byte and 10 MB.")
     return filename, content
 
 
@@ -805,7 +837,7 @@ def replace_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskI
         if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s
                             WHERE id=%s AND task_id=%s AND uploaded_by=%s""",
                           (filename, len(content), content, attachment_id, task_id, user["id"])).rowcount:
-            raise HTTPException(404, "교체 가능한 첨부를 찾을 수 없습니다.")
+            raise HTTPException(404, "Replaceable attachment not found.")
 
 
 @app.post("/api/projects/{project_id}/tasks/{task_id}/attachments", status_code=201)
@@ -833,7 +865,7 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
             (project_id, task_id, attachment_id),
         ).fetchone()
     if attachment is None:
-        raise HTTPException(404, "첨부파일을 찾을 수 없습니다.")
+        raise HTTPException(404, "Attachment not found.")
     return Response(
         content=attachment["content"], media_type="application/octet-stream",
         headers={
@@ -901,7 +933,7 @@ def set_progress(project_id: TaskId, task_id: TaskId, data: ProgressInput, user:
         require_task_editor(db, project_id, user)
         task = get_task(db, project_id, task_id)
         if has_children(db, project_id, task_id) or task["assignee_id"] != user["id"] or task["status"] != "doing":
-            raise HTTPException(409, "본인이 진행 중인 최하위 작업에서 진행률을 입력하세요.")
+            raise HTTPException(409, "Set progress on a leaf task you are working on.")
         db.execute("""UPDATE tasks SET manual_progress=%s,
             status=CASE WHEN %s=100 THEN 'done' ELSE status END,
             ended_at=CASE WHEN %s=100 THEN now() ELSE ended_at END WHERE id=%s""",
@@ -918,7 +950,7 @@ def order_task(project_id: TaskId, task_id: TaskId, data: OrderInput, user: User
                           (project_id,task_id)).fetchall()
         ids = [row["id"] for row in rows]
         if data.target_id not in ids:
-            raise HTTPException(409, "같은 상위 태스크에 속한 작업끼리 순서를 바꿀 수 있습니다.")
+            raise HTTPException(409, "Only tasks with the same parent can be reordered.")
         if task_id == data.target_id:
             return
         ids.remove(task_id)
@@ -943,9 +975,9 @@ def rename_tag(project_id: TaskId, tag_id: TaskId, data: TagInput, user: User):
             result = db.execute("UPDATE project_tags SET name=%s WHERE project_id=%s AND id=%s",
                                 (data.name, project_id, tag_id))
         except UniqueViolation:
-            raise HTTPException(409, "이미 사용 중인 태그 이름입니다.") from None
+            raise HTTPException(409, "This tag name is already in use.") from None
         if not result.rowcount:
-            raise HTTPException(404, "태그를 찾을 수 없습니다.")
+            raise HTTPException(404, "Tag not found.")
 
 
 @app.delete("/api/projects/{project_id}/tags/{tag_id}", status_code=204)
@@ -961,7 +993,7 @@ def tag_task(project_id: TaskId, task_id: TaskId, tag_id: TaskId, user: User):
         require_task_editor(db,project_id,user)
         get_task(db,project_id,task_id)
         if not db.execute("SELECT 1 FROM project_tags WHERE project_id=%s AND id=%s",(project_id,tag_id)).fetchone():
-            raise HTTPException(404,"프로젝트 태그를 찾을 수 없습니다.")
+            raise HTTPException(404,"Project tag not found.")
         db.execute("INSERT INTO task_tags VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(project_id,task_id,tag_id))
 
 
@@ -975,7 +1007,7 @@ def untag_task(project_id: TaskId, task_id: TaskId, tag_id: TaskId, user: User):
 
 def project_member(db, project_id, user_id):
     if not db.execute("SELECT 1 FROM project_members WHERE project_id=%s AND user_id=%s",(project_id,user_id)).fetchone():
-        raise HTTPException(422,"프로젝트에 배정된 멤버를 선택하세요.")
+        raise HTTPException(422,"Select a member assigned to the project.")
 
 
 @app.put("/api/projects/{project_id}/tasks/{task_id}/assignee", status_code=204)
@@ -985,7 +1017,7 @@ def reassign_task(project_id: TaskId, task_id: TaskId, data: MemberTarget, user:
         task=get_task(db,project_id,task_id)
         project_member(db,project_id,data.user_id)
         if task["status"]!="doing" or has_children(db,project_id,task_id):
-            raise HTTPException(409,"진행 중인 최하위 작업만 재배정할 수 있습니다.")
+            raise HTTPException(409,"Only active leaf tasks can be reassigned.")
         db.execute("UPDATE tasks SET assignee_id=%s WHERE id=%s",(data.user_id,task_id))
 
 
@@ -995,7 +1027,7 @@ def delete_task(project_id: TaskId, task_id: TaskId, user: User):
         require_manager(db,project_id,user)
         task=get_task(db,project_id,task_id)
         if task["status"] not in ("done","rejected") or has_children(db,project_id,task_id):
-            raise HTTPException(409,"완료 또는 반려된 최하위 작업만 삭제할 수 있습니다.")
+            raise HTTPException(409,"Only completed or rejected leaf tasks can be deleted.")
         db.execute("DELETE FROM tasks WHERE id=%s",(task_id,))
         refresh_due_dates(db, project_id)
 
@@ -1005,7 +1037,7 @@ def transfer_owner(project_id: TaskId, data: MemberTarget, user: User):
     with connect() as db:
         project=require_manager(db,project_id,user)
         if not user["is_admin"] and project["owner_id"]!=user["id"]:
-            raise HTTPException(403,"소유자 또는 전체 관리자만 이전할 수 있습니다.")
+            raise HTTPException(403,"Only the owner or a system administrator can transfer ownership.")
         project_member(db,project_id,data.user_id)
         db.execute("UPDATE project_members SET role='admin' WHERE project_id=%s AND user_id=%s",(project_id,data.user_id))
         db.execute("UPDATE projects SET owner_id=%s WHERE id=%s",(data.user_id,project_id))
@@ -1017,7 +1049,7 @@ def member_role(project_id: TaskId, member_id: TaskId, data: RoleInput, user: Us
         project=require_manager(db,project_id,user)
         project_member(db,project_id,member_id)
         if project["owner_id"]==member_id and data.role!="admin":
-            raise HTTPException(409,"소유자는 관리자여야 합니다.")
+            raise HTTPException(409,"The owner must be an administrator.")
         db.execute("UPDATE project_members SET role=%s WHERE project_id=%s AND user_id=%s",(data.role,project_id,member_id))
 
 
@@ -1093,7 +1125,7 @@ def developer_dashboard(user: User):
 @app.get("/api/admin/dashboard")
 def admin_dashboard(user: User):
     if not user["is_admin"]:
-        raise HTTPException(403,"전체 관리자 권한이 필요합니다.")
+        raise HTTPException(403,"System administrator access is required.")
     return dashboard(user)
 
 
@@ -1175,7 +1207,7 @@ def set_project_features(project_id: TaskId, data: RosterFeature, user: User):
 def roster_project(db, project_id, user):
     project = get_project(db, project_id, user)
     if not project["roster_enabled"]:
-        raise HTTPException(404, "이 프로젝트의 근무표가 비활성화되어 있습니다.")
+        raise HTTPException(404, "The roster is disabled for this project.")
     return project
 
 
@@ -1197,7 +1229,7 @@ class RosterMembership(BaseModel):
 def require_roster_editor(db, project_id, member_id, user):
     project = roster_project(db, project_id, user)
     if project["role"] != "admin" and (project["role"] == "guest" or member_id != user["id"]):
-        raise HTTPException(403, "다른 멤버의 근무표는 관리자만 수정할 수 있습니다.")
+        raise HTTPException(403, "Only administrators can edit another member’s roster.")
 
 
 @app.put("/api/projects/{project_id}/roster/members/{member_id}", status_code=204)
@@ -1206,7 +1238,7 @@ def roster_membership(project_id: TaskId, member_id: TaskId, data: RosterMembers
         require_roster_editor(db, project_id, member_id, user)
         if not db.execute("UPDATE users u SET roster_managed=%s FROM project_members m WHERE m.project_id=%s AND m.user_id=%s AND u.id=m.user_id",
                           (data.managed, project_id, member_id)).rowcount:
-            raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
+            raise HTTPException(422, "Select a project member.")
 
 
 class RosterDates(BaseModel):
@@ -1221,14 +1253,14 @@ class RosterRange(RosterDates):
 
 def check_roster_range(db, project_id, data, user):
     if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
-        raise HTTPException(422, "같은 달 안에서 시작일과 종료일을 선택하세요.")
+        raise HTTPException(422, "Select start and end dates in the same month.")
     require_roster_editor(db, project_id, data.user_id, user)
     member = db.execute("SELECT u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s FOR SHARE",
                         (project_id, data.user_id)).fetchone()
     if not member:
-        raise HTTPException(422, "프로젝트 멤버를 선택하세요.")
+        raise HTTPException(422, "Select a project member.")
     if not member["roster_managed"]:
-        raise HTTPException(409, "일정 관리 대상에 포함한 후 입력하세요.")
+        raise HTTPException(409, "Add the member to scheduling before entering availability.")
 
 
 @app.delete("/api/projects/{project_id}/roster/members/{member_id}/month", status_code=204)
