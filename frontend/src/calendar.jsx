@@ -28,8 +28,8 @@ function rowColors(depth, hue) {
 }
 
 function CalendarBar({ task, start, end, position, open }) {
-  const first = task.planned_start || task.due_date
   const last = task.due_date || task.planned_start
+  const first = task.planned_start && task.planned_start <= last ? task.planned_start : last
   if (!first) return <small className="cal-note">일정 미정</small>
   const left = Math.max(start, position(first))
   const right = Math.min(end, position(last, true))

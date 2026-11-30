@@ -32,8 +32,9 @@ const tabItems = [
 ]
 const taskCode = (id) => 'TASK-' + String(id).padStart(3, '0')
 
-function Brand() {
-  return <div className="brand"><img src="/mark.svg" alt="" /><span>Taskline</span></div>
+function Brand({ openHome }) {
+  const content = <><img src="/mark.svg" alt="" /><span>Taskline</span></>
+  return openHome ? <button className="brand brand-home" type="button" aria-label="Taskline 홈" onClick={openHome}>{content}</button> : <div className="brand">{content}</div>
 }
 
 function Avatar({ name, id }) {
@@ -164,7 +165,7 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label="프로젝트 탐색 닫기" onClick={closeMobile} />}
       <aside className={'sidebar' + (mobileOpen ? ' mobile-open' : '')}>
-        <Brand />
+        <Brand openHome={openHome} />
         <button className={'project-link home-link' + (!dashboard && projectId === null ? ' current' : '')}
           aria-current={!dashboard && projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />홈</button>
         <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />대시보드</button>
@@ -700,7 +701,7 @@ function Comments({ user, thread }) {
     </section>
 }
 
-function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user, close, newTask, onAction, busy, path, actionError }) {
+function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, busy, path, actionError }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const [saving,setSaving] = useState(false)
   const [saveNote,setSaveNote] = useState(null)
@@ -751,9 +752,8 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
       </div>}
       </div>
       {saveNote && <small role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
-      <div className="task-detail-layout"><div className="details detail-main">
+      <div className="task-detail-layout"><section className="details detail-main" aria-label="태스크 정보" tabIndex={0}>
         <h3>설명</h3>
-        {parent && <div className="card-parent"><GitBranch size={16} /><span>{parent.title}</span></div>}
         <p className="detail-description">{task.description || '등록된 설명이 없습니다.'}</p>
         {!user.guest && <details><summary>이름·설명 수정</summary><AutoSaveForm submit={async v=>{
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
@@ -762,16 +762,14 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, parent, user,
         <Attachments user={user} thread={thread} />
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">실제 시작 {task.started_at ? commentDate.format(new Date(task.started_at)) : '—'} · 실제 종료 {task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
-        {!user.guest && <details className="task-edit-panel"><summary>작업 설정</summary>
-          <TaskControls task={task} path={path} data={data} user={user} refresh={refresh} close={close} />
-        </details>}
+        {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}
         <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
-        </div>
-        <div className="details detail-conversation">
+        </section>
+        <section className="details detail-conversation" aria-label="댓글과 변경 이력" tabIndex={0}>
           <Comments user={user} thread={thread} />
           <History key={String(fullHistory)} limit={fullHistory ? 100 : 10} path={path + '/history?task_id=' + task.id} revision={data} />
           <button className="date-link" onClick={() => setFullHistory(!fullHistory)}>{fullHistory ? '최근 10건만 보기' : '전체 변경 이력 보기'}</button>
-        </div>
+        </section>
       </div>
       </div>
         <div className="detail-actions">
@@ -897,7 +895,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title="프로젝트 설정" close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
-          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} parent={byId.get(current.parent_id)} user={actor} onAction={onAction} busy={busyId === current.id}
+          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :

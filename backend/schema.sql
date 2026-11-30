@@ -216,3 +216,27 @@ BEGIN
 END $$;
 UPDATE users SET roster_managed=true WHERE roster_managed IS NULL;
 ALTER TABLE users ALTER COLUMN roster_managed SET DEFAULT true, ALTER COLUMN roster_managed SET NOT NULL;
+
+-- Group deadlines are derived from all descendant leaves, including closed tasks.
+-- A group that becomes a leaf retains its last derived deadline as its own.
+CREATE OR REPLACE FUNCTION taskline_refresh_due_dates(target_project bigint DEFAULT NULL)
+RETURNS void LANGUAGE sql AS $$
+    WITH RECURSIVE descendants(project_id, id, parent_id, due_date) AS (
+        SELECT t.project_id, t.id, t.parent_id, t.due_date
+        FROM tasks t
+        WHERE (target_project IS NULL OR t.project_id=target_project)
+          AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id)
+        UNION ALL
+        SELECT p.project_id, p.id, p.parent_id, d.due_date
+        FROM descendants d JOIN tasks p ON p.project_id=d.project_id AND p.id=d.parent_id
+    ), deadlines AS (
+        SELECT d.project_id, d.id, max(d.due_date) AS due_date
+        FROM descendants d
+        WHERE EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=d.project_id AND c.parent_id=d.id)
+        GROUP BY d.project_id, d.id
+    )
+    UPDATE tasks t SET due_date=d.due_date
+    FROM deadlines d WHERE t.project_id=d.project_id AND t.id=d.id
+      AND t.due_date IS DISTINCT FROM d.due_date;
+$$;
+SELECT taskline_refresh_due_dates();

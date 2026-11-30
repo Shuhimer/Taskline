@@ -38,3 +38,13 @@ test('project sample caps at five rows and preserves literal titles and quoted d
   assert.equal(tasks[1].title,records[1].title)
   assert.throws(() => validateImport([{title:'검토',due_date:'2026-02-30'}]),/YYYY-MM-DD/)
 })
+
+test('group deadlines derived before their own start still yield an importable sample', async () => {
+  const group = {id:1, title:'그룹', is_leaf:false, planned_start:'2026-12-10', due_date:'2026-12-06'}
+  const child = {id:2, title:'작업', is_leaf:true, planned_start:'2026-12-01', due_date:'2026-12-06'}
+  const positions = new Map([[1,{depth:0}], [2,{depth:1}]])
+  const {tasks} = await readImport(csv(projectSampleCsv([group, child], positions)))
+  validateImport(tasks)
+  assert.equal(tasks[1].due_date, child.due_date)
+  assert.equal(tasks[0].planned_start, group.planned_start)
+})

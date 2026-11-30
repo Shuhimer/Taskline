@@ -193,7 +193,9 @@ export function ScheduleFields({ task }) {
   const [start, setStart] = useState(task?.planned_start || defaultDate)
   return <div className="schedule-fields">
     <label>계획 시작일<input name="planned_start" type="date" value={start} onChange={e => setStart(e.target.value)} /></label>
-    <label>마감일<input name="due_date" type="date" defaultValue={task?.due_date || defaultDate} min={start || undefined} /></label>
+    {task && !task.is_leaf
+      ? <label>마감일 · 하위 기준<input aria-label="하위 태스크 기준 마감일" readOnly value={task.due_date || '미정'} /></label>
+      : <label>마감일<input name="due_date" type="date" defaultValue={task?.due_date || defaultDate} min={start || undefined} /></label>}
   </div>
 }
 
@@ -246,6 +248,9 @@ export function TaskRelations({ task, tasks, info, base, editable, refresh, open
   const prefix = info.positions.get(task.id).number + '.'
   const parents = others.filter(item => !info.positions.get(item.id).number.startsWith(prefix) &&
     !(item.is_leaf && ['doing', 'rejected'].includes(item.status)))
+  const children = info.children.get(task.id) ?? []
+  const parent = others.find(item => item.id === task.parent_id)
+  const linkedTasks = others.filter(item => related.has(item.id))
   const options = others.filter(item => !related.has(item.id))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -256,22 +261,27 @@ export function TaskRelations({ task, tasks, info, base, editable, refresh, open
     catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
-  return <details className="relation-panel">
-    <summary>태스크 관계 · 연관 {related.size}개</summary>
-    {editable && <div className="relation-form">
+  return <section className="relation-panel" aria-label="태스크 관계">
+    <h3>태스크 관계</h3>
+    {editable ? <div className="relation-form">
       <label>상위 태스크<select aria-label="상위 태스크" disabled={busy} value={task.parent_id ?? ''}
         onChange={e=>update('/parent','PUT',{parent_id:e.target.value ? Number(e.target.value) : null})}>
         <option value="">없음 · 최상위로 이동</option>
         {parents.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}
       </select></label>
-    </div>}
-    {others.filter(item => related.has(item.id)).map(item => <div key={item.id} className="member-setting">
+    </div> : <div><h4>상위 태스크</h4>{parent ? <button className="date-link" onClick={()=>openTask(parent.id)}>{parent.title}</button> : <p className="muted">최상위 태스크입니다.</p>}</div>}
+    <h4>하위 태스크 · {children.length}개</h4>
+    {children.length ? <ul className="relation-list">{children.map(item => <li key={item.id}>
+      <button className="date-link" onClick={()=>openTask(item.id)}>{info.positions.get(item.id).number} · {item.title}</button>
+    </li>)}</ul> : <p className="muted">하위 태스크가 없습니다.</p>}
+    <h4>연관 태스크 · {linkedTasks.length}개</h4>
+    {linkedTasks.length ? <ul className="relation-list">{linkedTasks.map(item => <li key={item.id} className="member-setting">
       <button className="date-link" onClick={() => openTask(item.id)}>{item.title}</button>
       {editable && <button className="date-link" disabled={busy} aria-label={item.title + ' 연결 해제'} onClick={() => update('/related/' + item.id, 'DELETE')}>연결 해제</button>}
-    </div>)}
+    </li>)}</ul> : <p className="muted">연결된 태스크가 없습니다.</p>}
     {editable && options.length > 0 && <div className="relation-form">
       <label>연관 태스크 추가<select aria-label="연관 태스크" disabled={busy} value="" onChange={e=>update('/related/'+e.target.value,'PUT')}><option value="">태스크 선택</option>{options.map(item => <option key={item.id} value={item.id}>{info.positions.get(item.id).number} · {item.title}</option>)}</select></label>
     </div>}
     {error && <p role="alert" className="error">{error}</p>}
-  </details>
+  </section>
 }

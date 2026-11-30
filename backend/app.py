@@ -49,14 +49,14 @@ class TaskSchedule(BaseModel):
     planned_start: date | None = None
     due_date: date | None = None
 
+
+class TaskFields(TaskSchedule):
     @model_validator(mode="after")
     def valid_interval(self):
         if self.planned_start and self.due_date and self.planned_start > self.due_date:
             raise ValueError("마감일은 계획 시작일 이후여야 합니다.")
         return self
 
-
-class TaskFields(TaskSchedule):
     @model_validator(mode="after")
     def default_new_schedule(self):
         if not self.model_fields_set.intersection({"planned_start", "due_date"}):
@@ -466,6 +466,10 @@ def prepare_parent(db, project_id, parent_id):
     db.execute("UPDATE tasks SET status = 'todo', manual_progress=0, assignee_id = NULL, started_at=NULL, ended_at=NULL WHERE id = %s", (parent_id,))
 
 
+def refresh_due_dates(db, project_id):
+    db.execute("SELECT taskline_refresh_due_dates(%s)", (project_id,))
+
+
 def insert_task(db, project_id, parent_id, data):
     return db.execute(
         """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position)
@@ -565,6 +569,7 @@ def create_task(project_id: TaskId, data: TaskInput, user: User):
             raise HTTPException(403, "공개 접수는 최상위에 등록하세요.")
         prepare_parent(db, project_id, data.parent_id)
         task = insert_task(db, project_id, data.parent_id, data)
+        refresh_due_dates(db, project_id)
         if data.tag_ids:
             tag_ids = set(data.tag_ids)
             result = db.execute("""INSERT INTO task_tags(project_id,task_id,tag_id)
@@ -622,6 +627,7 @@ def import_tasks(project_id: TaskId, data: TaskImport, user: User):
         for task in ordered:
             parent_id = data.parent_id if task.parent_key is None else ids[task.parent_key]
             ids[task.key] = insert_task(db, project_id, parent_id, task)["id"]
+        refresh_due_dates(db, project_id)
     return {"count": len(ids), "ids": ids}
 
 
@@ -646,6 +652,7 @@ def move_task(project_id: TaskId, task_id: TaskId, data: ParentChange, user: Use
         prepare_parent(db, project_id, data.parent_id)
         old_parent = db.execute("SELECT parent_id FROM tasks WHERE id=%s", (task_id,)).fetchone()["parent_id"]
         db.execute("UPDATE tasks SET parent_id=%s WHERE id=%s", (data.parent_id, task_id))
+        refresh_due_dates(db, project_id)
         if old_parent and not has_children(db, project_id, old_parent):
             db.execute("UPDATE tasks SET started_at=NULL, ended_at=NULL WHERE id=%s", (old_parent,))
 
@@ -678,10 +685,19 @@ def schedule_task(project_id: TaskId, task_id: TaskId, data: TaskSchedule, user:
     with connect() as db:
         require_task_editor(db, project_id, user)
         get_task(db, project_id, task_id)
-        return db.execute(
+        if has_children(db, project_id, task_id):
+            return db.execute(
+                "UPDATE tasks SET planned_start = %s WHERE id = %s RETURNING planned_start, due_date",
+                (data.planned_start, task_id),
+            ).fetchone()
+        if data.planned_start and data.due_date and data.planned_start > data.due_date:
+            raise HTTPException(422, "마감일은 계획 시작일 이후여야 합니다.")
+        result = db.execute(
             "UPDATE tasks SET planned_start = %s, due_date = %s WHERE id = %s RETURNING planned_start, due_date",
             (data.planned_start, data.due_date, task_id),
         ).fetchone()
+        refresh_due_dates(db, project_id)
+        return result
 
 
 @app.patch("/api/projects/{project_id}/tasks/{task_id}")
@@ -981,6 +997,7 @@ def delete_task(project_id: TaskId, task_id: TaskId, user: User):
         if task["status"] not in ("done","rejected") or has_children(db,project_id,task_id):
             raise HTTPException(409,"완료 또는 반려된 최하위 작업만 삭제할 수 있습니다.")
         db.execute("DELETE FROM tasks WHERE id=%s",(task_id,))
+        refresh_due_dates(db, project_id)
 
 
 @app.put("/api/projects/{project_id}/owner", status_code=204)

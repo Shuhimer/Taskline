@@ -87,7 +87,7 @@ export function History({path,revision=0,limit=100}) {
   </section>
 }
 
-export function TaskControls({task,path,data,user,refresh,close}) {
+export function TaskControls({task,path,data,refresh,close}) {
   const [error,setError]=useState('')
   const [confirm,setConfirm]=useState(false)
   const base=path+'/tasks/'+task.id
@@ -99,11 +99,11 @@ export function TaskControls({task,path,data,user,refresh,close}) {
   }
   return <div className="details">
     <Badges task={task} />
-    <details><summary>태그 · {data.tags.filter(tag=>task.tag_ids.includes(tag.id)).map(tag=>tag.name).join(', ') || '없음'}</summary><div className="tag-filters">
+    <section aria-label="태그"><h3>태그</h3><div className="tag-filters">
       {data.tags.map(tag=><button className="button secondary" key={tag.id} disabled={!editor} aria-pressed={task.tag_ids.includes(tag.id)}
         onClick={()=>change(base+'/tags/'+tag.id,task.tag_ids.includes(tag.id)?'DELETE':'PUT').catch(e=>setError(e.message))}>{tag.name}</button>)}</div>
       {!data.tags.length && <p>프로젝트 설정에서 태그를 추가할 수 있습니다.</p>}
-    </details>
+    </section>
     {admin && task.is_leaf && ['done','rejected'].includes(task.status) && (confirm?<div><p>이 작업과 댓글·첨부파일을 삭제할까요?</p>
       <button className="button secondary" onClick={()=>setConfirm(false)}>취소</button> <button className="button secondary" onClick={async()=>{
         try {await change(base,'DELETE');close()} catch(e){setError(e.message)}

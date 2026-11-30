@@ -140,8 +140,11 @@ export function projectSampleCsv(tasks, positions) {
     const literal = spreadsheetPrefix.test(text) ? '\u200B' + text : text
     return '"' + literal.replaceAll('"','""') + '"'
   }
-  const rows = tasks.slice(0, 5).map(task => columns.map(column =>
-    escape(column === 'depth' ? positions.get(task.id).depth : task[column])
-  ).join(','))
+  const rows = tasks.slice(0, 5).map(task => {
+    const sample = { ...task, depth: positions.get(task.id).depth }
+    // A group's derived deadline can precede its own start. Import derives it again from the children.
+    if (task.is_leaf === false && task.due_date && task.planned_start > task.due_date) sample.due_date = ''
+    return columns.map(column => escape(sample[column])).join(',')
+  })
   return '\uFEFF' + [columns.join(','), ...rows].join('\r\n') + '\r\n'
 }
