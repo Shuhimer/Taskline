@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { api } from './api'
 
 const weekday = '일월화수목금토'
@@ -88,18 +88,22 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
   return <section className="roster-month" aria-label="월별 근무표">
     {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>다시 조회</button></p>}
     {saved ? <div className="roster-scroll"><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
-      <colgroup><col className="roster-name-col"/></colgroup>
+      <colgroup><col className="roster-name-col"/>{editable && <col className="roster-reset-col"/>}</colgroup>
       {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
       <thead><tr><th scope="col" rowSpan={2}>멤버</th>
+        {editable && <th scope="col" rowSpan={2} className="roster-reset">초기화</th>}
         {groups.map(({title,days},index)=><th key={index} colSpan={days.length} scope="colgroup">
           <div className="roster-month-nav"><button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
             <h3>{title}</h3><button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
-      <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small>
-          {editable && (project.role==='admin' || user.id===member.id) &&
-            <button className="date-link" disabled={busy} aria-label={member.name+' '+groups[0].title+' 일정 초기화'} onClick={()=>resetMonth(member)}>이 달 초기화</button>}
+      <tbody>{members.map(member=><tr key={member.id}><th scope="row">
+          <div className="roster-member"><span title={member.name}>{member.name}</span><small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small></div>
         </th>
+        {editable && <td className="roster-reset">{(project.role==='admin' || user.id===member.id) &&
+          <button type="button" className="icon-button" disabled={busy} title={member.name+' '+groups[0].title+' 일정 초기화'}
+            aria-label={member.name+' '+groups[0].title+' 일정 초기화'} onClick={()=>resetMonth(member)}><RotateCcw size={15} aria-hidden="true"/></button>}
+        </td>}
         {days.map((date,index)=>{
           const day=iso(date)
           const value=saved.get(member.id+'/'+day) ?? ([0,6].includes(date.getDay())?0:100)
