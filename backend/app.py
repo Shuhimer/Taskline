@@ -1214,6 +1214,16 @@ def check_roster_range(db, project_id, data, user):
         raise HTTPException(409, "일정 관리 대상에 포함한 후 입력하세요.")
 
 
+@app.delete("/api/projects/{project_id}/roster/members/{member_id}/month", status_code=204)
+def reset_roster_month(project_id: TaskId, member_id: TaskId, month: date, user: User):
+    first_day = month.replace(day=1)
+    with connect() as db:
+        check_roster_range(db, project_id, RosterDates(user_id=member_id, start=first_day, end=first_day), user)
+        db.execute("""DELETE FROM availability WHERE user_id=%s
+            AND day >= %s AND day < %s::date + interval '1 month'""",
+            (member_id, first_day, first_day))
+
+
 @app.put("/api/projects/{project_id}/roster", status_code=204)
 def update_roster(project_id: TaskId, data: RosterRange, user: User):
     with connect() as db:

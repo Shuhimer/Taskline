@@ -9,12 +9,12 @@ const monthAt = offset => {
   return new Date(now.getFullYear(), now.getMonth() + offset, 1)
 }
 
-function MonthGrid({months, editable, members, project, user, path, notify}) {
-  const groups = months.map(({offset, navigate}) => {
-    const month = monthAt(offset)
+function MonthGrid({offset, navigate, editable, members, project, user, path, notify}) {
+  const groups = Array.from({length: editable ? 1 : 2}, (_, index) => {
+    const month = monthAt(offset + index)
     const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
     const days = Array.from({length:count}, (_,i) => new Date(month.getFullYear(), month.getMonth(), i+1))
-    return {offset, navigate, days, title:month.toLocaleDateString('ko-KR', {year:'numeric', month:'long'})}
+    return {days, title:month.toLocaleDateString('ko-KR', {year:'numeric', month:'long'})}
   })
   const monthKeys = groups.map(group=>iso(group.days[0])).join(',')
   const days = groups.flatMap(group=>group.days)
@@ -47,13 +47,17 @@ function MonthGrid({months, editable, members, project, user, path, notify}) {
     }
   },[])
 
-  async function apply(memberId, from, to) {
+  async function save(update) {
     if(pending.current) return
     pending.current=true
     setBusy(true)
     setError('')
+    try { await update() } catch(e){setError(e.message)}
+    finally {pending.current=false;setBusy(false)}
+  }
+  function apply(memberId, from, to) {
     const [start,end]=[from,to].sort()
-    try {
+    return save(async () => {
       const changed = await api(path+'/roster/toggle',{method:'POST',body:{user_id:memberId,start,end}})
       setSaved(previous=>{
         const next=new Map(previous)
@@ -61,8 +65,20 @@ function MonthGrid({months, editable, members, project, user, path, notify}) {
         return next
       })
       notify(start+(start===end?'':' ~ '+end)+' 일정을 저장했습니다.')
-    } catch(e){setError(e.message)}
-    finally {pending.current=false;setBusy(false)}
+    })
+  }
+  function resetMonth(member) {
+    const title = groups[0].title
+    if (!window.confirm(member.name+'님의 '+title+' 근무표를 평일 활성·주말 비활성으로 초기화할까요? 모든 참여 프로젝트에 반영됩니다.')) return
+    return save(async () => {
+      await api(path+'/roster/members/'+member.id+'/month?month='+monthKeys,{method:'DELETE'})
+      setSaved(previous => {
+        const next = new Map(previous)
+        for (const day of days) next.delete(member.id+'/'+iso(day))
+        return next
+      })
+      notify(member.name+'님의 '+title+' 근무표를 초기화했습니다.')
+    })
   }
   const [selectionStart, selectionEnd] = selection ? [selection.from,selection.to].sort() : []
   function attrs(date) {
@@ -75,12 +91,14 @@ function MonthGrid({months, editable, members, project, user, path, notify}) {
       <colgroup><col className="roster-name-col"/></colgroup>
       {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
       <thead><tr><th scope="col" rowSpan={2}>멤버</th>
-        {groups.map(({title,days,offset,navigate},index)=><th key={index} colSpan={days.length} scope="colgroup">
+        {groups.map(({title,days},index)=><th key={index} colSpan={days.length} scope="colgroup">
           <div className="roster-month-nav"><button className="icon-button" aria-label={title+' 이전 달'} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
             <h3>{title}</h3><button className="icon-button" aria-label={title+' 다음 달'} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday[date.getDay()]}</small></th>)}</tr></thead>
       <tbody>{members.map(member=><tr key={member.id}><th scope="row">{member.name}<small>{member.id===project.owner_id?'소유자':member.role==='admin'?'관리자':'개발자'}</small>
+          {editable && (project.role==='admin' || user.id===member.id) &&
+            <button className="date-link" disabled={busy} aria-label={member.name+' '+groups[0].title+' 일정 초기화'} onClick={()=>resetMonth(member)}>이 달 초기화</button>}
         </th>
         {days.map((date,index)=>{
           const day=iso(date)
@@ -106,7 +124,6 @@ function MonthGrid({months, editable, members, project, user, path, notify}) {
 export function Roster({path,members,project,user,refresh}) {
   const [edit,setEdit]=useState(false)
   const [left,setLeft]=useState(0)
-  const [right,setRight]=useState(1)
   const [notice,setNotice]=useState('')
   const changeMode=value=>{setEdit(value);setNotice('')}
   const [savingMember,setSavingMember]=useState(null)
@@ -128,8 +145,8 @@ export function Roster({path,members,project,user,refresh}) {
       {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>입력 모드</button>}</div></header>
     {error && <p className="error" role="alert">{error}</p>}
     {managed.length ? <><small className="roster-key">● 활성　– 비활성{edit && '　·　날짜를 클릭하거나 범위를 드래그하면 각 날짜의 상태가 반전됩니다.'}</small>
-    <MonthGrid key={(edit ? 'edit'+left : 'view'+left+':'+right)+'/'+managed.map(m=>m.id).join(',')}
-      months={edit ? [{offset:left,navigate:setLeft}] : [{offset:left,navigate:setLeft},{offset:right,navigate:setRight}]}
+    <MonthGrid key={path+'/'+edit+'/'+left+'/'+managed.map(m=>m.id).join(',')}
+      offset={left} navigate={value=>{setLeft(value);setNotice('')}}
       editable={edit} {...props}/></> : <p>이 프로젝트의 일정 관리 대상이 없습니다.</p>}
     {edit && <fieldset className="roster-person-settings"><legend>사용자별 일정 관리</legend>
       {members.map(member=><label key={member.id}><input type="checkbox" aria-label={member.name+' 일정 관리'}
