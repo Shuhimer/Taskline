@@ -1,32 +1,58 @@
 # Taskline
 
-[한국어](README.ko.md) | [日本語](README.ja.md)
+[한국어](README.ko.md) · [日本語](README.ja.md)
 
-Taskline helps teams register and track work by project. Use the kanban board to take on tasks and update their progress, the task tree and WBS to see hierarchies and schedules, and the dashboard to compare accessible projects and developers' work.
+Taskline is a self-hosted task manager for teams that plan projects as a hierarchy and pick up daily work from a Kanban board. Break a deliverable into smaller tasks, let each developer claim a task, and follow the parent’s progress and due date as the work changes.
 
-## Guides
+![Taskline Gantt chart for a customer portal project, with three color-coded groups, indented subtasks, progress percentages, and a January–December timeline](docs/images/project-schedule.webp)
 
-| Purpose | Guide |
-| --- | --- |
-| Docker Compose installation, first administrator, and local development without containers | [Installation](docs/install.md) |
-| Projects and permissions, kanban, WBS, CSV import, and dashboards | [User guide](docs/user-guide.md) |
-| Personal tokens, REST requests, and external agent MCP connections | [Integrations](docs/integrations.md) |
-| Development assignments and verification | [Development harness](AGENTS.md) |
+*The Gantt chart shows how individual tasks fit into the project schedule. Each group inherits the latest due date among its children.* [Full desktop screenshot](docs/images/user-guide/en/wbs.webp)
 
-## Run
+## How teams use it
 
-From the repository root, run Docker Compose:
+| When you need to… | Open | What you can do |
+| --- | --- | --- |
+| Plan a deliverable | [Task tree](docs/images/user-guide/en/tree.webp) | Add subtasks, reorder siblings, and see progress roll up as the average of each group’s direct children, excluding rejected work. |
+| Pick up work | [Kanban board](docs/images/user-guide/en/kanban.webp) | Drag a leaf task from **To do** to **In progress** to claim it. Update progress in 10% steps, then complete the card or return it to the queue. |
+| Discuss a task | [Task details](docs/images/user-guide/en/detail.webp) | Add comments and files, inspect the change history, and follow links to child or related tasks. |
+| Check delivery and workload | [Project overview](docs/images/user-guide/en/summary.webp) · [Developer workload](docs/images/user-guide/en/developers.webp) | Spot overdue work and upcoming deadlines, or see what each developer has in progress across the projects you can access. |
+
+## Architecture
+
+The default deployment runs three Docker Compose services. Nginx serves the React application built by Vite and forwards same-origin API requests to FastAPI. External tools use the same backend and project permissions as the web application.
+
+```mermaid
+flowchart LR
+    Browser["Browser · React UI"] --> Web["web · Nginx"]
+    Client["External app or agent"] -->|"REST or MCP · bearer token"| Web
+    Web -->|"/api/*"| API["api · Python / FastAPI"]
+    API --> DB[("db · PostgreSQL")]
+    API -. "Optional AI assistant" .-> LLM["OpenAI-compatible model"]
+```
+
+PostgreSQL stores projects, membership, task hierarchies, schedules, comments, attachments, and change history. External agents connect at `/api/mcp`; the interactive REST reference is at `/api/docs`. To enable the built-in assistant, configure the model and provider in the API service. [Compose configuration](compose.yaml) · [Environment settings](.env.example) · [Integration guide](docs/integrations.md)
+
+## Run locally
+
+From the repository root, start the services with Docker Compose:
 
 ```sh
 docker compose up --build -d
 ```
 
-Open [http://localhost:8080](http://localhost:8080). After registering the first account, follow the [installation guide](docs/install.md) to grant project creation rights and configure the server.
+Open Taskline and register your account. [Local workspace](http://localhost:8080)
 
-Choose English, Korean, or Japanese on the login screen or in the sidebar. Your selection is saved. On first use, Taskline uses the browser’s preferred language, falling back to English when unsupported.
+Grant that account administrator access, replacing the example email with the one you registered:
 
-## Architecture and checks
+```sh
+docker compose exec api python grant_admin.py admin@example.com
+```
 
-The React/Vite frontend requests `/api` on the same host; the FastAPI backend stores tasks, attachments, and audit history in PostgreSQL. The default deployment is in [compose.yaml](compose.yaml), with example settings in [.env.example](.env.example).
+Refresh the page to create your first project. The interface supports English, Korean, and Japanese. It starts in the browser’s preferred language when supported and remembers the language you select.
 
-After installing development dependencies, run `./scripts/check` from the repository root to run backend and frontend tests and build the production frontend.
+## Documentation
+
+- [Installation guide](docs/install.md) — deployment settings, first administrator, and development without containers.
+- [User guide](docs/user-guide.md) — desktop walkthroughs for planning, Kanban, permissions, CSV import, and reporting.
+- [Integration guide](docs/integrations.md) — personal API tokens, REST examples, and MCP client setup.
+- [Development guide](AGENTS.md) — repository workflow and verification. With development dependencies installed, run `./scripts/check` to test the backend and frontend and build the web application.
