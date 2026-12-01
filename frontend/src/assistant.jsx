@@ -6,6 +6,8 @@ import { api } from './api'
 import { t as tr } from './i18n'
 
 const labels = {
+  transfer_tasks: tr("Move tasks to another project", "다른 프로젝트로 태스크 이동", "タスクを別のプロジェクトへ移動"),
+  toggle_roster_batch: tr("Toggle work schedule", "근무 일정 전환", "勤務予定の切り替え"),
   projects: tr("List projects"), project_workspace: tr("View tasks and schedules"), task_discussion: tr("View comments and attachments"),
   create_project: tr("Create projects"), create_task: tr("Create task","태스크 등록","タスクを登録"), import_tasks: tr("Import tasks","일괄 등록","一括登録"), change_task: tr("Change status"),
   add_comment: tr("Add comment"), schedule_task: tr("Change schedule"), move_task: tr("Change parent task"), link_tasks: tr("Link tasks"),

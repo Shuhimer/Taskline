@@ -72,6 +72,14 @@ bearer_token_env_var = "TASKLINE_API_TOKEN"
 
 토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
 
+## 프로젝트 간 태스크 이동
+
+`POST /api/projects/{project_id}/tasks/transfer`에 `{"destination_project_id": 2, "task_ids": [10, 11]}`을 전달합니다. ID는 실제 출발 태스크와 대상 프로젝트로 바꾸세요. 응답에는 `moved_count`가 포함됩니다. 호출자는 두 프로젝트 모두에서 편집 권한이 필요합니다. 선택한 태스크와 하위 작업의 식별자와 이력은 유지되고 태그는 이름을 기준으로 이동합니다. 진행 중인 태스크의 담당자가 대상 멤버가 아니면 담당자가 해제되고 대기열로 돌아갑니다. 이동 대상 밖의 태스크와 연결된 연관 관계는 제거됩니다.
+
+근무표의 여러 셀은 `POST /api/projects/{project_id}/roster/toggle/batch`에 `{"user_ids":[7,8],"start":"2026-12-01","end":"2026-12-03"}`처럼 요청하면 한 트랜잭션에서 각각 한 번씩 전환됩니다. 멤버 한 명의 한 달 전체를 비활성으로 만들려면 `DELETE /api/projects/{project_id}/roster/members/{member_id}/month?month=2026-12-01`을 사용하세요.
+
+인증된 이미지 미리보기는 `GET /api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview`를 사용합니다. 디코딩한 크기가 2천만 픽셀 이하인 PNG, JPEG, GIF, WebP 이미지를 PNG로 다시 인코딩하며 애니메이션은 첫 프레임을 사용합니다. 기존 다운로드 경로에서 원본을 받을 수 있습니다.
+
 ## WBS와 태스크 관계 API
 
 상위 변경과 연관 연결은 프로젝트 관리자와 개발자가 수행합니다. 다음 경로는 `/api/projects/{project_id}/tasks/{task_id}` 아래에 있습니다.

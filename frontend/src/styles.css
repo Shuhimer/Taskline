@@ -887,3 +887,23 @@ dialog:has(.task-detail-body) > .detail-actions { flex: none; margin: 0; padding
 .language-picker select { color:inherit; background:transparent; border:1px solid currentColor; border-radius:.35rem; padding:.3rem; max-width:100%; font:inherit; }
 .language-picker option { color:#172033; background:white; }
 .sidebar-footer .language-picker { padding:.3rem .6rem; }
+.description-markdown { min-width:0; overflow-wrap:anywhere; }
+div.description-markdown { overflow-x:auto; white-space:normal; }
+.description-markdown > :first-child { margin-top:0; }
+.description-markdown > :last-child { margin-bottom:0; }
+.description-markdown p { white-space:pre-line; }
+.description-markdown :is(ul,ol) { padding-inline-start:1.5em; }
+.description-markdown img { max-width:100%; height:auto; }
+.description-markdown pre { overflow:auto; padding:.5rem; background:#f4f6fa; }
+.description-markdown blockquote { margin-inline:0; border-inline-start:3px solid var(--border); padding-inline-start:.7rem; }
+.description-markdown table { min-width:0; width:auto; }
+.summary-panels .description-markdown h3 { position:static; display:block; background:none; }
+
+.attachment-preview-button { display: block; width: fit-content; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.attachment-preview-button[hidden] { display: none; }
+.attachment-preview-button img { display: block; max-width: 160px; max-height: 110px; object-fit: contain; border-radius: .35rem; }
+.attachment-lightbox { padding: 3rem 1rem 1rem; width: min(96vw, 1400px); max-width: 96vw; height: min(94vh, 1000px); max-height: 94vh; border: 0; border-radius: .5rem; background: #20242b; }
+.attachment-lightbox::backdrop { background: rgb(0 0 0 / 75%); }
+.attachment-lightbox img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.attachment-lightbox-close { position: absolute; right: .6rem; top: .5rem; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; background: #fff; color: #1c2430; border: 0; border-radius: .3rem; cursor: pointer; }
+.dashboard-description { max-height:6rem; overflow:auto; margin-top:.25rem; font-size:.85rem; color:var(--muted); }

@@ -57,6 +57,8 @@ def catalog(app, user, project_id, role):
             continue
         for method, op in methods.items():
             name = op["operationId"].split("_api_")[0]
+            if name == "preview_attachment":
+                continue  # The browser loads this binary image directly.
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
             if role and role != "admin" and name in ("project_access", "assign_member", "remove_member", "member_role",

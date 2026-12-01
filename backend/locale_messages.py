@@ -2,6 +2,8 @@
 import re
 
 KOREAN = {
+    "Preview unavailable.": "미리보기를 표시할 수 없습니다.",
+    "Select a different destination project.": "다른 대상 프로젝트를 선택하세요.",
     "A request ID is required.": "요청 ID가 필요합니다.",
     "A task cannot be moved under itself or a descendant.": "자신이나 하위 태스크로 이동할 수 없습니다.",
     "A valid API token is required.": "유효한 API 토큰이 필요합니다.",
@@ -86,6 +88,8 @@ KOREAN = {
 }
 
 JAPANESE = {
+    "Preview unavailable.": "プレビューを表示できません。",
+    "Select a different destination project.": "別の移動先プロジェクトを選択してください。",
     "A request ID is required.": "リクエストIDが必要です。",
     "A task cannot be moved under itself or a descendant.": "タスクを自分自身または子孫の下に移動できません。",
     "A valid API token is required.": "有効なAPIトークンが必要です。",

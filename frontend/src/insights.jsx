@@ -1,9 +1,10 @@
+import { Description } from './description'
 import React, { useEffect, useState } from 'react'
 import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
 import { api } from './api'
 import { t as tr, locale } from './i18n'
 
-const actionLabels = {create:tr("Created"),delete:tr("Deleted"),status:tr("Status"),assignee:tr("Assignee"),progress:tr("Progress"),reorder:tr("Order"),parent:tr("Parent changed"),schedule:tr("Schedule","일정","日程"),tag:tr("Tags"),relation:tr("Relationship"),comment:tr("Comments"),attachment:tr("Attachments","첨부파일","添付ファイル"),title:tr("Task title","태스크 이름","タスク名"),description:tr("Description"),actual_start:tr("Actual start"),actual_end:tr("Actual end"),legacy_complete:tr("Previously completed")}
+const actionLabels = {transfer:tr("Project transfer","프로젝트 이동","プロジェクト間の移動"),create:tr("Created"),delete:tr("Deleted"),status:tr("Status"),assignee:tr("Assignee"),progress:tr("Progress"),reorder:tr("Order"),parent:tr("Parent changed"),schedule:tr("Schedule","일정","日程"),tag:tr("Tags"),relation:tr("Relationship"),comment:tr("Comments"),attachment:tr("Attachments","첨부파일","添付ファイル"),title:tr("Task title","태스크 이름","タスク名"),description:tr("Description"),actual_start:tr("Actual start"),actual_end:tr("Actual end"),legacy_complete:tr("Previously completed")}
 
 function useRows(path, revision=0) {
   const [state,setState] = useState(null)
@@ -153,7 +154,7 @@ export function ProjectInsight({path,data,openTask}) {
   return <section className="insight"><h2>{tr("Project summary")}</h2>
     <div className="metrics">{[[tr("Total"),leaves.length],[tr("Unassigned to do"),counts.todo],[tr("In progress"),counts.doing],[tr("Overdue","마감 지연","期限超過"),overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
     <div className="summary-panels">
-      <section><h3>{tr("Project overview")}</h3><p>{data.project.description || tr("No description provided.")}</p>
+      <section><h3>{tr("Project overview")}</h3><Description>{data.project.description || tr("No description provided.")}</Description>
         <div className="overview-progress"><span>{tr("Overall progress")}</span><strong>{data.totals.progress}%</strong></div>
         <progress aria-label={tr("Overall progress")} value={data.totals.progress} max="100"/>
         <div className="overview-status">{Object.entries(statusLabels).map(([status,label])=><span key={status}>{label} {counts[status]}</span>)}</div>
@@ -274,7 +275,7 @@ function ProjectDashboard({selectProject, openDeadline, revision}) {
       <tbody>{projects.map(p=>{
         const Weather = p.overdue ? CloudRain : p.soon ? Cloud : Sun
         return <tr key={p.id}><td><button className="card-title" onClick={()=>selectProject(p.id)}>{p.name}</button>
-          {p.description && <small>{p.description}</small>}</td>
+          {p.description && <Description className="dashboard-description">{p.description}</Description>}</td>
           <td><span className={'dashboard-weather '+(p.overdue?'late':p.soon?'soon':'clear')}><Weather size={16}/>
             {p.overdue?tr("Overdue: ")+p.overdue+tr("","건","件"):p.soon?tr("Due soon"):tr("On track")}</span>{p.soon>0 && <small>{tr("Due within 7 days")} {p.soon}{tr("","건","件")}</small>}</td>
           <td>{p.owner_name || tr("No owner")}<small>{tr("Members")} {p.member_count}{tr("","명","人")}</small></td>

@@ -76,9 +76,11 @@ On a phone, the parent and assignee appear below each title. If a search has no 
 
 ## Comments and attachments
 
-Select a task title on a card or list to open details. Enter a comment and select **Post comment**. Under **Attachments**, choose a file and select **Attach**; select its name to download it. Each file may be up to 10 MiB.
+Select a task title on a card or list to open details. Enter a comment and select **Post comment**. Under **Attachments**, choose a file and select **Attach**; select its name to download it. Each file may be up to 10 MiB. PNG, JPEG, GIF, and WebP attachments can be previewed in task details when their decoded size is at most 20 million pixels. The preview uses a re-encoded first frame; the original remains available for download.
 
 ![Task details showing tags, parent, children, related tasks, attachments, and comments](images/user-guide/en/detail.webp)
+
+Project and task descriptions support Markdown formatting; edit the source and view the formatted result in project summaries and task details.
 
 Change progress at the top. Check tags, task relationships, and attachments on the left, and comments and recent history on the right. On desktop, the two panes scroll independently.
 
@@ -109,6 +111,12 @@ WBS opens with January through December of the current year. Enter a **Start mon
 Compare hierarchy and progress on the left with planned periods on the right. For a report, enable **Apply colors** and select **Download PNG**.
 
 In task details, **Task relationships** shows the current parent and direct children. Select a child title to open it. Selecting a new parent saves the change; choosing **None** moves the task and its subtree to the top level. When the last child moves away, its former parent becomes a To do card again. Its last calculated due date remains and can then be edited directly. Link a **Related task** to open or unlink it from either task's details. Related links are bidirectional references; progress is calculated from the parent-child hierarchy.
+
+## Move tasks to another project
+
+In task details, select **Transfer task**. In **All tasks**, check the rows to move and select **Transfer selected tasks**. Choose the destination, review the selection and its visibility, then select **Confirm transfer** or **Cancel**. Selected roots become top-level tasks in the destination.
+
+Move one task or select multiple tasks for a bulk move to another project. Each selected task moves with its descendants. You need edit permission in both the source and destination projects. Task identity and history are retained; tags follow by name. An in-progress task assigned to someone who is not a destination member returns to the queue without an assignee. Related links to tasks outside the moved set are removed.
 
 ## Ordering, tags, and WBS time scale
 
@@ -180,15 +188,15 @@ Enable **Work schedule** under **Features** in project settings and save to add 
 
 Read across a person's row. For example, moving forward from November and December displays December and January of the next year.
 
-In edit mode, click a date to toggle it active or inactive. Drag across one person's dates to invert and save each date in the range. Project administrators and owners can edit all members; developers can edit their own schedule. Schedules are stored by user and date, so the same member's schedule appears in other projects. Disabling the feature hides the tab in that project but preserves schedules.
+In edit mode, click a date to toggle it active or inactive. Drag a rectangle across dates and editable people to invert and save each cell in the selection once. Project administrators and owners can edit all members; developers can edit their own schedule. Schedules are stored by user and date, so the same member's schedule appears in other projects. Disabling the feature hides the tab in that project but preserves schedules.
 
 Days with existing availability of 0% appear inactive (–); days above 0% appear active (●).
 
 ![Monthly date grid and per-user schedule management in edit mode](images/user-guide/en/roster-edit.webp)
 
-Drag along one person's row to invert the work status of each selected date.
+Drag from one cell to another to select a rectangular range; each selected cell is toggled from its own previous state.
 
-Select the circular arrow in the **Reset** column next to a member and confirm the name and month to restore that month to active weekdays and inactive weekends. The reset also applies in the person's other projects.
+Select the circular arrow in the **Reset** column next to a member and confirm the name and month to set every day of that month to inactive. The reset also applies in the person's other projects.
 
 In edit mode, toggle **Schedule members** below the table. This setting is shared across projects the user participates in. Excluded users are hidden from both view and edit tables and can be included again below; their previous schedules are preserved. Administrators and owners can configure project members, while developers can configure themselves.
 

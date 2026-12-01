@@ -1,7 +1,8 @@
+import { Description } from './description'
 import { t, locale } from './i18n'
 import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Link2, ArrowDown, BarChart3, Check, CheckCircle2, ChevronDown, ChevronRight, Circle,
@@ -54,6 +55,7 @@ function Progress({ value, label }) {
 }
 
 function Dialog({ title, children, close, headerAction }) {
+  const titleId = useId()
   const ref = useRef(null)
   useLayoutEffect(() => {
     const dialog = ref.current
@@ -65,9 +67,9 @@ function Dialog({ title, children, close, headerAction }) {
     }
   }, [])
   return (
-    <dialog ref={ref} aria-labelledby="dialog-title" onCancel={(event) => { event.preventDefault(); close() }}>
+    <dialog ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="dialog-heading">
-        <h2 id="dialog-title">{title}</h2>{headerAction}
+        <h2 id={titleId}>{title}</h2>{headerAction}
         <button type="button" className="icon-button" onClick={close} aria-label={t("Close")}><X size={21} /></button>
       </div>
       {children}
@@ -152,7 +154,7 @@ function NewProject({ close, onCreate }) {
       <form className="form" onSubmit={submit}>
         <AccessSelect />
         <label>{t("Project name")}<input name="name" required maxLength="120" placeholder={t("e.g. Customer portal redesign")} autoFocus /></label>
-        <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea name="description" maxLength="2000" rows="3" /></label>
+        <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength="2000" rows="3" /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
@@ -246,7 +248,7 @@ function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragg
       <Badges task={task} />
       {task.due_date && <small className="due-tag">{t("Due ")}{task.due_date}</small>}
       {parent && <div className="card-parent"><GitBranch size={14} /><span>{parent.title}</span></div>}
-      {task.description && <p className="card-description">{task.description}</p>}
+      {task.description && <Description preview className="card-description">{task.description}</Description>}
       {task.status === 'doing' && <div className="card-progress">
         <span>{t("Progress")}</span>
         <Progress value={task.progress} label={task.title + t(" Progress")} />
@@ -485,8 +487,11 @@ function Team({ tasks, members, user, openTask, filters }) {
   )
 }
 
-function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId }) {
+function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
   const [search, setSearch] = useState('')
+  const [selected, setSelected] = useState([])
+  useEffect(() => { setSelected([]) }, [transferRevision])
+  useEffect(() => { setSelected(ids => ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))) }, [tasks])
   const matchesText = textMatcher(search)
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
@@ -498,6 +503,7 @@ function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeaf
       <label className="search"><Search size={17} /><input type="search" aria-label={t("Search all tasks")} placeholder={t("Search tasks")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
     <div className="task-list-controls">
+      {onTransfer && <button className="button secondary" disabled={!selected.length} onClick={() => onTransfer(selected)}>{t('Transfer selected tasks', '선택한 태스크 이동', '選択したタスクを移動')} ({selected.length})</button>}
       <div className="task-filters" aria-label={t("Task status")}>
         {[{ id: '', label: t("Open") }, { id: 'all', label: t("All") }, ...statuses].map(({ id, label }) => (
           <button key={id} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
@@ -510,7 +516,7 @@ function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeaf
         <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
-            <td><div className="task-list-name"><span className="task-code">{taskCode(task.id)}</span>
+            <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
               <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
             <td><span className="mobile-caption">{t("Parent task ")}</span>{byId.get(task.parent_id)?.title || t("None")}</td>
             <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>{t("Return to queue")}</button>}</td>
@@ -594,7 +600,7 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
           {preview && <p role="status" className="import-preview">{t("Importing ")}{preview.tasks.length}{t(" tasks · root tasks in file: ")}{preview.tasks.filter(t => !t.parent_key && !t.depth).length}{t(" · subtasks: ")}{preview.tasks.filter(t => t.parent_key || t.depth).length}{t(" tasks", "건", "件")}</p>}
         </> : <>
           <label>{t("Task title", "태스크 제목", "タスクのタイトル")}<input name="title" required maxLength="120" placeholder={t("e.g. Implement sign-in screen")} autoFocus /></label>
-          <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea name="description" rows="3" maxLength="2000" /></label>
+          <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" rows="3" maxLength="2000" /></label>
           <ScheduleFields />
           <label>{t("Priority")}<span className="select-wrap"><select name="priority" defaultValue="normal">
             {Object.entries(priorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -666,17 +672,38 @@ function useDiscussion(path, refresh) {
 
 function Attachments({ user, thread }) {
   const { path, refresh, discussion, busy, load, submit, setError } = thread
+  const [preview, setPreview] = useState(null)
+  const [version, setVersion] = useState(0)
+  const lightbox = useRef(null)
+  const previewTrigger = useRef(null)
+  useLayoutEffect(() => {
+    if (!preview) return
+    const dialog = lightbox.current
+    dialog.showModal()
+    return () => { dialog.close(); const trigger = previewTrigger.current; if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll: true}) }
+  }, [preview])
   return <section className="discussion-section" aria-labelledby="attachments-heading">
       <h3 id="attachments-heading"><Paperclip size={18} />{t(" Attachments ")}<span>{discussion?.attachments.length ?? ''}</span></h3>
       {!!discussion?.attachments.length && <ul className="attachment-list">{discussion.attachments.map((file) => (
-        <li key={file.id}><a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString(locale, { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
+        <li key={file.id}>
+          {file.preview_candidate && <button key={file.preview_revision + '-' + version} type="button" className="attachment-preview-button"
+            aria-label={t('Preview image', '이미지 미리보기', '画像をプレビュー') + ': ' + file.filename}
+            onClick={e => { previewTrigger.current = e.currentTarget; setPreview(file) }}>
+            <img src={'/api' + path + '/attachments/' + file.id + '/preview?size=thumb&v=' + file.preview_revision + '-' + version}
+              alt="" loading="lazy" onError={e => { e.currentTarget.parentElement.hidden = true }}/>
+          </button>}
+          <a href={'/api' + path + '/attachments/' + file.id} download>{file.filename}</a><small>{file.size_bytes < 1024 ? file.size_bytes + ' B' : (file.size_bytes / 1024).toLocaleString(locale, { maximumFractionDigits: 1 }) + ' KB'} · {file.uploader_name}</small>
           {file.uploaded_by === user.id && <details><summary>{t("Replace file")}</summary><form onSubmit={async e=>{
             e.preventDefault()
             const form=e.currentTarget
-            try { await api(path+'/attachments/'+file.id,{method:'PUT',body:new FormData(form)}); form.reset(); await load(); await refresh() }
+            try { await api(path+'/attachments/'+file.id,{method:'PUT',body:new FormData(form)}); form.reset(); setVersion(v => v + 1); await load(); await refresh() }
             catch(failure){setError(failure.message)}
           }}><input type="file" name="file" required aria-label={t("Replacement file")}/><button className="button secondary">{t("Save replacement")}</button></form></details>}</li>
       ))}</ul>}
+      {preview && <dialog ref={lightbox} className="attachment-lightbox" aria-label={t('Image preview', '이미지 미리보기', '画像プレビュー')} onCancel={e => { e.preventDefault(); e.stopPropagation(); setPreview(null) }}>
+        <button type="button" className="attachment-lightbox-close" onClick={() => setPreview(null)} aria-label={t('Close image preview', '이미지 미리보기 닫기', '画像プレビューを閉じる')} autoFocus><X size={24}/></button>
+        <img src={'/api' + path + '/attachments/' + preview.id + '/preview?v=' + version} alt={preview.filename}/>
+      </dialog>}
       <form className="attachment-form" onSubmit={(event) => submit(event, 'attachments')}>
         <input name="file" type="file" aria-label={t("File to attach")} required />
         <button className="button secondary" disabled={!!busy}><Upload size={16} />{t(" Attach")}</button>
@@ -705,7 +732,7 @@ function Comments({ user, thread }) {
     </section>
 }
 
-function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, busy, path, actionError }) {
+function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionError }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const [saving,setSaving] = useState(false)
   const [saveNote,setSaveNote] = useState(null)
@@ -758,11 +785,11 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
       {saveNote && <small role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
-        <p className="detail-description">{task.description || t("No description provided.")}</p>
+        <Description className="detail-description">{task.description || t("No description provided.")}</Description>
         {!user.guest && <details><summary>{t("Edit title and description")}</summary><AutoSaveForm submit={async v=>{
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
-        <label>{t("Description")}<textarea name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
+        <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
@@ -777,6 +804,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
       </div>
       </div>
         <div className="detail-actions">
+          {onTransfer && <button className="button secondary" onClick={() => onTransfer([task.id])}>{t('Transfer task', '태스크 이동', 'タスクを移動')}</button>}
           {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
@@ -789,7 +817,46 @@ function AgentButton({ openAgent, expanded }) {
   return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />{t("AI agent")}</button>
 }
 
-function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complete, onExpired }) {
+  const [destination, setDestination] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const choices = (projects || []).filter(p => p.id !== sourceId && p.role && p.role !== 'guest')
+  const target = choices.find(p => String(p.id) === destination)
+  async function submit(event) {
+    event.preventDefault()
+    if (!target || busy) return
+    setBusy(true)
+    setError('')
+    let result
+    try {
+      result = await api('/projects/' + sourceId + '/tasks/transfer', { method: 'POST', body: { destination_project_id: target.id, task_ids: taskIds } })
+    } catch (failure) {
+      if (failure.status === 401) onExpired()
+      else setError(failure.message)
+      setBusy(false)
+      return
+    }
+    await complete(result)
+  }
+  return <Dialog title={t('Transfer tasks', '태스크 이동', 'タスクの移動')} close={() => { if (!busy) close() }}>
+    <form className="form" onSubmit={submit}>
+      <p>{t('Selected tasks: ', '선택한 태스크: ', '選択したタスク: ')}{taskIds.length}</p>
+      <ul>{taskIds.map(id => <li key={id}>{tasksById.get(id)?.title || taskCode(id)}</li>)}</ul>
+      <p>{t('Selected tasks and all their descendants will move. Project tags are mapped to the destination; links to tasks outside the moved set are removed. Active tasks whose assignees are unavailable in the destination return to the queue.', '선택한 태스크와 모든 하위 태스크가 이동합니다. 프로젝트 태그는 대상 프로젝트에 맞게 연결되며, 이동 범위 밖 태스크와의 연관 관계는 삭제됩니다. 대상 프로젝트에 없는 담당자의 진행 중 태스크는 대기열로 돌아갑니다.', '選択したタスクとそのすべての子タスクが移動します。プロジェクトタグは移動先に対応付けられ、移動範囲外のタスクとの関連は解除されます。移動先にいない担当者の進行中タスクは待機列に戻ります。')}</p>
+      <label>{t('Destination project', '이동할 프로젝트', '移動先プロジェクト')}<select required value={destination} onChange={e => setDestination(e.target.value)} disabled={busy}>
+        <option value="">{t('Choose a project', '프로젝트 선택', 'プロジェクトを選択')}</option>
+        {choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></label>
+      {!choices.length && <p>{t('No eligible destination projects are available.', '이동할 수 있는 프로젝트가 없습니다.', '移動先に選べるプロジェクトがありません。')}</p>}
+      {target && <p>{target.public_intake ? t('This project allows public intake. Signed-in users can see its tasks, comments and attachments.', '이 프로젝트는 공개 접수로, 로그인한 사용자가 태스크와 댓글, 첨부파일을 볼 수 있습니다.', 'このプロジェクトは公開受付です。ログインユーザーはタスク、コメント、添付ファイルを閲覧できます。') : t('This project is restricted to approved members.', '이 프로젝트는 승인 멤버 전용입니다.', 'このプロジェクトは承認されたメンバー専用です。')}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-actions"><button type="button" className="button secondary" disabled={busy} onClick={close}>{t('Cancel', '취소', 'キャンセル')}</button><button className="button primary" disabled={busy || !target}>{t('Confirm transfer', '이동 확인', '移動を確定')}</button></div>
+    </form>
+  </Dialog>
+}
+
+function Workspace({ deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [selectedTab, setTab] = useState('board')
   const [tagIds,setTagIds] = useState([])
@@ -804,6 +871,8 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
   const [notice, setNotice] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [busyId, setBusyId] = useState(null)
+  const [transferIds, setTransferIds] = useState(null)
+  const [transferRevision, setTransferRevision] = useState(0)
   const revision = useRef(0)
   const actionInFlight = useRef(false)
   const path = '/projects/' + project.id
@@ -885,6 +954,20 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const info = data && branchInfo(data.tasks)
+  async function completeTransfer(result) {
+    setTransferIds(null)
+    setTransferRevision(v => v + 1)
+    const message = t('Transferred tasks: ', '이동한 태스크: ', '移動したタスク: ') + result.moved_count
+    if (deadline) {
+      onTransferComplete(message)
+      closeDeadline()
+    } else {
+      closeDialog()
+      setNotice({ message })
+      await Promise.all([refresh(), reloadProjects()])
+      window.dispatchEvent(new Event('taskline-change'))
+    }
+  }
 
   const closeDialog = closeDeadline || (() => {
     const url = new URL(location.href)
@@ -900,7 +983,8 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
-            close={closeDialog} newTask={newTask} />}
+            close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} />}
+          {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
     <Dialog title={t("Deadline tasks")} close={closeDialog}><p role="status">{loadError || (data ? t("Task not found.") : t("Loading tasks."))}</p></Dialog>
@@ -931,7 +1015,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
-          <p id="workspace-summary" hidden={!summaryOpen}>{data.project.description && data.project.description + ' · '}{t("Total: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}</p></>}
+          <div id="workspace-summary" hidden={!summaryOpen}>{data.project.description && <Description>{data.project.description}</Description>}{t("Total: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}</div></>}
           </div>
 
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
@@ -939,7 +1023,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, agentOpen, openAge
           {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
           {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
-            busyId={busyId} onAction={guest ? null : onAction} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
+            busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
           {taskDialogs}
@@ -974,7 +1058,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
             <span className="home-project-text"><strong>{project.name}</strong><small>{t("Leaf tasks: ")}{project.leaf_count ?? 0}{t(" items")}</small>
-              <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span>{project.description && <span>{project.description}</span>}</span>
+              <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span>{project.description && <Description preview>{project.description}</Description>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
@@ -1087,6 +1171,7 @@ function SignedIn({ user, onExpired }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
   const projectLoad = useRef(0)
+  const [transferMessage, setTransferMessage] = useState('')
 
   const load = useCallback(async () => {
     const request = ++projectLoad.current
@@ -1163,12 +1248,13 @@ function SignedIn({ user, onExpired }) {
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
-      {project ? <Workspace reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
+      {project ? <Workspace projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
           <div className="workspace"><Dashboard selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
-            {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} reloadProjects={load} user={user} onExpired={onExpired}
+            {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}

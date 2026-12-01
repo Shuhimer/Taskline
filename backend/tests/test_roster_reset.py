@@ -29,7 +29,7 @@ class RosterDB:
     def execute(self, query, params):
         if 'SELECT u.roster_managed' in query:
             return Result(None if self.managed is None else {'roster_managed': self.managed})
-        if 'DELETE FROM availability' in query:
+        if 'INSERT INTO availability' in query:
             self.deleted = (query, params)
             return Result()
         raise AssertionError(query)
@@ -56,10 +56,10 @@ class RosterResetTest(unittest.TestCase):
     def test_normalizes_month_and_limits_delete_to_member_and_month(self):
         self.assertEqual(self.reset(), 204)
         query, params = self.db.deleted
-        self.assertEqual(params, (7, date(2024, 2, 1), date(2024, 2, 1)))
-        self.assertIn('user_id=%s', query)
-        self.assertIn('day >= %s', query)
-        self.assertIn("day < %s::date + interval '1 month'", query)
+        self.assertEqual(params, (7, date(2024, 2, 1), date(2024, 2, 1), date(2024, 2, 1)))
+        self.assertIn('generate_series', query)
+        self.assertIn("interval '1 month'", query)
+        self.assertIn('DO UPDATE SET capacity=0', query)
 
     def test_same_permissions_and_membership_as_toggle(self):
         self.assertEqual(self.reset(member=8), 403)

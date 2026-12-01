@@ -72,6 +72,14 @@ The client can then discover tools and input schemas. For example, pass `{"proje
 
 Keep tokens in a secret store, not configuration files, source code, chat, or logs. Reissuing or revoking a token immediately invalidates the previous token.
 
+## Move tasks between projects
+
+Call `POST /api/projects/{project_id}/tasks/transfer` with `{"destination_project_id": 2, "task_ids": [10, 11]}`. Replace IDs with actual source tasks and destination project. The response contains `moved_count`. The caller needs edit permission in both projects. Each selected task and its descendants retain their identity and history; tags follow by name. In-progress tasks assigned to someone outside the destination membership return to the queue unassigned. Related links to tasks outside the moved set are removed.
+
+Toggle a rectangular work schedule selection with `POST /api/projects/{project_id}/roster/toggle/batch` and a body such as `{"user_ids":[7,8],"start":"2026-12-01","end":"2026-12-03"}`. Each cell changes once in one transaction. To make every day of a member’s month inactive, use `DELETE /api/projects/{project_id}/roster/members/{member_id}/month?month=2026-12-01`.
+
+For an authenticated image preview, use `GET /api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview`. PNG, JPEG, GIF, and WebP images up to 20 million decoded pixels are re-encoded as PNG; animated images use the first frame. The original attachment remains available at the existing download endpoint.
+
 ## WBS and task relationship API
 
 Project administrators and developers can change parents and related links. These paths are under `/api/projects/{project_id}/tasks/{task_id}`:

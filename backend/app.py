@@ -1,4 +1,6 @@
 import hashlib
+import io
+import warnings
 import os
 import re
 import secrets
@@ -10,6 +12,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 import psycopg
+from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -86,6 +89,11 @@ class ImportTask(TaskFields):
 class TaskImport(BaseModel):
     parent_id: TaskId | None = None
     tasks: list[ImportTask] = Field(min_length=1, max_length=500)
+
+
+class TaskTransfer(BaseModel):
+    destination_project_id: TaskId
+    task_ids: list[TaskId] = Field(min_length=1, max_length=5000)
 
 
 class ParentChange(BaseModel):
@@ -367,8 +375,10 @@ def creation_permission(data: CreationPermission, user: User):
 def projects(user: User):
     with connect() as db:
         return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake,
+            CASE WHEN %s OR p.owner_id=%s THEN 'admin' ELSE coalesce(m.role, 'guest') END AS role,
             counts.leaf_count, counts.todo, counts.doing
             FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
+            LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=%s
             CROSS JOIN LATERAL (
                 SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
                     count(*) FILTER (WHERE t.status='doing') AS doing
@@ -376,7 +386,7 @@ def projects(user: User):
                     (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
             ) counts
             WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["is_admin"], user["id"])).fetchall()
+            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["is_admin"], user["id"], user["id"], user["id"], user["is_admin"], user["id"])).fetchall()
 
 
 @app.put("/api/projects/{project_id}/settings", status_code=204)
@@ -668,6 +678,84 @@ def require_task_editor(db, project_id, user):
         raise HTTPException(403, "Project developer access is required.")
 
 
+@app.post("/api/projects/{project_id}/tasks/transfer")
+def transfer_tasks(project_id: TaskId, data: TaskTransfer, user: User):
+    destination = data.destination_project_id
+    if destination == project_id:
+        raise HTTPException(422, "Select a different destination project.")
+    selected = list(set(data.task_ids))
+    with connect() as db:
+        # Every tree mutation locks its project; acquire both in a stable order.
+        for pid in sorted((project_id, destination)):
+            require_task_editor(db, pid, user)
+        existing = db.execute("SELECT id FROM tasks WHERE project_id=%s AND id=ANY(%s)",
+                              (project_id, selected)).fetchall()
+        if len(existing) != len(selected):
+            raise HTTPException(404, "Task not found.")
+        rows = db.execute("""WITH RECURSIVE moving AS (
+                SELECT id, parent_id FROM tasks WHERE project_id=%s AND id=ANY(%s)
+                UNION
+                SELECT t.id, t.parent_id FROM tasks t JOIN moving m ON t.parent_id=m.id
+                WHERE t.project_id=%s
+            ) SELECT id, parent_id FROM moving""", (project_id, selected, project_id)).fetchall()
+        ids = [row["id"] for row in rows]
+        ids_set = set(ids)
+        old_parents = list({row["parent_id"] for row in rows
+                            if row["parent_id"] is not None and row["parent_id"] not in ids_set})
+
+        db.execute("""INSERT INTO project_tags(project_id,name)
+            SELECT DISTINCT %s,pt.name FROM task_tags tt
+            JOIN project_tags pt ON pt.project_id=tt.project_id AND pt.id=tt.tag_id
+            WHERE tt.project_id=%s AND tt.task_id=ANY(%s)
+            ON CONFLICT (project_id,name) DO NOTHING""", (destination, project_id, ids))
+        tags = db.execute("""SELECT tt.task_id, dest.id AS tag_id FROM task_tags tt
+            JOIN project_tags src ON src.project_id=tt.project_id AND src.id=tt.tag_id
+            JOIN project_tags dest ON dest.project_id=%s AND dest.name=src.name
+            WHERE tt.project_id=%s AND tt.task_id=ANY(%s)""", (destination, project_id, ids)).fetchall()
+        links = db.execute("""SELECT first_id,second_id FROM task_relations
+            WHERE project_id=%s AND first_id=ANY(%s) AND second_id=ANY(%s)""",
+            (project_id, ids, ids)).fetchall()
+        # Remove dependencies before changing the composite project/task keys.
+        db.execute("DELETE FROM task_tags WHERE project_id=%s AND task_id=ANY(%s)", (project_id, ids))
+        db.execute("DELETE FROM task_relations WHERE project_id=%s AND (first_id=ANY(%s) OR second_id=ANY(%s))",
+                   (project_id, ids, ids))
+        db.execute("UPDATE task_history SET project_id=%s WHERE project_id=%s AND task_id=ANY(%s)",
+                   (destination, project_id, ids))
+        db.execute("""WITH ordered AS (
+                SELECT t.id, row_number() OVER (ORDER BY t.sort_position,t.id) AS position,
+                    t.status='doing' AND NOT EXISTS
+                        (SELECT 1 FROM project_members m WHERE m.project_id=%s AND m.user_id=t.assignee_id) AS requeue
+                FROM tasks t WHERE t.project_id=%s AND t.id=ANY(%s)
+            ), base AS (SELECT coalesce(max(sort_position),0) AS position FROM tasks WHERE project_id=%s)
+            UPDATE tasks t SET project_id=%s,
+                parent_id=CASE WHEN t.parent_id=ANY(%s) THEN t.parent_id ELSE NULL END,
+                sort_position=base.position+ordered.position,
+                status=CASE WHEN ordered.requeue THEN 'todo' ELSE t.status END,
+                assignee_id=CASE WHEN ordered.requeue THEN NULL ELSE t.assignee_id END,
+                manual_progress=CASE WHEN ordered.requeue THEN 0 ELSE t.manual_progress END,
+                started_at=CASE WHEN ordered.requeue THEN NULL ELSE t.started_at END,
+                ended_at=CASE WHEN ordered.requeue THEN NULL ELSE t.ended_at END
+            FROM ordered,base WHERE t.id=ordered.id""",
+            (destination, project_id, ids, destination, destination, ids))
+        if tags:
+            db.execute("""INSERT INTO task_tags(project_id,task_id,tag_id)
+                SELECT %s,task_id,tag_id FROM unnest(%s::bigint[],%s::bigint[]) AS x(task_id,tag_id)""",
+                (destination, [tag["task_id"] for tag in tags], [tag["tag_id"] for tag in tags]))
+        if links:
+            db.execute("""INSERT INTO task_relations(project_id,first_id,second_id)
+                SELECT %s,first_id,second_id FROM unnest(%s::bigint[],%s::bigint[]) AS x(first_id,second_id)""",
+                (destination, [link["first_id"] for link in links], [link["second_id"] for link in links]))
+        db.execute("""UPDATE tasks p SET started_at=NULL,ended_at=NULL WHERE p.project_id=%s AND p.id=ANY(%s)
+            AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=p.project_id AND c.parent_id=p.id)""",
+            (project_id, old_parents))
+        db.execute("""SELECT taskline_history(%s,task_id,'transfer',
+            jsonb_build_object('from_project_id',%s,'to_project_id',%s)) FROM unnest(%s::bigint[]) AS task_id""",
+            (destination, project_id, destination, ids))
+        refresh_due_dates(db, project_id)
+        refresh_due_dates(db, destination)
+        return {"moved_count": len(ids)}
+
+
 @app.put("/api/projects/{project_id}/tasks/{task_id}/parent", status_code=204)
 def move_task(project_id: TaskId, task_id: TaskId, data: ParentChange, user: User):
     with connect() as db:
@@ -787,7 +875,11 @@ def task_discussion(project_id: TaskId, task_id: TaskId, user: User):
             (task_id,),
         ).fetchall()
         attachments = db.execute(
-            """SELECT a.id, a.uploaded_by, a.filename, a.size_bytes, a.created_at, u.name AS uploader_name
+            """SELECT a.id, a.uploaded_by, a.filename, a.size_bytes, a.created_at, u.name AS uploader_name,
+            (substring(a.content from 1 for 8) = decode('89504e470d0a1a0a', 'hex')
+             OR substring(a.content from 1 for 3) = decode('ffd8ff', 'hex')
+             OR substring(a.content from 1 for 6) IN (decode('474946383761', 'hex'), decode('474946383961', 'hex'))
+             OR (substring(a.content from 1 for 4) = decode('52494646', 'hex') AND substring(a.content from 9 for 4) = decode('57454250', 'hex'))) AS preview_candidate, a.xmin::text AS preview_revision
             FROM task_attachments a JOIN users u ON u.id = a.uploaded_by
             WHERE a.task_id = %s ORDER BY a.id""",
             (task_id,),
@@ -874,6 +966,39 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@app.get("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview")
+def preview_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User,
+                       size: Literal["thumb", "full"] = "full"):
+    with connect() as db:
+        get_project(db, project_id, user)
+        attachment = db.execute(
+            """SELECT a.content FROM task_attachments a JOIN tasks t ON t.id = a.task_id
+            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""",
+            (project_id, task_id, attachment_id),
+        ).fetchone()
+    if attachment is None:
+        raise HTTPException(404, "Attachment not found.")
+    try:
+        # Decode and re-encode only bounded raster images. Never serve uploaded bytes inline.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(bytes(attachment["content"])), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
+                if image.width * image.height > 20_000_000:
+                    raise ValueError("Image too large")
+                image.seek(0)
+                image.load()
+                oriented = ImageOps.exif_transpose(image)
+                oriented.thumbnail((240, 160) if size == "thumb" else (2048, 2048))
+                output = io.BytesIO()
+                oriented.convert("RGBA" if "A" in oriented.getbands() or "transparency" in oriented.info else "RGB").save(output, format="PNG")
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise HTTPException(404, "Preview unavailable.")
+    return Response(content=output.getvalue(), media_type="image/png", headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    })
 
 
 if __package__:
@@ -1251,6 +1376,12 @@ class RosterRange(RosterDates):
     capacity: Literal[0, 100]
 
 
+class RosterBatch(BaseModel):
+    user_ids: list[TaskId] = Field(min_length=1, max_length=500)
+    start: date
+    end: date
+
+
 def check_roster_range(db, project_id, data, user):
     if data.start > data.end or data.start.replace(day=1) != data.end.replace(day=1):
         raise HTTPException(422, "Select start and end dates in the same month.")
@@ -1268,9 +1399,11 @@ def reset_roster_month(project_id: TaskId, member_id: TaskId, month: date, user:
     first_day = month.replace(day=1)
     with connect() as db:
         check_roster_range(db, project_id, RosterDates(user_id=member_id, start=first_day, end=first_day), user)
-        db.execute("""DELETE FROM availability WHERE user_id=%s
-            AND day >= %s AND day < %s::date + interval '1 month'""",
-            (member_id, first_day, first_day))
+        db.execute("""INSERT INTO availability(user_id,day,capacity)
+            SELECT %s, %s::date + n, 0 FROM generate_series(0,
+                (%s::date + interval '1 month')::date - %s::date - 1) AS n
+            ON CONFLICT(user_id,day) DO UPDATE SET capacity=0""",
+            (member_id, first_day, first_day, first_day))
 
 
 @app.put("/api/projects/{project_id}/roster", status_code=204)
@@ -1292,3 +1425,18 @@ def toggle_roster(project_id: TaskId, data: RosterDates, user: User):
             ORDER BY day
             ON CONFLICT(user_id,day) DO UPDATE SET capacity=CASE WHEN availability.capacity>0 THEN 0 ELSE 100 END
             RETURNING day,capacity""", (data.user_id, data.start, data.end, data.start)).fetchall()
+
+
+@app.post("/api/projects/{project_id}/roster/toggle/batch")
+def toggle_roster_batch(project_id: TaskId, data: RosterBatch, user: User):
+    member_ids = sorted(set(data.user_ids))
+    with connect() as db:
+        for member_id in member_ids:
+            check_roster_range(db, project_id, RosterDates(user_id=member_id, start=data.start, end=data.end), user)
+        return db.execute("""INSERT INTO availability(user_id,day,capacity)
+            SELECT member_id, day, CASE WHEN extract(isodow FROM day) >= 6 THEN 100 ELSE 0 END
+            FROM unnest(%s::bigint[]) AS member_id
+            CROSS JOIN (SELECT %s::date + n AS day FROM generate_series(0,%s::date-%s::date) AS n) dates
+            ORDER BY member_id,day
+            ON CONFLICT(user_id,day) DO UPDATE SET capacity=CASE WHEN availability.capacity>0 THEN 0 ELSE 100 END
+            RETURNING user_id,day,capacity""", (member_ids, data.start, data.end, data.start)).fetchall()

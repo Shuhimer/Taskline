@@ -135,7 +135,7 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     <form id="project-general-settings" className="form" onChange={updateDirty} onSubmit={saveGeneral}>
       <fieldset disabled={saving} className="general-fields">
       <label>{tr("Project name")}<input name="name" required maxLength={120} defaultValue={project.name}/></label>
-      <label>{tr("Description")}<textarea aria-label={tr("Description")} name="description" maxLength={2000} defaultValue={project.description}/></label>
+      <label>{tr("Description")}<textarea aria-label={tr("Description")} placeholder={tr("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect value={project.public_intake} />
       </fieldset>
     </form>

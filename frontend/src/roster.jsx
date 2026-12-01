@@ -36,13 +36,35 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     }).catch(e=>{if(current)setError(e.message)})
     return () => {current=false}
   },[path,monthKeys,revision])
+  const selectionRef = useRef(null)
+  const latest = useRef(null)
+  const select = value => { selectionRef.current=value; setSelection(value) }
   useEffect(()=>{
-    const cancel=()=>setSelection(null)
-    window.addEventListener('pointerup',cancel)
+    const move = event => {
+      if (!selectionRef.current || selectionRef.current.pointerId !== event.pointerId) return
+      const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-roster-row][data-roster-day]')
+      if (!cell || !cell.closest('.roster-grid')) return
+      const row = Number(cell.dataset.rosterRow)
+      const from = selectionRef.current.fromRow
+      if (row === selectionRef.current.toRow && cell.dataset.rosterDay === selectionRef.current.to) return
+      const {members, project, user} = latest.current
+      if (members.slice(Math.min(from,row), Math.max(from,row)+1).some(member => project.role !== 'admin' && member.id !== user.id)) return
+      select({...selectionRef.current, toRow:row, to:cell.dataset.rosterDay})
+    }
+    const finish = event => {
+      const current=selectionRef.current
+      if (!current || current.pointerId !== event.pointerId) return
+      select(null)
+      latest.current.apply(current)
+    }
+    const cancel = event => { if (event.type === 'blur' || selectionRef.current?.pointerId === event.pointerId) select(null) }
+    window.addEventListener('pointermove',move)
+    window.addEventListener('pointerup',finish)
     window.addEventListener('pointercancel',cancel)
     window.addEventListener('blur',cancel)
     return ()=>{
-      window.removeEventListener('pointerup',cancel)
+      window.removeEventListener('pointermove',move)
+      window.removeEventListener('pointerup',finish)
       window.removeEventListener('pointercancel',cancel)
       window.removeEventListener('blur',cancel)
     }
@@ -56,26 +78,28 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     try { await update() } catch(e){setError(e.message)}
     finally {pending.current=false;setBusy(false)}
   }
-  function apply(memberId, from, to) {
-    const [start,end]=[from,to].sort()
+  function apply(selection) {
+    const [start,end]=[selection.from,selection.to].sort()
+    const user_ids=members.slice(Math.min(selection.fromRow,selection.toRow),Math.max(selection.fromRow,selection.toRow)+1).map(member=>member.id)
     return save(async () => {
-      const changed = await api(path+'/roster/toggle',{method:'POST',body:{user_id:memberId,start,end}})
+      const changed = await api(path+'/roster/toggle/batch',{method:'POST',body:{user_ids,start,end}})
       setSaved(previous=>{
         const next=new Map(previous)
-        for(const row of changed) next.set(memberId+'/'+row.day,row.capacity)
+        for(const row of changed) next.set(row.user_id+'/'+row.day,row.capacity)
         return next
       })
-      notify(start+(start===end?'':' ~ '+end)+t(' schedule saved.'))
+      notify(t('Schedule saved.', '근무표를 저장했습니다.', '勤務表を保存しました。'))
     })
   }
+  latest.current = {members, project, user, apply}
   function resetMonth(member) {
     const title = groups[0].title
-    if (!window.confirm(t(`Reset ${member.name}’s schedule for ${title} to active weekdays and inactive weekends across all their projects?`, `${member.name}님의 ${title} 근무표를 평일 활성·주말 비활성으로 초기화할까요? 모든 참여 프로젝트에 반영됩니다.`, `${member.name}さんの${title}の勤務表を平日勤務・週末休みに戻しますか？参加するすべてのプロジェクトに反映されます。`))) return
+    if (!window.confirm(t(`Reset ${member.name}’s schedule for ${title} to inactive for every day across all their projects?`, `${member.name}님의 ${title} 근무표에서 모든 날짜를 비활성으로 바꿀까요? 모든 참여 프로젝트에 반영됩니다.`, `${member.name}さんの${title}の勤務表を全日休みにリセットしますか？参加するすべてのプロジェクトに反映されます。`))) return
     return save(async () => {
       await api(path+'/roster/members/'+member.id+'/month?month='+monthKeys,{method:'DELETE'})
       setSaved(previous => {
         const next = new Map(previous)
-        for (const day of days) next.delete(member.id+'/'+iso(day))
+        for (const day of days) next.set(member.id+'/'+iso(day),0)
         return next
       })
       notify(t(`Reset ${member.name}’s schedule for ${title}.`, `${member.name}님의 ${title} 근무표를 초기화했습니다.`, `${member.name}さんの${title}の勤務表をリセットしました。`))
@@ -98,7 +122,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
             <h3>{title}</h3><button className="icon-button" aria-label={title+t(" · next month")} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
         {date.getDate()}<small>{weekday.format(date)}</small></th>)}</tr></thead>
-      <tbody>{members.map(member=><tr key={member.id}><th scope="row">
+      <tbody>{members.map((member,rowIndex)=><tr key={member.id}><th scope="row">
           <div className="roster-member"><span title={member.name}>{member.name}</span><small>{member.id===project.owner_id?t("Owner", "소유자", "所有者"):member.role==='admin'?t("Admin"):t("Developer")}</small></div>
         </th>
         {editable && <td className="roster-reset">{(project.role==='admin' || user.id===member.id) &&
@@ -112,13 +136,11 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
           const mark=value>0?'●':'–'
           const label=member.name+' '+day+' '+text
           const edit=editable && (project.role==='admin' || user.id===member.id)
-          const selected=selection?.id===member.id && day>=selectionStart && day<=selectionEnd
-          return <td key={index} {...attrs(date)} data-selected={selected || undefined} data-capacity={value}>
+          const selected=selection && rowIndex>=Math.min(selection.fromRow,selection.toRow) && rowIndex<=Math.max(selection.fromRow,selection.toRow) && day>=selectionStart && day<=selectionEnd
+          return <td key={index} {...attrs(date)} data-roster-row={rowIndex} data-roster-day={day} data-selected={selected || undefined} data-capacity={value}>
             {edit ? <button type="button" disabled={busy} aria-label={label} title={label}
-              onPointerDown={e=>{if(e.button===0)setSelection({id:member.id,from:day,to:day})}}
-              onPointerEnter={()=>setSelection(s=>s?.id===member.id?{...s,to:day}:s)}
-              onPointerUp={()=>{if(selection?.id===member.id)apply(member.id,selection.from,day)}}
-              onClick={e=>{if(e.detail===0)apply(member.id,day,day)}}>
+              onPointerDown={e=>{if(e.button===0 && !pending.current && !selectionRef.current){e.preventDefault(); select({pointerId:e.pointerId,fromRow:rowIndex,toRow:rowIndex,from:day,to:day})}}}
+              onClick={e=>{if(e.detail===0)apply({fromRow:rowIndex,toRow:rowIndex,from:day,to:day})}}>
               {mark}</button> : <span title={label} aria-label={label}>{mark}</span>}
           </td>
         })}</tr>)}</tbody>
@@ -149,7 +171,7 @@ export function Roster({path,members,project,user,refresh}) {
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>{t("View mode")}</button>
       {project.role!=='guest' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>{t("Edit mode")}</button>}</div></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {managed.length ? <><small className="roster-key">{t("● Active　– Inactive")}{edit && t("　·　Click a day or drag across dates to toggle each day.")}</small>
+    {managed.length ? <><small className="roster-key">{t("● Active　– Inactive")}{edit && t("　·　Click a day or drag across members and dates to toggle each day.", "　·　날짜를 클릭하거나 여러 멤버와 날짜를 드래그하여 상태를 전환합니다.", "　·　日付をクリックするか、複数のメンバーと日付をドラッグして状態を切り替えます。")}</small>
     <MonthGrid key={path+'/'+edit+'/'+left+'/'+managed.map(m=>m.id).join(',')}
       offset={left} navigate={value=>{setLeft(value);setNotice('')}}
       editable={edit} {...props}/></> : <p>{t("No members are included in this schedule.")}</p>}

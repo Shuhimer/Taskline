@@ -71,3 +71,51 @@ class DueDatesTest(unittest.TestCase):
         app.change_task(self.project, leaf, app.TaskAction(action='reject'), self.user)
         app.delete_task(self.project, leaf, self.user)
         self.assertEqual(self.dates()[root], d1)
+
+    def test_transfer_subtree_preserves_related_data_and_permissions(self):
+        d1, d2 = date(2026, 1, 1), date(2026, 2, 1)
+        root = self.create('root', due=d2)
+        branch = self.create('branch', root, d2)
+        leaf = self.create('leaf', branch, d2)
+        closed = self.create('closed', branch, d1)
+        active = self.create('active', branch, d1)
+        other = self.create('other', root, d1)
+        with app.connect() as db:
+            outsider = db.execute("INSERT INTO users(name,email,password_hash) VALUES('B','b@example.test','x') RETURNING id").fetchone()['id']
+            dest = db.execute("INSERT INTO projects(name,owner_id,public_intake) VALUES('D',%s,true) RETURNING id", (outsider,)).fetchone()['id']
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'developer')", (dest, self.user['id']))
+            db.execute("UPDATE tasks SET status='doing',assignee_id=%s,manual_progress=50,started_at=now() WHERE id=%s", (outsider, leaf))
+            db.execute("UPDATE tasks SET status='done',assignee_id=%s,ended_at=now() WHERE id=%s", (outsider, closed))
+            db.execute("UPDATE tasks SET status='doing',assignee_id=%s,manual_progress=30 WHERE id=%s", (self.user['id'], active))
+            tag = db.execute("INSERT INTO project_tags(project_id,name) VALUES(%s,'Urgent') RETURNING id", (self.project,)).fetchone()['id']
+            dest_tag = db.execute("INSERT INTO project_tags(project_id,name) VALUES(%s,'Urgent') RETURNING id", (dest,)).fetchone()['id']
+            db.execute("INSERT INTO task_tags(project_id,task_id,tag_id) VALUES(%s,%s,%s)", (self.project, leaf, tag))
+            db.execute("INSERT INTO task_relations VALUES(%s,%s,%s),(%s,%s,%s)", (self.project, branch, leaf, self.project, leaf, other))
+            db.execute("INSERT INTO task_comments(task_id,author_id,body) VALUES(%s,%s,'note')", (leaf, outsider))
+            db.execute("INSERT INTO task_attachments(task_id,uploaded_by,filename,size_bytes,content) VALUES(%s,%s,'file',1,%s)", (leaf, outsider, b'x'))
+        result = app.transfer_tasks(self.project, app.TaskTransfer(destination_project_id=dest, task_ids=[branch, leaf, branch]), self.user)
+        self.assertEqual(result, {'moved_count': 4})
+        with app.connect() as db:
+            rows = {r['id']: r for r in db.execute('SELECT * FROM tasks')}
+            self.assertEqual((rows[branch]['project_id'], rows[branch]['parent_id']), (dest, None))
+            self.assertEqual((rows[leaf]['project_id'], rows[leaf]['parent_id'], rows[leaf]['status'], rows[leaf]['assignee_id'], rows[leaf]['manual_progress']), (dest, branch, 'todo', None, 0))
+            self.assertEqual((rows[closed]['status'], rows[closed]['assignee_id']), ('done', outsider))
+            self.assertEqual((rows[active]['status'], rows[active]['assignee_id'], rows[active]['manual_progress']), ('doing', self.user['id'], 30))
+            self.assertEqual(rows[root]['due_date'], d1)
+            self.assertEqual(db.execute('SELECT project_id,task_id,tag_id FROM task_tags').fetchone(), {'project_id': dest, 'task_id': leaf, 'tag_id': dest_tag})
+            self.assertEqual(db.execute('SELECT project_id,first_id,second_id FROM task_relations').fetchall(), [{'project_id': dest, 'first_id': branch, 'second_id': leaf}])
+            self.assertEqual(db.execute('SELECT body FROM task_comments').fetchone()['body'], 'note')
+            self.assertEqual(db.execute('SELECT content FROM task_attachments').fetchone()['content'], b'x')
+            self.assertFalse(db.execute('SELECT 1 FROM task_history WHERE task_id=%s AND project_id<>%s', (leaf, dest)).fetchone())
+            self.assertTrue(db.execute("SELECT 1 FROM task_history WHERE task_id=%s AND project_id=%s AND action='transfer'", (leaf, dest)).fetchone())
+        self.assertEqual({p['id']: p['role'] for p in app.projects(self.user)}[dest], 'developer')
+        with self.assertRaises(HTTPException) as error:
+            app.transfer_tasks(dest, app.TaskTransfer(destination_project_id=self.project, task_ids=[leaf, 999999]), self.user)
+        self.assertEqual(error.exception.status_code, 404)
+        with app.connect() as db:
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (dest, self.user['id']))
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (outsider, dest))
+        with self.assertRaises(HTTPException) as error:
+            app.transfer_tasks(self.project, app.TaskTransfer(destination_project_id=dest, task_ids=[other]), self.user)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(self.dates()[other], d1)

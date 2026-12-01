@@ -72,6 +72,14 @@ bearer_token_env_var = "TASKLINE_API_TOKEN"
 
 トークンは秘密情報ストアで管理し、設定ファイル、ソースコード、チャット、ログに入れないでください。再発行または無効化すると以前のトークンは即座に無効になります。
 
+## プロジェクト間でタスクを移動
+
+`POST /api/projects/{project_id}/tasks/transfer` に `{"destination_project_id": 2, "task_ids": [10, 11]}` を渡します。ID は実際の移動元タスクと移動先プロジェクトのものに置き換えてください。応答には `moved_count` が含まれます。呼び出し元には両プロジェクトでの編集権限が必要です。選択タスクと子孫の ID と履歴は保持され、タグは名前に基づいて移動します。進行中のタスクの担当者が移動先のメンバーでない場合、担当を解除して待機列に戻します。移動対象外のタスクとの関連リンクは削除されます。
+
+勤務表の範囲を切り替えるには `POST /api/projects/{project_id}/roster/toggle/batch` に `{"user_ids":[7,8],"start":"2026-12-01","end":"2026-12-03"}` のように送信します。各セルを1回ずつ同一トランザクションで反転します。メンバー1人の月内の全日を休みにするには `DELETE /api/projects/{project_id}/roster/members/{member_id}/month?month=2026-12-01` を使用します。
+
+認証済み画像プレビューには `GET /api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview` を使用します。展開後 2,000 万ピクセル以下の PNG、JPEG、GIF、WebP を PNG に再エンコードし、アニメーションは最初のフレームを使用します。原本は既存のダウンロード経路で取得できます。
+
 ## WBS とタスク関係 API
 
 親の変更と関連付けはプロジェクト管理者と開発者が行います。次のパスは `/api/projects/{project_id}/tasks/{task_id}` の下にあります。
