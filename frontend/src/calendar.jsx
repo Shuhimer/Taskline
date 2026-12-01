@@ -40,12 +40,28 @@ function CalendarBar({ task, start, end, position, open }) {
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, toggle, openTask }) {
+export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, toggle, openTask, scopeTaskId, onScreenDetails, screenCommand }) {
   const [range, setRange] = useState(() => currentRange(thisYear))
   const [draft, setDraft] = useState(range)
   const [scale,setScale] = useState('year')
+  useEffect(() => {
+    if (!screenCommand) return
+    if (screenCommand.period_start && screenCommand.period_end) {
+      const nextRange = [screenCommand.period_start, screenCommand.period_end]
+      setScale('year')
+      setRange(nextRange)
+      setDraft(nextRange)
+    } else if (screenCommand.period_mode) {
+      setScale(screenCommand.period_mode)
+    }
+  }, [screenCommand])
   const dates = rows.flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
   const auto = scale==='auto' && dates.length>0
+  const periodStart = scale === 'auto' ? (dates[0] ?? null) : range[0]
+  const periodEnd = scale === 'auto' ? (dates.at(-1) ?? null) : range[1]
+  useEffect(() => {
+    onScreenDetails?.({ period_mode: scale, period_start: periodStart, period_end: periodEnd, scope_task_id: scopeTaskId })
+  }, [onScreenDetails, scale, periodStart, periodEnd, scopeTaskId])
   const monthStart = monthPosition(range[0]+'-01')
   const monthEnd = monthPosition(range[1]+'-01')+1
   const start = auto ? dayPosition(dates[0]) : monthStart

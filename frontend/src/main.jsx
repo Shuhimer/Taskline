@@ -2,7 +2,7 @@ import { Description } from './description'
 import { t, locale } from './i18n'
 import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Link2, ArrowDown, BarChart3, Check, CheckCircle2, ChevronDown, ChevronRight, Circle,
@@ -54,20 +54,27 @@ function Progress({ value, label }) {
   return <progress className="progress" value={value} max="100" aria-label={label} />
 }
 
-function Dialog({ title, children, close, headerAction }) {
+function Dialog({ title, children, close, headerAction, agentAccessible = false }) {
   const titleId = useId()
   const ref = useRef(null)
   useLayoutEffect(() => {
     const dialog = ref.current
     const trigger = document.activeElement
-    dialog.showModal()
     return () => {
-      dialog.close()
+      if (dialog.open) dialog.close()
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
     }
   }, [])
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    if (dialog.open) dialog.close()
+    if (agentAccessible) dialog.show()
+    else dialog.showModal()
+  }, [agentAccessible])
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
+    <dialog ref={ref} aria-labelledby={titleId} className={agentAccessible ? 'task-dialog-with-agent' : undefined}
+      onKeyDown={event => { if (agentAccessible && event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close() } }}
+      onCancel={(event) => { event.preventDefault(); close() }}>
       <div className="dialog-heading">
         <h2 id={titleId}>{title}</h2>{headerAction}
         <button type="button" className="icon-button" onClick={close} aria-label={t("Close")}><X size={21} /></button>
@@ -264,9 +271,10 @@ function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag, dragg
   )
 }
 
-function Board({ tasks, byId, user, onAction, busyId, openTask, newTask, openTasks }) {
+function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, openTask, newTask, openTasks }) {
   const [search, setSearch] = useState('')
   const [mine, setMine] = useState(false)
+  useLayoutEffect(() => { onScreenDetails({ view: 'board', search, mine_only: mine }) }, [onScreenDetails, search, mine])
   const [dragging, setDragging] = useState(null)
   const [hoverTarget, setHoverTarget] = useState(null)
   const draggedId = useRef(null)
@@ -389,8 +397,9 @@ function useBranches(tasks) {
   return { collapsed, toggle, hidden }
 }
 
-function Tree({ move, tasks, info, openTask, newTask, filters }) {
+function Tree({ onScreenDetails, move, tasks, info, openTask, newTask, filters }) {
   const [leafOnly, setLeafOnly] = useState(false)
+  useLayoutEffect(() => { onScreenDetails({ view: 'tree', leaf_only: leafOnly }) }, [onScreenDetails, leafOnly])
   const { collapsed, toggle, hidden } = useBranches(tasks)
   return (
     <>
@@ -424,8 +433,14 @@ function Tree({ move, tasks, info, openTask, newTask, filters }) {
   )
 }
 
-function Wbs({ move, tasks, info, openTask, filters }) {
+function Wbs({ move, tasks, info, openTask, filters, onScreenDetails, screenCommand }) {
   const [scope, setScope] = useState('')
+  useEffect(() => {
+    if (!screenCommand || !Object.hasOwn(screenCommand, 'scope_task_id')) return
+    const target = screenCommand.scope_task_id
+    if (target == null) setScope('')
+    else if (tasks.some(task => task.id === target && !task.is_leaf)) setScope(String(target))
+  }, [screenCommand])
   const selected = tasks.find((task) => task.id === Number(scope))
   const scoped = selected ? tasks.filter((task) => {
     const number = info.positions.get(task.id).number
@@ -451,7 +466,7 @@ function Wbs({ move, tasks, info, openTask, filters }) {
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
   )
-  return <WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info}
+  return <WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info} scopeTaskId={selected?.id ?? null} onScreenDetails={onScreenDetails} screenCommand={screenCommand}
     collapsed={collapsed} toggle={toggle} openTask={openTask} />
 }
 
@@ -487,8 +502,9 @@ function Team({ tasks, members, user, openTask, filters }) {
   )
 }
 
-function TaskList({ tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
+function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
   const [search, setSearch] = useState('')
+  useLayoutEffect(() => { onScreenDetails({ view: 'tasks', search }) }, [onScreenDetails, search])
   const [selected, setSelected] = useState([])
   useEffect(() => { setSelected([]) }, [transferRevision])
   useEffect(() => { setSelected(ids => ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))) }, [tasks])
@@ -732,7 +748,7 @@ function Comments({ user, thread }) {
     </section>
 }
 
-function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionError }) {
+function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionError, agentOpen, openAgent }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const [saving,setSaving] = useState(false)
   const [saveNote,setSaveNote] = useState(null)
@@ -757,8 +773,8 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
   }
   const [fullHistory, setFullHistory] = useState(false)
   return (
-    <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close}
-      headerAction={<button className="icon-button task-share" title={t("Copy task link")} aria-label={t("Copy task link")} onClick={copyLink}><Link2 size={18}/></button>}>
+    <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close} agentAccessible={!!agentOpen}
+      headerAction={<><AgentButton expanded={agentOpen} openAgent={openAgent} /><button className="icon-button task-share" title={t("Copy task link")} aria-label={t("Copy task link")} onClick={copyLink}><Link2 size={18}/></button></>}>
       <div className="task-detail-body">
       <div className="detail-labels">
         {copyStatus === 'copied' && <small role="status">{t("Copied.")}</small>}
@@ -856,9 +872,11 @@ function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complet
   </Dialog>
 }
 
-function Workspace({ deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+function Workspace({ screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [selectedTab, setTab] = useState('board')
+  const [screenDetails, setScreenDetails] = useState(null)
+  const [wbsDetails, setWbsDetails] = useState(null)
   const [tagIds,setTagIds] = useState([])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
@@ -953,6 +971,22 @@ function Workspace({ deadline, closeDeadline, reloadProjects, projects, onTransf
   const actor = { ...user, guest }
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
+  const view = deadline ? dashboardView : tab
+  const screen = { view, task_id: current?.id ?? null }
+  if (!deadline && data && tab !== 'insight' && tab !== 'roster') {
+    screen.tag_ids = selectedTags
+    screen.include_closed = tab === 'tasks' ? ['done', 'rejected', 'all'].includes(taskFilter) : tab !== 'board' && includeClosed
+    if (tab === 'board') screen.leaf_only = true
+    if (tab === 'tasks') Object.assign(screen, { status: taskFilter || 'open', leaf_only: leafOnly })
+    if (screenDetails?.view === tab) Object.assign(screen, screenDetails)
+    if (tab === 'wbs') Object.assign(screen, wbsDetails)
+  }
+  const snapshot = JSON.stringify({ projectId: project.id, screen, taskTitle: current?.title,
+    wbsScopes: view === 'wbs' ? visibleTasks.filter(task => !task.is_leaf).map(task => task.id) : undefined })
+  useLayoutEffect(() => {
+    reportScreen(JSON.parse(snapshot))
+    return () => reportScreen(null)
+  }, [reportScreen, snapshot])
   const info = data && branchInfo(data.tasks)
   async function completeTransfer(result) {
     setTransferIds(null)
@@ -983,7 +1017,7 @@ function Workspace({ deadline, closeDeadline, reloadProjects, projects, onTransf
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
-            close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} />}
+            close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
@@ -1019,10 +1053,10 @@ function Workspace({ deadline, closeDeadline, reloadProjects, projects, onTransf
           </div>
 
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
-          {tab === 'board' && <Board tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
-          {tab === 'tree' && <Tree move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
-          {tab === 'wbs' && <Wbs move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
-          {tab === 'tasks' && <TaskList clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
+          {tab === 'board' && <Board onScreenDetails={setScreenDetails} tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
+          {tab === 'tree' && <Tree onScreenDetails={setScreenDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
+          {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
+          {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
@@ -1163,6 +1197,8 @@ function SignedIn({ user, onExpired }) {
   const [active, setActive] = useState(projectFromLocation)
   const [dashboard, setDashboard] = useState(() => location.pathname === '/dashboard')
   const [deadline, setDeadline] = useState(null)
+  const [dashboardView, setDashboardView] = useState('projects')
+  const [workspaceScreen, reportScreen] = useState(null)
   const [dashboardRevision, setDashboardRevision] = useState(0)
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -1170,6 +1206,11 @@ function SignedIn({ user, onExpired }) {
   const [tokenOpen, setTokenOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
+  const sessionRequests = useRef(null)
+  useLayoutEffect(() => {
+    sessionRequests.current = new AbortController()
+    return () => sessionRequests.current.abort()
+  }, [])
   const projectLoad = useRef(0)
   const [transferMessage, setTransferMessage] = useState('')
 
@@ -1201,6 +1242,30 @@ function SignedIn({ user, onExpired }) {
   }, [load])
 
   const project = projects?.find(({ id }) => id === active)
+  const agentProject = project || deadline?.project
+  const globalView = dashboard ? 'dashboard_' + dashboardView : 'home'
+  const agentContext = agentProject && workspaceScreen?.projectId === agentProject.id ? workspaceScreen : null
+  const screen = agentContext?.screen ?? { view: project ? 'board' : globalView }
+  // Discard a delayed calendar command if the user has left its originating view.
+  const screenOrigin = useMemo(() => ({}), [agentProject?.id, screen.view, screen.task_id])
+  const liveOrigin = useRef(null)
+  const wbsScopes = useRef(null)
+  useLayoutEffect(() => { wbsScopes.current = agentContext?.wbsScopes }, [agentContext])
+  const [calendarCommand, setCalendarCommand] = useState(null)
+  useLayoutEffect(() => {
+    liveOrigin.current = screenOrigin
+    return () => { liveOrigin.current = null }
+  }, [screenOrigin])
+  function applyScreenAction(action) {
+    if (action?.type !== 'set_wbs_view' || screen.view !== 'wbs' || liveOrigin.current !== screenOrigin) return false
+    if (action.scope_task_id != null && !wbsScopes.current?.includes(action.scope_task_id)) return false
+    setCalendarCommand({ origin: screenOrigin, action })
+    return true
+  }
+  const viewLabel = tabItems.find(item => item.id === screen.view)?.label ?? ({
+    roster: t("Work schedule"), home: t("Project home"), dashboard_projects: t("Projects","프로젝트별 현황","プロジェクト別状況"),
+    dashboard_developers: t("Developer workload"),
+  })[screen.view]
   function selectProject(id, showDashboard = false) {
     setDeadline(null)
     setDashboard(showDashboard)
@@ -1249,18 +1314,18 @@ function SignedIn({ user, onExpired }) {
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
-      {project ? <Workspace projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
-            {deadline && <Workspace key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
+          <div className="workspace"><Dashboard view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+            {deadline && <Workspace reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <Assistant key={'agent-' + (project?.id ?? 'home')} project={project} visible={agentOpen}
+      {agentOpen !== null && <Assistant key={'agent-' + (agentProject?.id ?? 'global')} applyScreenAction={applyScreenAction} sessionSignal={sessionRequests.current?.signal} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={logout} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}

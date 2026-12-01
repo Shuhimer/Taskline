@@ -202,7 +202,11 @@ In edit mode, toggle **Schedule members** below the table. This setting is share
 
 ## AI agent
 
-Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. Closing and reopening the panel in the same project preserves the conversation and draft; changing projects or refreshing starts a new conversation.
+Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. AI conversation history is saved for 30 days per account and project; Home has its own history. This retention limit applies only to AI conversations; task comments and task change history are not removed by the conversation cleanup. Closing the panel preserves your draft in the current session. After a refresh or project change, saved messages return as plain text, and old proposals cannot be applied again.
+
+The agent can use the current project, view, open task and available filters to interpret references to what you are looking at. For example, open a task and ask, “Add a subtask to this task called Prepare interview questions.” Review the proposed parent and task before applying it. Screen context helps interpret the request; check the response when the intended scope matters.
+
+On the **WBS**, try “Show April through June 2027” to change the calendar range, or “Which tasks in this branch are overdue?” to review the selected subtree. On the **Kanban board**, try “Claim the login test for me” or “Mark TASK-042 complete.” Task changes follow the board’s permissions and status rules.
 
 ![AI panel open beside Kanban with a message field at the bottom](images/user-guide/en/agent.webp)
 

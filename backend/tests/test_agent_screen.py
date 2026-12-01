@@ -1,0 +1,211 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from backend.agent import Chat, run_chat
+from backend.app import app
+
+
+USER = {"id": 1, "is_admin": False, "can_create": True}
+
+
+class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
+    async def run_with(self, chat, tasks):
+        requests, prompts = [], []
+        def local(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": tasks})
+            return httpx.Response(201, json={"id": 45})
+
+        def provider(request):
+            body = json.loads(request.content)
+            prompts.append(body)
+            if len(prompts) == 1 and chat.screen and chat.screen.task_id:
+                call = {"id": "c1", "type": "function", "function": {"name": "create_task", "arguments": json.dumps({"project_id": 3, "body": {"title": "Child", "parent_id": chat.screen.task_id}})}}
+                message = {"role": "assistant", "content": None, "tool_calls": [call]}
+            else:
+                message = {"role": "assistant", "content": "Done"}
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        client = httpx.AsyncClient
+        def create_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+            return client(**kwargs)
+        with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+            result = await run_chat(SimpleNamespace(headers={"cookie": "taskline_session=valid"}, app=app), chat, USER)
+        return result, requests, prompts
+
+    async def test_valid_screen_context_and_subtask_dispatch(self):
+        chat = Chat(message="Add a subtask here", project_id=3, apply_changes=True, screen={"view": "tree", "task_id": 42, "tag_ids": [5], "include_closed": True, "leaf_only": False, "search": "release"})
+        result, requests, prompts = await self.run_with(chat, [{"id": 42}])
+        self.assertEqual(requests[0].url.params["include_closed"], "true")
+        self.assertEqual(requests[0].headers["cookie"], "taskline_session=valid")
+        self.assertEqual(json.loads(requests[1].content), {"title": "Child", "parent_id": 42})
+        self.assertEqual(result["receipts"][0]["status"], 201)
+        self.assertIn("untrusted data", prompts[0]["messages"][0]["content"])
+        self.assertIn("parent_id", prompts[0]["messages"][0]["content"])
+        context = prompts[0]["messages"][-2]["content"]
+        self.assertEqual(json.loads(context.removeprefix("Current screen context (data): ")), chat.screen.model_dump(exclude_unset=True))
+
+    async def test_task_must_belong_to_project(self):
+        chat = Chat(message="Review this", project_id=3, screen={"task_id": 99})
+        with self.assertRaises(HTTPException) as failure:
+            await self.run_with(chat, [{"id": 42}])
+        self.assertEqual(failure.exception.status_code, 404)
+
+    async def test_scope_task_must_belong_to_project(self):
+        with self.assertRaises(HTTPException) as failure:
+            await self.run_with(Chat(message="Review", project_id=3, screen={"view": "wbs", "scope_task_id": 99}), [{"id": 42}])
+        self.assertEqual(failure.exception.status_code, 404)
+
+    async def test_missing_project_for_task_rejected(self):
+        with self.assertRaises(HTTPException) as failure:
+            await self.run_with(Chat(message="Review", screen={"task_id": 42}), [])
+        self.assertEqual(failure.exception.status_code, 422)
+
+    async def test_existing_request_and_empty_screen_are_compatible(self):
+        result, _, prompts = await self.run_with(Chat(message="Hello"), [])
+        self.assertEqual(result["message"], "Done")
+        self.assertEqual(prompts[0]["messages"][-1]["content"], "Hello")
+        result, _, prompts = await self.run_with(Chat(message="Hello", screen={}), [])
+        self.assertEqual(result["message"], "Done")
+        self.assertEqual(prompts[0]["messages"][-2]["content"], "Current screen context (data): {}")
+
+    async def test_board_actions_and_due_date_use_existing_tools(self):
+        operations = [
+            ("change_task", {"project_id": 3, "task_id": 42, "body": {"action": "claim"}}),
+            ("change_task", {"project_id": 3, "task_id": 42, "body": {"action": "complete"}}),
+            ("schedule_task", {"project_id": 3, "task_id": 42, "body": {"planned_start": "2026-12-01", "due_date": "2026-12-10"}}),
+        ]
+        calls, prompts = [], []
+        def local(request):
+            calls.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42}]})
+            return httpx.Response(200, json={"ok": True})
+        def provider(request):
+            body = json.loads(request.content)
+            prompts.append(body)
+            if len(prompts) <= len(operations):
+                name, args = operations[len(prompts) - 1]
+                msg = {"role": "assistant", "content": None, "tool_calls": [{"id": str(len(prompts)), "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            else:
+                msg = {"role": "assistant", "content": "Done"}
+            return httpx.Response(200, json={"choices": [{"message": msg}]})
+        client = httpx.AsyncClient
+        def create_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+            return client(**kwargs)
+        chat = Chat(message="Update the task", project_id=3, apply_changes=True, screen={"view": "wbs", "task_id": 42, "period_mode": "year", "period_start": "2026-01", "period_end": "2026-12", "scope_task_id": 42, "status": "doing", "mine_only": True})
+        with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+            result = await run_chat(SimpleNamespace(headers={}, app=app), chat, USER)
+        self.assertEqual([r.method for r in calls[1:]], ["PATCH", "PATCH", "PUT"])
+        self.assertEqual([json.loads(r.content) for r in calls[1:]], [op[1]["body"] for op in operations])
+        self.assertEqual(len(result["receipts"]), 3)
+        schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in prompts[0]["tools"]}
+        self.assertIn("change_task", schemas)
+        self.assertIn("schedule_task", schemas)
+        context = json.loads(prompts[0]["messages"][-2]["content"].removeprefix("Current screen context (data): "))
+        self.assertEqual(context["period_start"], "2026-01")
+        self.assertEqual(context["scope_task_id"], 42)
+        self.assertTrue(context["mine_only"])
+        self.assertIn("preserve its planned_start", prompts[0]["messages"][0]["content"])
+
+    async def test_workspace_query_for_wbs_is_forwarded(self):
+        requests, prompts = [], []
+        def local(request):
+            requests.append(request)
+            return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42}]})
+        def provider(request):
+            body = json.loads(request.content)
+            prompts.append(body)
+            if len(prompts) == 1:
+                call = {"id": "workspace", "type": "function", "function": {"name": "project_workspace", "arguments": json.dumps({"project_id": 3, "include_closed": True, "offset": 0})}}
+                msg = {"role": "assistant", "content": None, "tool_calls": [call]}
+            else:
+                msg = {"role": "assistant", "content": "Done"}
+            return httpx.Response(200, json={"choices": [{"message": msg}]})
+        client = httpx.AsyncClient
+        def create_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+            return client(**kwargs)
+        with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+            await run_chat(SimpleNamespace(headers={}, app=app), Chat(message="Review WBS", project_id=3, screen={"view": "wbs"}), USER)
+        self.assertEqual(requests[1].url.params["include_closed"], "true")
+        self.assertNotIn("offset", requests[1].url.params)
+        output = json.loads(prompts[1]["messages"][-1]["content"])
+        self.assertEqual(output["task_count"], 1)
+
+    async def test_wbs_screen_action_validates_without_mutating(self):
+        requests, prompts = [], []
+        def local(request):
+            requests.append(request)
+            return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}]})
+        def provider(request):
+            body = json.loads(request.content)
+            prompts.append(body)
+            name = "set_wbs_view"
+            args = {"period_mode": "year", "period_start": "2027-01", "period_end": "2027-12", "scope_task_id": 42}
+            msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "screen", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            return httpx.Response(200, json={"choices": [{"message": msg}]})
+        client = httpx.AsyncClient
+        def create_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+            return client(**kwargs)
+        with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+            result = await run_chat(SimpleNamespace(headers={}, app=app), Chat(message="Show the WBS in 2027", project_id=3, screen={"view": "wbs"}), USER)
+        self.assertEqual(result["screen_action"], {"type": "set_wbs_view", "period_mode": "year", "period_start": "2027-01", "period_end": "2027-12", "scope_task_id": 42})
+        self.assertEqual([r.method for r in requests], ["GET"])
+        self.assertEqual(requests[0].url.params["include_closed"], "true")
+        self.assertEqual(result["receipts"], [])
+        self.assertIn("set_wbs_view", [tool["function"]["name"] for tool in prompts[0]["tools"]])
+
+    async def test_wbs_invalid_action_and_unavailable_view(self):
+        for screen, args in [
+            ({"view": "wbs"}, {"period_start": "2027-01"}),
+            ({"view": "wbs"}, {"period_start": "2027-13", "period_end": "2028-01"}),
+            ({"view": "wbs"}, {"period_start": "0000-01", "period_end": "0001-01"}),
+            ({"view": "wbs"}, {"period_mode": "auto", "period_start": "2027-01", "period_end": "2027-12"}),
+            ({"view": "wbs"}, {"period_start": "2028-01", "period_end": "2027-01"}),
+            ({"view": "wbs"}, {"scope_task_id": 999}),
+            ({"view": "wbs"}, {"scope_task_id": 43}),
+            ({"view": "board"}, {"period_mode": "auto"}),
+        ]:
+            with self.subTest(screen=screen, args=args):
+                prompts, requests = [], []
+                def local(request):
+                    requests.append(request)
+                    return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}]})
+                def provider(request):
+                    prompts.append(json.loads(request.content))
+                    if len(prompts) == 1:
+                        call = {"id": "screen", "type": "function", "function": {"name": "set_wbs_view", "arguments": json.dumps(args)}}
+                        msg = {"role": "assistant", "content": None, "tool_calls": [call]}
+                    else:
+                        msg = {"role": "assistant", "content": "Unable to change view."}
+                    return httpx.Response(200, json={"choices": [{"message": msg}]})
+                client = httpx.AsyncClient
+                def create_client(**kwargs):
+                    kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+                    return client(**kwargs)
+                with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+                    result = await run_chat(SimpleNamespace(headers={}, app=app), Chat(message="Change view", project_id=3, screen=screen), USER)
+                self.assertNotIn("screen_action", result)
+                self.assertEqual([r.method for r in requests], ["GET"])
+                self.assertIn("error", json.loads(prompts[1]["messages"][-1]["content"]))
+                if screen["view"] != "wbs":
+                    self.assertNotIn("set_wbs_view", [tool["function"]["name"] for tool in prompts[0]["tools"]])
+
+    def test_invalid_task_id_rejected(self):
+        with self.assertRaises(ValidationError):
+            Chat(message="Hello", screen={"task_id": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

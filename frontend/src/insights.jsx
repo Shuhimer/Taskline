@@ -223,8 +223,7 @@ function DeveloperWork({openDeadline, revision}) {
   </div>
 }
 
-export function Dashboard(props) {
-  const [view, setView] = useState('projects')
+export function Dashboard({ view, setView, ...props }) {
   return <>
     <nav className="view-tabs" aria-label={tr("Dashboard view")}>
       <button aria-current={view==='projects'?'page':undefined} onClick={()=>setView('projects')}>{tr("Projects","프로젝트별 현황","プロジェクト別状況")}</button>

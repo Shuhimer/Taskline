@@ -1,9 +1,9 @@
 import { t, locale } from './i18n.js'
 
-export async function api(path, { method = 'GET', body } = {}) {
+export async function api(path, { method = 'GET', body, signal } = {}) {
   const multipart = body instanceof FormData
   const response = await fetch('/api' + path, {
-    method,
+    method, signal,
     headers: { 'Accept-Language': locale, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined || multipart ? body : JSON.stringify(body),
   })

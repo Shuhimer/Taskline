@@ -907,3 +907,17 @@ div.description-markdown { overflow-x:auto; white-space:normal; }
 .attachment-lightbox img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .attachment-lightbox-close { position: absolute; right: .6rem; top: .5rem; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; background: #fff; color: #1c2430; border: 0; border-radius: .3rem; cursor: pointer; }
 .dashboard-description { max-height:6rem; overflow:auto; margin-top:.25rem; font-size:.85rem; color:var(--muted); }
+
+/* Keep the task dialog and AI panel independently reachable when both are open. */
+dialog.task-dialog-with-agent[open] { position: fixed; z-index: 10; inset: 0; margin: auto; box-shadow: 0 0 0 100vmax #131d3073, 0 18px 64px #141d3b42; }
+.with-agent .agent-panel:not([hidden]) { z-index: 11; }
+@media (min-width: 1100px) {
+  dialog.task-dialog-with-agent[open] { right: clamp(20rem,27vw,27rem); width: min(58rem, calc(100vw - clamp(20rem,27vw,27rem) - 2rem)); }
+}
+@media (max-width: 1099px) {
+  dialog.task-dialog-with-agent[open] { left: 0; }
+}
+
+/* Keep the tag menu inside the workspace when navigation wraps. */
+.workspace-navigation .nav-tags { margin-left: auto; }
+.workspace-navigation .nav-tag-options { right: 0; left: auto; }

@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import io
+import logging
 import warnings
 import os
 import re
@@ -116,12 +118,35 @@ def connect():
     return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row)
 
 
+def purge_agent_history():
+    with connect() as db:
+        db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
+
+
+async def agent_history_cleanup():
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await asyncio.to_thread(purge_agent_history)
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to purge expired agent history")
+
+
 @asynccontextmanager
 async def lifespan(_app):
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(78516431)")
         db.execute(Path(__file__).with_name("schema.sql").read_text())
-    yield
+        db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
+    cleanup = asyncio.create_task(agent_history_cleanup())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        try:
+            await cleanup
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(lifespan=lifespan, title="Taskline API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
@@ -1016,6 +1041,32 @@ async def external_mcp(request: Request, user: Annotated[dict, Depends(api_token
 @app.get("/api/agent/status")
 def agent_status(user: User):
     return agent.status()
+
+
+class AgentHistoryEntry(BaseModel):
+    model_config = {"extra": "forbid"}
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=30000)
+
+
+@app.get("/api/agent/history")
+def get_agent_history(user: User, project_id: TaskId | None = None):
+    with connect() as db:
+        if project_id is not None:
+            get_project(db, project_id, user)
+        return db.execute("""SELECT role,content,created_at FROM agent_history
+            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
+              AND created_at >= now() - interval '30 days'
+            ORDER BY created_at,id""", (user["id"], project_id)).fetchall()
+
+
+@app.post("/api/agent/history", status_code=204)
+def add_agent_history(data: AgentHistoryEntry, user: User, project_id: TaskId | None = None):
+    with connect() as db:
+        if project_id is not None:
+            get_project(db, project_id, user)
+        db.execute("INSERT INTO agent_history(user_id,project_id,role,content) VALUES(%s,%s,%s,%s)",
+                   (user["id"], project_id, data.role, data.content))
 
 
 @app.post("/api/agent/chat")

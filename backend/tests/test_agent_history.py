@@ -1,0 +1,92 @@
+"""Set TASKLINE_TEST_DATABASE_URL to run history integration tests."""
+import os
+import unittest
+import uuid
+from pathlib import Path
+
+import psycopg
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from backend import app
+
+
+class HistoryValidationTest(unittest.TestCase):
+    def test_only_plain_user_or_assistant_text(self):
+        for values in [dict(role='tool', content='x'), dict(role='user', content=''),
+                       dict(role='assistant', content='x', proposals=[{'method': 'DELETE'}])]:
+            with self.assertRaises(ValidationError):
+                app.AgentHistoryEntry(**values)
+
+
+@unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
+class HistoryPostgresTest(unittest.TestCase):
+    def setUp(self):
+        self.schema = 'history_test_' + uuid.uuid4().hex
+        self.url = os.environ['TASKLINE_TEST_DATABASE_URL']
+        self.previous_url = os.environ.get('DATABASE_URL')
+        self.previous_options = os.environ.get('PGOPTIONS')
+        with psycopg.connect(self.url, autocommit=True) as db:
+            db.execute(f'CREATE SCHEMA {self.schema}')
+        os.environ['DATABASE_URL'] = self.url
+        os.environ['PGOPTIONS'] = f'-c search_path={self.schema}'
+        with app.connect() as db:
+            db.execute(Path(app.__file__).with_name('schema.sql').read_text())
+            self.ids = [db.execute('INSERT INTO users(name,email,password_hash) VALUES(%s,%s,%s) RETURNING id',
+                                   (str(i), f'{i}@example.test', 'x')).fetchone()['id'] for i in range(2)]
+            self.project = db.execute("INSERT INTO projects(name,owner_id) VALUES('P',%s) RETURNING id", (self.ids[0],)).fetchone()['id']
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'admin')", (self.project, self.ids[0]))
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'developer')", (self.project, self.ids[1]))
+        self.users = [{'id': uid, 'is_admin': False} for uid in self.ids]
+
+    def tearDown(self):
+        for key, value in [('DATABASE_URL', self.previous_url), ('PGOPTIONS', self.previous_options)]:
+            if value is None: os.environ.pop(key, None)
+            else: os.environ[key] = value
+        with psycopg.connect(self.url, autocommit=True) as db:
+            db.execute(f'DROP SCHEMA {self.schema} CASCADE')
+
+    def add(self, user, text, project=None):
+        app.add_agent_history(app.AgentHistoryEntry(role='user', content=text), user, project)
+
+    def test_user_project_isolation_and_revocation(self):
+        self.add(self.users[0], 'global')
+        self.add(self.users[0], 'first', self.project)
+        self.add(self.users[0], 'second', self.project)
+        self.add(self.users[1], 'other', self.project)
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[0])], ['global'])
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[0], self.project)], ['first', 'second'])
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[1], self.project)], ['other'])
+        with app.connect() as db:
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.project, self.ids[1]))
+        with self.assertRaises(HTTPException) as failure:
+            app.get_agent_history(self.users[1], self.project)
+        self.assertEqual(failure.exception.status_code, 404)
+        with self.assertRaises(HTTPException):
+            self.add(self.users[1], 'blocked', self.project)
+
+    def test_expired_rows_hidden_and_purged(self):
+        self.add(self.users[0], 'old')
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET created_at=now()-interval '31 days'")
+        self.add(self.users[0], 'recent')
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[0])], ['recent'])
+        app.purge_agent_history()
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM agent_history').fetchone()['n'], 1)
+
+    def test_cleanup_preserves_old_task_comments_and_change_history(self):
+        self.add(self.users[0], 'expired conversation')
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET created_at=now()-interval '31 days'")
+            task_id = db.execute("INSERT INTO tasks(project_id,title,sort_position) VALUES(%s,'Task',1) RETURNING id", (self.project,)).fetchone()['id']
+            comment_id = db.execute("""INSERT INTO task_comments(task_id,author_id,body,created_at)
+                VALUES(%s,%s,'Old comment',now()-interval '31 days') RETURNING id""", (task_id, self.ids[0])).fetchone()['id']
+            db.execute("UPDATE task_history SET created_at=now()-interval '31 days' WHERE task_id=%s", (task_id,))
+            history_ids = [row['id'] for row in db.execute('SELECT id FROM task_history WHERE task_id=%s ORDER BY id', (task_id,))]
+        self.assertTrue(history_ids)
+        app.purge_agent_history()
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM agent_history').fetchone()['n'], 0)
+            self.assertEqual(db.execute('SELECT body FROM task_comments WHERE id=%s', (comment_id,)).fetchone()['body'], 'Old comment')
+            self.assertEqual([row['id'] for row in db.execute('SELECT id FROM task_history WHERE task_id=%s ORDER BY id', (task_id,))], history_ids)

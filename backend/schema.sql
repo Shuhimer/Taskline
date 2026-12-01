@@ -23,6 +23,17 @@ CREATE TABLE IF NOT EXISTS projects (
     description text NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS agent_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id bigint REFERENCES projects(id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('user', 'assistant')),
+    content text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_history_scope ON agent_history (user_id, project_id, created_at, id);
+CREATE INDEX IF NOT EXISTS agent_history_expiry ON agent_history (created_at);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
