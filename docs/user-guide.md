@@ -20,7 +20,7 @@ Review the workload on a card, then select the project name to open its Kanban b
 
 ## Creating tasks
 
-- Select **New task** at the top of a project. Enter a title and, optionally, a description and priority.
+- Select **New task** at the top of a project. Enter a title and, optionally, a description and priority. Select one or more attachments before submitting. Review the filenames and remove any you do not want to send.
 - Select a **Parent task** to create it beneath another task. You can also use **Add subtask** on an existing task in the **Task tree**.
 - Only leaf tasks, which have no children, appear as Kanban cards. Adding the first child turns the card into a parent whose status and progress are calculated from its children. Complete or release an in-progress leaf task before dividing it into subtasks.
 
@@ -64,7 +64,7 @@ Card search covers title, description, assignee name, and task number. Enable **
 
 ## Viewing all tasks
 
-Use **All tasks** in the project menu to see parents and leaf tasks together. Search by title, description, assignee name, or task number. Choose a status or enable **Leaf tasks only** to narrow the list, then select a title to open details.
+Use **All tasks** in the project menu to see parents and leaf tasks together. Search by title, description, assignee name, or task number. Choose a status or enable **Leaf tasks only** to narrow the list, then select a title to open details. Tasks appear one per row, newest registrations first.
 
 ![Status filters and list in All tasks](images/user-guide/en/tasks.webp)
 
@@ -72,7 +72,7 @@ To find a card that disappeared from Kanban, select **Done** or **Rejected** in 
 
 **Open** is the default. Switch to **Done**, **Rejected**, or **All** to see closed tasks. **Return to queue** on a leaf task clears its assignee and returns it to **To do**.
 
-On a phone, the parent and assignee appear below each title. If a search has no results, use **Reset filters** to return to the full list.
+If a search has no results, use **Reset filters** to return to the full list.
 
 ## Comments and attachments
 

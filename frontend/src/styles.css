@@ -217,10 +217,18 @@ h1 { font-size: clamp(1.42rem, 2.6vw, 2rem); font-weight: 800; letter-spacing: -
 .task-list-controls { justify-content: space-between; margin-bottom: .8rem; }
 .leaf-filter { display: flex; align-items: center; gap: .3rem; color: var(--muted); font-size: .875rem; }
 .leaf-filter input { accent-color: var(--accent); width: 1rem; height: 1rem; }
-.task-list-table { min-width: 32rem; }
-.task-list-name { display: grid; gap: .14rem; }
-.task-list-name .card-title { justify-self: start; }
-.task-list-table td:nth-child(2) { overflow-wrap: anywhere; }
+.task-list-card .task-list-table { min-width: 58rem; table-layout: fixed; }
+.task-list-table th:first-child { width: 42%; }
+.task-list-table th:nth-child(2) { width: 22%; }
+.task-list-table th:nth-child(3) { width: 19%; }
+.task-list-table th:nth-child(4) { width: 17%; }
+.task-list-table td { white-space: nowrap; }
+.task-list-name { display: flex; align-items: center; min-width: 0; gap: .4rem; }
+.task-list-name .card-title, .task-list-cell-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-list-name .card-title { flex: 0 1 auto; }
+.task-list-name .task-code, .task-list-name .work-badges { flex: 0 0 auto; }
+.task-list-name .work-badges { flex-wrap: nowrap; white-space: nowrap; }
+.task-list-cell-text { display: block; }
 
 .tree-group, .table-card, .member-card, .wbs-overview, .empty-state { background: white; border: 1px solid var(--border); border-radius: .78rem; box-shadow: var(--shadow); }
 .tree-group { margin-bottom: .75rem; overflow: hidden; }
@@ -281,6 +289,18 @@ dialog::backdrop { background: #131d30a0; }
 .form textarea { resize: vertical; }
 .form input::file-selector-button, .attachment-form input::file-selector-button { border: 0; padding: .22rem .45rem; border-radius: .32rem; margin-right: .5rem; color: #39465a; background: #edf0f6; font: inherit; font-size: .82rem; cursor: pointer; }
 .form-actions, .detail-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .45rem; margin-top: .4rem; }
+.create-attachments { display: grid; gap: .35rem; color: #354159; font-size: .91rem; font-weight: 700; }
+.attachment-picker-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.attachment-picker-row small { font-weight: 400; }
+.form label.attachment-picker { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.attachment-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.attachment-picker:focus-within { outline: 2px solid var(--accent, #aa381c); outline-offset: 2px; }
+.pending-files { margin: 0; padding: 0; list-style: none; }
+.pending-files li { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .3rem .5rem; border-bottom: 1px solid var(--border); font-weight: 400; }
+.pending-files li span { overflow-wrap: anywhere; }
+.pending-files button { flex-shrink: 0; }
+.task-entry-form .form-actions { position: sticky; bottom: -1.2rem; z-index: 1; background: white; padding: .75rem 0 1.2rem; margin-bottom: -1.2rem; border-top: 1px solid var(--border); }
+dialog:has(.task-entry-form) .dialog-heading { position: sticky; top: -1.2rem; z-index: 2; background: white; padding: 1.2rem 0 .75rem; margin-top: -1.2rem; }
 .inline-link { width: fit-content; display: inline-flex; gap: .28rem; align-items: center; color: #a33a23; font-size: .875rem; }
 .token-result { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: .45rem; }
 .token-result p { grid-column: 1 / -1; }
@@ -376,19 +396,11 @@ dialog::backdrop { background: #131d30a0; }
   .wbs-overview > div { justify-content: space-between; }
   .wbs-overview > div:last-child { flex: auto; }
 
-  .task-list-table, .wbs-table, .table-card tbody { display: block; min-width: 0; }
-  .table-card thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .table-card tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .45rem .75rem; padding: .85rem; }
-  .table-card tbody tr + tr { border-top: 1px solid var(--border); }
-  .table-card td { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
-  .table-card .card-title { text-align: left; }
-  .task-list-table td:nth-child(3) { grid-area: 1 / 2; }
-  .task-list-table td:nth-child(2), .task-list-table td:nth-child(4) { grid-column: span 2; display: flex; align-items: baseline; gap: .6rem; }
   .mobile-caption { display: inline; color: var(--muted); font-size: .8rem; flex: 0 0 auto; }
-  .task-list-table .mobile-caption { width: 4.2rem; }
   .wbs-table td:nth-child(2) { grid-column: 1; }
   .wbs-table td:nth-child(3) { grid-area: 1 / 2 / 3; }
   .wbs-table td:last-child { min-width: 5.5rem; }
+
 }
 @media (max-width: 480px) {
   .kanban { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
@@ -921,3 +933,16 @@ dialog.task-dialog-with-agent[open] { position: fixed; z-index: 10; inset: 0; ma
 /* Keep the tag menu inside the workspace when navigation wraps. */
 .workspace-navigation .nav-tags { margin-left: auto; }
 .workspace-navigation .nav-tag-options { right: 0; left: auto; }
+
+/* Preserve readable day labels and member names in the two-month schedule. */
+table.roster-wide { min-width: calc(10rem + var(--days) * 1.45rem); }
+.roster-grid .roster-name-col { width: 10rem; }
+.roster-grid :is(th[scope=row], th[rowspan]:first-child) { width: 10rem; }
+.roster-grid .roster-reset { left: 10rem; }
+.roster-scroll { scrollbar-color: #778598 #e2e7ee; scrollbar-width: auto; }
+.roster-scroll::-webkit-scrollbar { height: 12px; }
+.roster-scroll::-webkit-scrollbar-track { background: #e2e7ee; }
+.roster-scroll::-webkit-scrollbar-thumb { background: #778598; border: 2px solid #e2e7ee; border-radius: 6px; }
+/* Keep task identifiers intact when the assistant narrows Kanban cards. */
+.task-card .card-meta { flex-wrap: wrap; }
+.task-card .task-code { white-space: nowrap; }

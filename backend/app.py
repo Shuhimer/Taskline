@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import warnings
 import os
@@ -15,7 +16,7 @@ from urllib.parse import quote
 
 import psycopg
 from PIL import Image, ImageOps, UnidentifiedImageError
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -23,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
@@ -628,23 +629,65 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
     return {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
 
 
+def create_task_in_db(db, project_id, data, project):
+    if project["role"] == "guest" and data.parent_id is not None:
+        raise HTTPException(403, "Public submissions must be top-level tasks.")
+    prepare_parent(db, project_id, data.parent_id)
+    task = insert_task(db, project_id, data.parent_id, data)
+    refresh_due_dates(db, project_id)
+    if data.tag_ids:
+        tag_ids = set(data.tag_ids)
+        result = db.execute("""INSERT INTO task_tags(project_id,task_id,tag_id)
+            SELECT project_id,%s,id FROM project_tags WHERE project_id=%s AND id=ANY(%s)""",
+            (task["id"], project_id, list(tag_ids)))
+        if result.rowcount != len(tag_ids):
+            raise HTTPException(422, "Select tags registered in this project.")
+    return task
+
+
 @app.post("/api/projects/{project_id}/tasks", status_code=201)
 def create_task(project_id: TaskId, data: TaskInput, user: User):
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
-        if project["role"] == "guest" and data.parent_id is not None:
-            raise HTTPException(403, "Public submissions must be top-level tasks.")
-        prepare_parent(db, project_id, data.parent_id)
-        task = insert_task(db, project_id, data.parent_id, data)
-        refresh_due_dates(db, project_id)
-        if data.tag_ids:
-            tag_ids = set(data.tag_ids)
-            result = db.execute("""INSERT INTO task_tags(project_id,task_id,tag_id)
-                SELECT project_id,%s,id FROM project_tags WHERE project_id=%s AND id=ANY(%s)""",
-                (task["id"], project_id, list(tag_ids)))
-            if result.rowcount != len(tag_ids):
-                raise HTTPException(422, "Select tags registered in this project.")
-        return task
+        return create_task_in_db(db, project_id, data, project)
+
+
+@app.post("/api/projects/{project_id}/tasks/with-attachments", status_code=201)
+def create_task_with_attachments(project_id: TaskId, user: User,
+        task: Annotated[str, Form()], request_key: Annotated[str, Form()],
+        files: Annotated[list[UploadFile], File()]):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request_key):
+        raise HTTPException(422, "Invalid creation request key.")
+    if not 1 <= len(files) <= 10:
+        raise HTTPException(422, "Choose between 1 and 10 attachments.")
+    try:
+        data = TaskInput.model_validate_json(task)
+    except ValidationError:
+        raise HTTPException(422, "Please check the task details.")
+    attachments = [read_attachment(file) for file in files]
+    # Use the submitted dates so an unchanged retry across midnight keeps its identity.
+    digest = hashlib.sha256(json.dumps(json.loads(task), sort_keys=True).encode())
+    for filename, content in attachments:
+        for part in (filename.encode(), content):
+            digest.update(len(part).to_bytes(8, 'big'))
+            digest.update(part)
+    fingerprint = digest.hexdigest()
+    with connect() as db:
+        project = get_project(db, project_id, user, lock=True)
+        prior = db.execute("""SELECT task_id,payload_hash FROM task_creation_requests
+            WHERE user_id=%s AND project_id=%s AND request_key=%s""", (user['id'], project_id, request_key)).fetchone()
+        if prior:
+            if prior['payload_hash'] != fingerprint:
+                raise HTTPException(409, "The creation request key was already used for different content.")
+            existing = get_task(db, project_id, prior['task_id'])
+            return {"id": existing["id"]}
+        created = create_task_in_db(db, project_id, data, project)
+        for filename, content in attachments:
+            db.execute("""INSERT INTO task_attachments(task_id,uploaded_by,filename,size_bytes,content)
+                VALUES(%s,%s,%s,%s,%s)""", (created['id'], user['id'], filename, len(content), content))
+        db.execute("""INSERT INTO task_creation_requests(user_id,project_id,request_key,payload_hash,task_id)
+            VALUES(%s,%s,%s,%s,%s)""", (user['id'], project_id, request_key, fingerprint, created['id']))
+        return created
 
 
 def order_import(tasks):

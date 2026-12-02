@@ -19,7 +19,8 @@ export function SaveForm({ children, submit, button }) {
     setBusy(true)
     setMessage('')
     try {
-      await submit(values)
+      const result = await submit(values)
+      if (result === false) return
       setError(false)
       setMessage(tr("Saved."))
     } catch (failure) { setError(true); setMessage(failure.message) }
@@ -144,7 +145,7 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     <SaveForm button={tr("Add tag")} submit={v=>request('/tags','POST',v)}><label>{tr("New tag name")}<input name="name" required maxLength={50}/></label></SaveForm>
     {tags.map(tag=><details key={tag.id}><summary>{tag.name}</summary>
       <SaveForm button={tr("Save tag name")} submit={v=>request('/tags/'+tag.id,'PUT',v)}><input aria-label={tr("Tag name")} name="name" required maxLength={50} defaultValue={tag.name}/></SaveForm>
-      <SaveForm button={tr("Delete tag")} submit={async()=>{if(!window.confirm(tr("Remove this tag from linked tasks and delete it?"))) throw new Error(tr("Deletion cancelled.")); await request('/tags/'+tag.id,'DELETE')}}/>
+      <SaveForm button={tr("Delete tag")} submit={async()=>{if(!window.confirm(tr("Remove this tag from linked tasks and delete it?"))) return false; await request('/tags/'+tag.id,'DELETE')}}/>
     </details>)}
     </section>
       </div>
@@ -164,7 +165,7 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
         <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
           <SaveForm button={m.role==='admin'?tr("Change to developer"):tr("Change to administrator")} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
           {(user.is_admin || user.id===project.owner_id) && <SaveForm button={tr("Transfer ownership")} submit={async()=>{
-            if (!window.confirm(m.name+tr(": transfer project ownership to this member?"))) throw new Error(tr("Transfer cancelled."))
+            if (!window.confirm(m.name+tr(": transfer project ownership to this member?"))) return false
             await request('/owner','PUT',{user_id:m.id})
           }}/>}
           <SaveForm button={tr("Remove member","배정 해제","メンバーを解除")} submit={() => request('/members/' + m.id, 'DELETE')} />

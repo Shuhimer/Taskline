@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { api } from './api'
 
 const weekday = new Intl.DateTimeFormat(locale, {weekday: isKorean ? 'narrow' : 'short'})
+const shortWeekday = date => locale.startsWith('en') ? weekday.format(date).slice(0, 2) : weekday.format(date)
 const iso = date => date.toLocaleDateString('sv-SE')
 const monthAt = offset => {
   const now = new Date()
@@ -112,7 +113,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
   }
   return <section className="roster-month" aria-label={t("Monthly work schedule")}>
     {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>{t("Retry", "다시 조회", "再読み込み")}</button></p>}
-    {saved ? <div className="roster-scroll"><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
+    {saved ? <div className="roster-scroll" role="region" aria-label={t("Scrollable work schedule", "스크롤 가능한 근무표", "スクロール可能な勤務表")} tabIndex={0}><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
       <colgroup><col className="roster-name-col"/>{editable && <col className="roster-reset-col"/>}</colgroup>
       {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
       <thead><tr><th scope="col" rowSpan={2}>{t("Member")}</th>
@@ -121,7 +122,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
           <div className="roster-month-nav"><button className="icon-button" aria-label={title+t(" · previous month")} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
             <h3>{title}</h3><button className="icon-button" aria-label={title+t(" · next month")} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>
-        {date.getDate()}<small>{weekday.format(date)}</small></th>)}</tr></thead>
+        {date.getDate()}<small title={weekday.format(date)} aria-label={weekday.format(date)}>{shortWeekday(date)}</small></th>)}</tr></thead>
       <tbody>{members.map((member,rowIndex)=><tr key={member.id}><th scope="row">
           <div className="roster-member"><span title={member.name}>{member.name}</span><small>{member.id===project.owner_id?t("Owner", "소유자", "所有者"):member.role==='admin'?t("Admin"):t("Developer")}</small></div>
         </th>

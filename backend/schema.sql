@@ -77,6 +77,15 @@ CREATE TABLE IF NOT EXISTS task_attachments (
 CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments (task_id, id);
 CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments (task_id, id);
 
+CREATE TABLE IF NOT EXISTS task_creation_requests (
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    request_key text NOT NULL,
+    payload_hash text NOT NULL,
+    task_id bigint NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, project_id, request_key)
+);
+
 ALTER TABLE users
     ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS can_create boolean NOT NULL DEFAULT false;

@@ -2,6 +2,10 @@
 import re
 
 KOREAN = {
+    "Invalid creation request key.": "등록 요청 식별자가 올바르지 않습니다.",
+    "Choose between 1 and 10 attachments.": "첨부파일은 1~10개를 선택하세요.",
+    "Please check the task details.": "태스크 입력 내용을 확인하세요.",
+    "The creation request key was already used for different content.": "이 등록 요청 식별자가 다른 내용에 이미 사용되었습니다.",
     "Preview unavailable.": "미리보기를 표시할 수 없습니다.",
     "Select a different destination project.": "다른 대상 프로젝트를 선택하세요.",
     "A request ID is required.": "요청 ID가 필요합니다.",
@@ -88,6 +92,10 @@ KOREAN = {
 }
 
 JAPANESE = {
+    "Invalid creation request key.": "登録リクエストの識別子が無効です。",
+    "Choose between 1 and 10 attachments.": "添付ファイルを1～10件選択してください。",
+    "Please check the task details.": "タスクの入力内容を確認してください。",
+    "The creation request key was already used for different content.": "この登録リクエストの識別子は別の内容ですでに使用されています。",
     "Preview unavailable.": "プレビューを表示できません。",
     "Select a different destination project.": "別の移動先プロジェクトを選択してください。",
     "A request ID is required.": "リクエストIDが必要です。",

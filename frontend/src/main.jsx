@@ -161,7 +161,7 @@ function NewProject({ close, onCreate }) {
       <form className="form" onSubmit={submit}>
         <AccessSelect />
         <label>{t("Project name")}<input name="name" required maxLength="120" placeholder={t("e.g. Customer portal redesign")} autoFocus /></label>
-        <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength="2000" rows="3" /></label>
+        <label><span>{t("Description ")}<span className="muted">{t("(optional)")}</span></span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength="2000" rows="3" /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
@@ -512,6 +512,7 @@ function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, 
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
     && matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
+    .sort((a, b) => b.id - a.id)
 
   return <>
     <div className="view-heading">
@@ -527,16 +528,16 @@ function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, 
       </div>
       <div className="inline-filters"><span role="status" className="result-count">{matches.length}{t(" tasks", "개 태스크", "件のタスク")}</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />{t("Leaf tasks only")}</label></div>
     </div>
-    {matches.length ? <div className="table-card">
+    {matches.length ? <div className="table-card task-list-card" role="region" aria-label={t("All tasks")} tabIndex={0}>
       <table className="task-list-table">
         <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
-              <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
-            <td><span className="mobile-caption">{t("Parent task ")}</span>{byId.get(task.parent_id)?.title || t("None")}</td>
+              <button className="card-title" title={task.title} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
+            <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
             <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>{t("Return to queue")}</button>}</td>
-            <td><span className="mobile-caption">{t("Assignee ")}</span>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} />{task.assignee_name}</div> : task.is_leaf ? t("Unassigned") : '—'}</td>
+            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -559,7 +560,9 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
   const isImport = kind === 'import'
 
   const [preview, setPreview] = useState(null)
+  const [attachments, setAttachments] = useState([])
   const selection = useRef(0)
+  const creationKey = useRef(null)
   function downloadSampleCsv() {
     const url = URL.createObjectURL(new Blob([projectSampleCsv(tasks, info.positions)], {type:'text/csv;charset=utf-8'}))
     const link = document.createElement('a')
@@ -597,7 +600,12 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
         due_date: form.get('due_date') || null,
       }
       if (parentId) body.parent_id = Number(parentId)
-      await onSubmit(body)
+      const files = isImport ? [] : attachments
+      if (files.length > 10 || files.some(file => file.size < 1 || file.size > 10 * 1024 * 1024)) {
+        throw new Error(t('Choose up to 10 nonempty attachments, each no larger than 10 MB.', '첨부파일은 최대 10개까지 선택할 수 있으며, 각 파일은 1바이트 이상 10MB 이하여야 합니다.', '添付ファイルは最大10件で、それぞれ1バイト以上10MB以下にしてください。'))
+      }
+      if (files.length && !creationKey.current) creationKey.current = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      await onSubmit(body, files, creationKey.current)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -606,7 +614,7 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
   }
   return (
     <Dialog title={isImport ? t("Import tasks", "태스크 가져오기", "タスクをインポート") : t("New task")} close={() => { if (!busy) close() }}>
-      <form className="form" onSubmit={submit}>
+      <form className="form task-entry-form" onSubmit={submit} onChange={() => { creationKey.current = null }}>
         {isImport ? <>
           {tasks.length ? <button type="button" className="button secondary" onClick={downloadSampleCsv}><ArrowDown size={16} />{t(" Download sample CSV")}</button> :
           <a className="inline-link" href={t("/tasks-example.csv")} download><ArrowDown size={16} />{t(" Download sample CSV")}</a>}
@@ -622,6 +630,23 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
             {Object.entries(priorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select><ChevronDown size={16} /></span></label>
           {!!tags.length && <fieldset className="new-task-tags"><legend>{t("Tags (optional)")}</legend>{tags.map(tag=><label key={tag.id}><input type="checkbox" name="tag_ids" value={tag.id}/>{tag.name}</label>)}</fieldset>}
+          <div className="create-attachments"><span>{t('Attachments (optional)', '첨부파일 (선택)', '添付ファイル（任意）')}</span>
+            <div className="attachment-picker-row"><label className="button secondary attachment-picker"><Paperclip size={15} />
+              {t('Add files', '파일 추가', 'ファイルを追加')}<input name="attachments" type="file" multiple disabled={busy} onChange={event => {
+            setError('')
+            const chosen = Array.from(event.currentTarget.files)
+            setAttachments(previous => [...previous, ...chosen])
+            event.target.value = ''
+          }}/></label>
+            <small className="muted">{t('Up to 10 files, 10 MiB each.', '최대 10개 · 파일당 10 MiB', '最大10件・各10 MiBまで')}</small></div>
+          {!!attachments.length && <ul className="pending-files" aria-label={t('Selected attachments', '선택한 첨부파일', '選択した添付ファイル')}>
+            {attachments.map((file, index) => <li key={index}><span>{file.name}</span><button type="button" className="date-link" disabled={busy}
+              aria-label={t(`Remove ${file.name}`, `${file.name} 삭제`, `${file.name}を削除`)} onClick={() => {
+                creationKey.current = null
+                setError('')
+                setAttachments(previous => previous.filter((_, i) => i !== index))
+              }}>{t('Remove', '삭제', '削除')}</button></li>)}
+          </ul>}</div>
         </>}
         <label>{t("Parent task")}<span className="select-wrap"><select value={parentId} onChange={(event) => setParentId(event.target.value)}>
           <option value="">{isImport ? t("Use hierarchy from file") : t("None · root task")}</option>
@@ -630,7 +655,7 @@ function TaskForm({ tags, tasks, allowParent, kind, initialParent, close, onSubm
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
-          <button className="button primary" disabled={busy || (isImport && !preview)}>{isImport ? t("Import") : t("Create task", "태스크 만들기", "タスクを作成")}</button>
+          <button className="button primary" disabled={busy || (isImport && !preview)}>{busy ? t('Saving…', '저장 중…', '保存中…') : isImport ? t("Import") : t("Create task", "태스크 만들기", "タスクを作成")}</button>
         </div>
       </form>
     </Dialog>
@@ -940,9 +965,16 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
     }
   }
 
-  async function submitTask(body) {
+  async function submitTask(body, files = [], creationKey = null) {
     const importing = dialog.kind === 'import'
-    const result = await api(path + (importing ? '/tasks/import' : '/tasks'), { method: 'POST', body })
+    let payload = body
+    if (!importing && files.length) {
+      payload = new FormData()
+      payload.append('task', JSON.stringify(body))
+      payload.append('request_key', creationKey)
+      for (const file of files) payload.append('files', file)
+    }
+    const result = await api(path + (importing ? '/tasks/import' : files.length ? '/tasks/with-attachments' : '/tasks'), { method: 'POST', body: payload })
     setDialog(importing ? null : { kind: 'detail', id: result.id })
     setNotice({ message: importing ? result.count + t(" tasks imported.") : t("Task added.") })
     await refresh()
@@ -1162,8 +1194,8 @@ function TokenDialog({ close, onExpired }) {
       <p className="muted">{t("Use this token as a Bearer token in an external tool's Authorization header. Tokens are valid for 90 days.")}</p>
       <details className="agent-connect-guide" open><summary>{t("External agent connection guide")}</summary>
         <ol>
-          <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{t("in the agent's environment.")}</li>
-          <li>{t("Select ")}<strong>Streamable HTTP</strong>{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
+          <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{locale === "en-US" && " "}{t("in the agent's environment.")}</li>
+          <li>{t("Select ")}<strong>Streamable HTTP</strong>{locale === "en-US" && " "}{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
         </ol>
         <label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
         <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
