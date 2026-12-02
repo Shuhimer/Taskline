@@ -183,8 +183,8 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
         <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />{t("Dashboard")}</button>
         <nav className="project-nav" aria-label={t("Projects", "프로젝트", "プロジェクト")}>
           <div className="section-label"><span>{t("Projects", "프로젝트", "プロジェクト")}</span>{openProject && <button className="nav-add" aria-label={t("New project")} title={t("New project")} onClick={openProject}><Plus size={18} /></button>}</div>
-          {!projects.length && <p className="nav-empty">{t("No projects yet.")}</p>}
-          {projects.map((project) => (
+          {projects?.length === 0 && <p className="nav-empty">{t("No projects yet.")}</p>}
+          {projects?.map((project) => (
             <button key={project.id} title={project.name} className={'project-link' + (projectId === project.id ? ' current' : '')}
               aria-current={projectId === project.id ? 'page' : undefined} onClick={() => selectProject(project.id)}>
               <span className={'project-dot tone-' + (project.id % 6)} /><span>{project.name}</span>
@@ -502,17 +502,35 @@ function Team({ tasks, members, user, openTask, filters }) {
   )
 }
 
-function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
+function TaskListTags({ task, tagNames, selectedTags, setTagIds }) {
+  const ids = task.tag_ids.filter(id => tagNames.has(id))
+  if (!ids.length) return '—'
+  return <div className="task-list-tags" role="group" tabIndex={0}
+    aria-label={t("Tags for ", "태그: ", "タグ: ") + task.title}>
+    {ids.map(id => {
+      const name = tagNames.get(id)
+      return <button type="button" key={id} className="task-list-tag" title={name}
+        aria-label={t("Filter by tag: ", "태그로 필터: ", "タグで絞り込み: ") + name}
+        aria-pressed={selectedTags.includes(id)} onClick={() => setTagIds([id])}>{name}</button>
+    })}
+  </div>
+}
+
+function TaskList({ onScreenDetails, tasks, tags, selectedTags, setTagIds, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
   const [search, setSearch] = useState('')
   useLayoutEffect(() => { onScreenDetails({ view: 'tasks', search }) }, [onScreenDetails, search])
   const [selected, setSelected] = useState([])
   useEffect(() => { setSelected([]) }, [transferRevision])
   useEffect(() => { setSelected(ids => ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))) }, [tasks])
   const matchesText = textMatcher(search)
+  const tagNames = new Map(tags.map(tag => [tag.id, tag.name]))
   const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
     && matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
     .sort((a, b) => b.id - a.id)
+
+  const visibleIds = new Set(matches.map(task => task.id))
+  const hiddenSelection = selected.filter(id => !visibleIds.has(id)).length
 
   return <>
     <div className="view-heading">
@@ -521,6 +539,12 @@ function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, 
     </div>
     <div className="task-list-controls">
       {onTransfer && <button className="button secondary" disabled={!selected.length} onClick={() => onTransfer(selected)}>{t('Transfer selected tasks', '선택한 태스크 이동', '選択したタスクを移動')} ({selected.length})</button>}
+      {hiddenSelection > 0 && <span className="hidden-task-selection">
+        {t(`${hiddenSelection} selected outside this view`, `선택한 태스크 중 ${hiddenSelection}개가 현재 목록 밖에 있습니다.`, `選択中の${hiddenSelection}件は表示範囲外です。`)}
+        <button type="button" className="date-link" onClick={() => setSelected(ids => ids.filter(id => visibleIds.has(id)))}>
+          {t("Deselect hidden tasks", "숨겨진 태스크 선택 해제", "表示範囲外の選択を解除")}
+        </button>
+      </span>}
       <div className="task-filters" aria-label={t("Task status")}>
         {[{ id: '', label: t("Open") }, { id: 'all', label: t("All") }, ...statuses].map(({ id, label }) => (
           <button key={id} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
@@ -530,12 +554,13 @@ function TaskList({ onScreenDetails, tasks, clearTags, byId, filter, setFilter, 
     </div>
     {matches.length ? <div className="table-card task-list-card" role="region" aria-label={t("All tasks")} tabIndex={0}>
       <table className="task-list-table">
-        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
+        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Tags")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
               <button className="card-title" title={task.title} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
             <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
+            <td><TaskListTags task={task} tagNames={tagNames} selectedTags={selectedTags} setTagIds={setTagIds} /></td>
             <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>{t("Return to queue")}</button>}</td>
             <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
           </tr>
@@ -1088,7 +1113,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
           {tab === 'board' && <Board onScreenDetails={setScreenDetails} tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree onScreenDetails={setScreenDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
-          {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
+          {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
@@ -1341,7 +1366,7 @@ function SignedIn({ user, onExpired }) {
         e.preventDefault()
         document.getElementById('workspace-content')?.focus()
       }}>{t("Skip to content")}</a>
-      <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects ?? []} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
+      <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}

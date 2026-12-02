@@ -1,6 +1,6 @@
 import { Description } from './description'
-import React, { useEffect, useState } from 'react'
-import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun, X } from 'lucide-react'
 import { api } from './api'
 import { t as tr, locale } from './i18n'
 
@@ -42,15 +42,38 @@ export function tagMatches(tasks, selected) {
   return {direct,tree:tasks.filter(t=>shown.has(t.id))}
 }
 
-export function TagFilters({tags,selected,setSelected}) {
-  if(!tags.length) return null
-  return <details className="nav-tags" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}}
-    onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary').focus()}}}>
-    <summary>{tr("Tags")}{selected.length ? ' · '+selected.length : ''}</summary>
-    <div className="nav-tag-options">{tags.map(tag=><label key={tag.id}><input type="checkbox" checked={selected.includes(tag.id)}
-      onChange={()=>setSelected(prev=>prev.includes(tag.id)?prev.filter(id=>id!==tag.id):[...prev,tag.id])}/>{tag.name}</label>)}
-    {!!selected.length && <button className="date-link" onClick={()=>setSelected([])}>{tr("Clear selection")}</button>}</div>
-  </details>
+export function TagFilters({ tags, selected, setSelected }) {
+  const trigger = useRef(null)
+  if (!tags.length) return null
+  const active = tags.filter(tag => selected.includes(tag.id))
+  const clearLabel = tr("Clear tag filter", "태그 필터 해제", "タグフィルターを解除")
+  function clearTags() {
+    setSelected([])
+    trigger.current.focus()
+  }
+  return <div className="project-tag-filter">
+    <details className="nav-tags" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+    }} onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.currentTarget.open = false
+        trigger.current.focus()
+      }
+    }}>
+      <summary ref={trigger} data-active={active.length > 0} title={active.map(tag => tag.name).join(', ')}>
+        {tr("Tags")}{active.length > 0 && <> · <span className="nav-tag-name">{active[0].name}</span>{active.length > 1 && ' +' + (active.length - 1)}</>}
+      </summary>
+      <div className="nav-tag-options">
+        <small>{tr("Match any selected tag", "선택한 태그 중 하나라도 일치", "選択したタグのいずれかに一致")}</small>
+        {tags.map(tag => <label key={tag.id}>
+          <input type="checkbox" checked={selected.includes(tag.id)} onChange={() =>
+            setSelected(prev => prev.includes(tag.id) ? prev.filter(id => id !== tag.id) : [...prev, tag.id])} />
+          <span>{tag.name}</span>
+        </label>)}
+      </div>
+    </details>
+    {active.length > 0 && <button type="button" className="clear-tag-filter" title={clearLabel} aria-label={clearLabel} onClick={clearTags}><X size={15}/></button>}
+  </div>
 }
 
 export function orderProps(task,tasks,move) {

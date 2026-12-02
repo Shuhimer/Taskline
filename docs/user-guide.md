@@ -66,6 +66,8 @@ Card search covers title, description, assignee name, and task number. Enable **
 
 Use **All tasks** in the project menu to see parents and leaf tasks together. Search by title, description, assignee name, or task number. Choose a status or enable **Leaf tasks only** to narrow the list, then select a title to open details. Tasks appear one per row, newest registrations first.
 
+The **Tags** column shows each task’s project tags. Select a tag in a row to filter the list to that single tag, replacing any existing tag selection. Use **Clear tag filter** beside the project tag selector to remove it. The project’s **Tags** filter above the views also supports selecting multiple tags; tasks matching any selected tag appear.
+
 ![Status filters and list in All tasks](images/user-guide/en/tasks.webp)
 
 To find a card that disappeared from Kanban, select **Done** or **Rejected** in the status filter.
