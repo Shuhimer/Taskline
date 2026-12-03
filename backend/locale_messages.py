@@ -181,6 +181,57 @@ JAPANESE = {
     "offset must be a nonnegative integer.": "offsetは0以上の整数である必要があります。"
 }
 
+KOREAN.update({
+    "Check the caller's role, permitted operations and roster availability. Pass task_id for task-specific actions.": '호출자의 역할, 허용 작업과 근무표 사용 여부를 확인합니다. 태스크별 작업을 확인하려면 task_id를 전달하세요.',
+    'List destination project IDs and names eligible for moving tasks from this project.': '이 프로젝트에서 태스크를 이동할 수 있는 대상 프로젝트의 ID와 이름을 확인합니다.',
+    'Project administrators: change only supplied project fields. Omitted name, description and public_intake stay unchanged.': '프로젝트 관리자가 제공한 프로젝트 필드만 변경합니다. 생략한 name, description, public_intake는 유지됩니다.',
+    'Find tasks by title, ID, state, assignee, parent, tag or due dates. For closed work set include_closed or an explicit closed status. Use offset and limit for paging.': '제목, ID, 상태, 담당자, 상위 태스크, 태그 또는 마감일로 태스크를 찾습니다. 종료된 작업은 include_closed 또는 종료 상태를 지정하세요. 페이지 이동에는 offset과 limit를 사용하세요.',
+    'Read one task by project and ID, including closed work and derived parent progress.': '프로젝트와 ID로 태스크 하나를 조회합니다. 종료된 작업과 계산된 상위 진행률도 포함합니다.',
+    'Read the proposed subtree transfer impact, including affected tasks and relationships. Makes no changes.': '영향받는 태스크와 관계를 포함해 하위 트리 이동의 영향을 조회합니다. 변경하지 않습니다.',
+    'Move the selected subtrees to another editable project. Inspect preview_task_transfer for requeued tasks and removed links first.': '선택한 하위 트리를 편집 가능한 다른 프로젝트로 이동합니다. 먼저 preview_task_transfer로 대기열 복귀와 제거될 관계를 확인하세요.',
+    "Check the proposed new owner's eligibility and resulting roles. Makes no changes.": '새 소유자의 자격과 변경 후 역할을 확인합니다. 변경하지 않습니다.',
+    'Owner or system administrator: transfer project ownership to an existing member. See preview_owner_transfer for the role changes.': '소유자 또는 전체 관리자가 기존 멤버에게 소유권을 이전합니다. 역할 변경은 preview_owner_transfer에서 확인하세요.',
+    'Replace both task title and description. Read the task first to preserve any unchanged field.': '태스크 제목과 설명을 모두 교체합니다. 바꾸지 않을 필드를 유지하려면 먼저 태스크를 조회하세요.',
+    'Set planned start and due date together. Read current dates first; omitted dates can clear existing values.': '계획 시작일과 마감일을 함께 설정합니다. 생략한 날짜는 기존 값을 지울 수 있으므로 먼저 현재 날짜를 확인하세요.',
+    'Project administrator: reassign an in-progress leaf task to a project member.': '프로젝트 관리자가 진행 중인 최하위 태스크를 프로젝트 멤버에게 재배정합니다.',
+    'Project administrator: permanently delete a completed or rejected leaf task.': '프로젝트 관리자가 완료 또는 반려된 최하위 태스크를 영구 삭제합니다.',
+    'Update progress for an in-progress leaf task in increments of ten; parent progress is derived.': '진행 중인 최하위 태스크의 진행률을 10 단위로 변경합니다. 상위 진행률은 계산됩니다.',
+    'Project administrator: delete a project tag and remove it from every linked task.': '프로젝트 관리자가 프로젝트 태그와 모든 태스크 연결을 삭제합니다.',
+    'Set every day in the specified month inactive for the member across their projects. The month query is required.': '지정한 달의 모든 날짜를 해당 멤버의 프로젝트 전체에서 비활성화합니다. month 쿼리가 필수입니다.',
+    'Enable or disable work schedule management for this person across projects.': '이 사용자의 프로젝트 전체에 적용되는 일정 관리 설정을 켜거나 끕니다.',
+    "Toggle each selected member and day's availability. Repeating this operation reverses it.": '선택한 각 멤버와 날짜의 근무 가능 여부를 전환합니다. 반복하면 다시 반전됩니다.',
+    'System administrator: grant or revoke system administrator privileges for a registered account.': '전체 관리자가 가입 계정의 전체 관리자 권한을 부여하거나 해제합니다.',
+    'System administrator: grant or revoke project creation permission for a registered account.': '전체 관리자가 가입 계정의 프로젝트 생성 권한을 부여하거나 해제합니다.',
+    'Start with projects and project_capabilities, then search_tasks or get_task_detail. Mutating tools apply immediately. Preview transfers when you need their impact.': 'projects와 project_capabilities를 먼저 확인한 뒤 search_tasks 또는 get_task_detail을 사용하세요. 변경 도구는 즉시 적용됩니다. 이동의 영향을 확인해야 하면 미리보기를 사용하세요.',
+    'Provide at least one non-null project field.': 'null이 아닌 프로젝트 필드를 하나 이상 입력하세요.',
+})
+
+JAPANESE.update({
+    "Check the caller's role, permitted operations and roster availability. Pass task_id for task-specific actions.": '呼び出し元の役割、許可された操作、勤務表の利用可否を確認します。タスク別の操作には task_id を指定してください。',
+    'List destination project IDs and names eligible for moving tasks from this project.': 'このプロジェクトからタスクを移動できる移動先の ID と名前を確認します。',
+    'Project administrators: change only supplied project fields. Omitted name, description and public_intake stay unchanged.': 'プロジェクト管理者が指定したフィールドのみ変更します。省略した name、description、public_intake は維持されます。',
+    'Find tasks by title, ID, state, assignee, parent, tag or due dates. For closed work set include_closed or an explicit closed status. Use offset and limit for paging.': 'タイトル、ID、状態、担当者、親、タグ、期限でタスクを検索します。終了済みの作業には include_closed または終了状態を指定してください。ページ移動には offset と limit を使用します。',
+    'Read one task by project and ID, including closed work and derived parent progress.': 'プロジェクトと ID でタスクを1件取得します。終了済みの作業と算出された親の進捗率も含みます。',
+    'Read the proposed subtree transfer impact, including affected tasks and relationships. Makes no changes.': '影響を受けるタスクと関連を含め、サブツリー移動の影響を確認します。変更は行いません。',
+    'Move the selected subtrees to another editable project. Inspect preview_task_transfer for requeued tasks and removed links first.': '選択したサブツリーを編集可能な別のプロジェクトへ移動します。先に preview_task_transfer で待機列に戻るタスクと削除される関連を確認してください。',
+    "Check the proposed new owner's eligibility and resulting roles. Makes no changes.": '新しい所有者の適格性と変更後の役割を確認します。変更は行いません。',
+    'Owner or system administrator: transfer project ownership to an existing member. See preview_owner_transfer for the role changes.': '所有者またはシステム管理者が既存メンバーに所有権を移転します。役割の変更は preview_owner_transfer で確認してください。',
+    'Replace both task title and description. Read the task first to preserve any unchanged field.': 'タスクのタイトルと説明の両方を置き換えます。変更しないフィールドを維持するには先にタスクを取得してください。',
+    'Set planned start and due date together. Read current dates first; omitted dates can clear existing values.': '予定開始日と期限を同時に設定します。省略した日付は既存の値を消去する場合があるため、先に現在の日付を確認してください。',
+    'Project administrator: reassign an in-progress leaf task to a project member.': 'プロジェクト管理者が進行中の末端タスクをプロジェクトメンバーに再割り当てします。',
+    'Project administrator: permanently delete a completed or rejected leaf task.': 'プロジェクト管理者が完了または却下された末端タスクを完全に削除します。',
+    'Update progress for an in-progress leaf task in increments of ten; parent progress is derived.': '進行中の末端タスクの進捗率を10単位で更新します。親の進捗率は自動計算されます。',
+    'Project administrator: delete a project tag and remove it from every linked task.': 'プロジェクト管理者がタグを削除し、関連するすべてのタスクから解除します。',
+    'Set every day in the specified month inactive for the member across their projects. The month query is required.': '指定月の全日を、そのメンバーの全プロジェクトで非アクティブにします。month クエリが必須です。',
+    'Enable or disable work schedule management for this person across projects.': 'このユーザーの全プロジェクトに適用される勤務予定管理を有効または無効にします。',
+    "Toggle each selected member and day's availability. Repeating this operation reverses it.": '選択した各メンバーと日付の勤務可否を切り替えます。繰り返すと元に戻ります。',
+    'System administrator: grant or revoke system administrator privileges for a registered account.': 'システム管理者が登録アカウントのシステム管理者権限を付与または解除します。',
+    'System administrator: grant or revoke project creation permission for a registered account.': 'システム管理者が登録アカウントのプロジェクト作成権限を付与または解除します。',
+    'Start with projects and project_capabilities, then search_tasks or get_task_detail. Mutating tools apply immediately. Preview transfers when you need their impact.': 'まず projects と project_capabilities を確認し、次に search_tasks または get_task_detail を使ってください。変更ツールは直ちに適用されます。移動の影響を確認する必要がある場合はプレビューしてください。',
+    'Provide at least one non-null project field.': 'null ではないプロジェクトの項目を1つ以上指定してください。',
+})
+
+
 def language(header):
     """Choose the highest-priority supported language; default to English."""
     choices = []

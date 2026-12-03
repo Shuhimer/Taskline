@@ -68,7 +68,16 @@ bearer_token_env_var = "TASKLINE_API_TOKEN"
 
 왼쪽 메뉴 **API 토큰 → 외부 에이전트 연결 가이드**에서 현재 주소에 맞춘 설정을 복사할 수 있습니다. Codex 외의 클라이언트에서는 전송 방식으로 Streamable HTTP를 선택하고 서버 URL과 Bearer 헤더를 등록하세요. 원격 연결에는 HTTPS 주소를 사용하세요. 연결 확인은 읽기 전용 도구 `projects`로 합니다. 빈 목록도 정상 응답입니다. HTTP 401이면 토큰의 만료·재발급 여부와 환경 변수 전달 여부를 확인하세요.
 
-연결 후 클라이언트가 도구 목록과 입력 스키마를 조회합니다. 예를 들어 `project_workspace`에 `{"project_id": 1}`을 전달해 프로젝트를 조회하고, `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 태스크를 만들 수 있습니다. ID는 실제 조회 결과를 사용합니다. 도구의 경로·쿼리 인수는 최상위에, JSON 요청 본문은 `body`에 넣습니다. 토큰 발급·폐기, 로그인·로그아웃 등 자격증명과 세션 도구 및 바이너리 첨부파일 전송은 MCP에서 제공하지 않습니다. 첨부파일은 인증된 REST API를 사용하세요.
+연결 후 클라이언트가 도구 목록과 입력 스키마를 조회합니다. 경로·쿼리 인수는 최상위에, JSON 요청 본문은 `body`에 넣습니다. ID는 실제 조회 결과를 사용하고 오류를 확인하세요. 변경 도구는 토큰 소유자의 현재 권한으로 즉시 실행됩니다.
+
+일반적인 작업 순서는 다음과 같습니다.
+
+1. `projects`로 접근 가능한 프로젝트와 유효 역할을 확인합니다. `project_capabilities`에 `{"project_id": 1}`과 필요한 경우 `"task_id": 42`를 전달해 현재 프로젝트·태스크 권한을 확인합니다. 결과는 참고용이며 변경 시 권한과 태스크 상태를 다시 검사합니다.
+2. `search_tasks`에 `{"project_id": 1, "q": "로그인", "limit": 25, "offset": 0}`처럼 전달해 찾습니다. `q`는 제목을 검색하며 태스크 ID, 상태, 담당자, 태그, 상위 태스크, `root_only`, 마감일 범위와 `include_closed`도 지정할 수 있습니다. 기본적으로 미종료 태스크를 조회하며 상태를 명시해 종료된 태스크도 조회할 수 있습니다. 페이지 기본 크기는 25, 최대는 100이며 다음 페이지는 `offset`과 `has_more`를 사용합니다. `get_task_detail`에 `{"project_id": 1, "task_id": 42}`를 전달해 특정 태스크를 확인합니다. MCP의 `project_workspace`는 한 페이지에 25건을 반환하므로 `offset`과 `task_count`를 이용해 이어서 조회합니다.
+3. `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 만듭니다. 다른 프로젝트 설정을 덮어쓰지 않으려면 `update_project_fields`에 `{"project_id": 1, "body": {"description": "수정한 설명"}}`을 전달합니다. PATCH는 지원 필드(`name`, `description`, `public_intake`) 중 null이 아닌 값을 하나 이상 요구하며 생략한 필드는 유지합니다. 빈 설명은 설명을 지웁니다. 기존 MCP 이름 `project_settings`도 같은 부분 변경을 수행하며, REST `PUT /api/projects/{project_id}/settings`는 전체 교체 방식입니다. 전체 값을 교체하는 PUT과 다르며, 특히 일정 PUT은 두 날짜를 함께 받아 `null`인 날짜를 해제합니다. `change_task`는 임의 필드가 아닌 상태 변경 `action`을 받습니다.
+4. 이동 전 `transfer_destinations`와 필요한 경우 `preview_task_transfer`에 `{"project_id": 1, "destination_project_id": 2, "task_ids": [42]}`를 전달해 영향을 확인합니다. 미리보기에는 이동 태스크, 연관 관계, 댓글, 첨부파일, 이력과 태그 정보가 포함됩니다. `preview_owner_transfer`에 `project_id`와 `user_id`를 전달해 소유권 이전도 미리 볼 수 있습니다. 실제 이동 시 권한과 상태를 다시 검사합니다. 가져오기는 1~500건, 이동은 선택 ID 1~5,000개까지입니다. 프로젝트·태스크 이름은 최대 120자, 설명과 댓글은 각각 최대 2,000자입니다.
+
+MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공하지 않습니다. 원본 업로드·다운로드에는 인증된 REST를 사용하세요. 첨부파일은 비어 있지 않아야 하며 파일당 최대 10 MiB입니다. 아래의 REST 이미지 미리보기도 선택적으로 사용할 수 있습니다.
 
 토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
 

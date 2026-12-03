@@ -119,3 +119,54 @@ class DueDatesTest(unittest.TestCase):
             app.transfer_tasks(self.project, app.TaskTransfer(destination_project_id=dest, task_ids=[other]), self.user)
         self.assertEqual(error.exception.status_code, 403)
         self.assertEqual(self.dates()[other], d1)
+
+    def test_paged_task_search_and_detail_match_workspace(self):
+        root = self.create('Root', due=date(2026, 6, 1))
+        branch = self.create('Branch', root, date(2026, 5, 1))
+        done = self.create('Done leaf', branch, date(2026, 4, 1))
+        doing = self.create('Doing leaf', branch, date(2026, 5, 1))
+        rejected = self.create('Rejected leaf', root, date(2026, 6, 1))
+        todo = self.create('Todo leaf', root, date(2026, 3, 1))
+        with app.connect() as db:
+            db.execute("UPDATE tasks SET status='done',assignee_id=%s,started_at=now(),ended_at=now() WHERE id=%s", (self.user['id'], done))
+            db.execute("UPDATE tasks SET status='doing',assignee_id=%s,manual_progress=60,started_at=now() WHERE id=%s", (self.user['id'], doing))
+            db.execute("UPDATE tasks SET status='rejected' WHERE id=%s", (rejected,))
+            tag = db.execute("INSERT INTO project_tags(project_id,name) VALUES(%s,'Find me') RETURNING id", (self.project,)).fetchone()['id']
+            db.execute("INSERT INTO task_tags VALUES(%s,%s,%s)", (self.project, doing, tag))
+            db.execute("INSERT INTO task_comments(task_id,author_id,body) VALUES(%s,%s,'hello')", (done, self.user['id']))
+        expected = {r['id']: r for r in app.project_workspace(self.project, self.user, include_closed=True)['tasks']}
+        for task_id in expected:
+            actual = app.get_task_detail(self.project, task_id, self.user)
+            self.assertEqual(actual, expected[task_id])
+        page = app.search_tasks(self.project, self.user, limit=2)
+        self.assertTrue(page['has_more'])
+        self.assertEqual([r['id'] for r in page['tasks']], [todo, doing])
+        page2 = app.search_tasks(self.project, self.user, limit=2, offset=2)
+        self.assertEqual([r['id'] for r in page2['tasks']], [branch, root])
+        self.assertFalse(page2['has_more'])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, status='done')['tasks']], [done])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, status='doing')['tasks']], [doing, branch, root])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, tag_id=tag, q='DOING', assignee_id=self.user['id'], parent_id=branch, due_from=date(2026, 5, 1), due_to=date(2026, 5, 1))['tasks']], [doing])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, root_only=True)['tasks']], [root])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, task_id=done, include_closed=True)['tasks']], [done])
+        with self.assertRaises(HTTPException):
+            app.get_task_detail(self.project, 999999, self.user)
+
+    def test_task_search_http_validation_and_authorization(self):
+        from fastapi.testclient import TestClient
+        task = self.create('Find by title')
+        app.app.dependency_overrides[app.current_user] = lambda: self.user
+        try:
+            client = TestClient(app.app)
+            base = f'/api/projects/{self.project}/tasks'
+            response = client.get(base, params={'q': 'FIND', 'limit': 1})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['tasks'][0]['id'], task)
+            self.assertEqual(client.get(base, params={'limit': 101}).status_code, 422)
+            self.assertEqual(client.get(base + '/' + str(task)).status_code, 200)
+            outsider = {'id': self.user['id'] + 99999, 'is_admin': False}
+            app.app.dependency_overrides[app.current_user] = lambda: outsider
+            self.assertEqual(client.get(base).status_code, 404)
+            self.assertEqual(client.get(base + '/' + str(task)).status_code, 404)
+        finally:
+            app.app.dependency_overrides.pop(app.current_user, None)

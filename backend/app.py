@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 import psycopg
 from PIL import Image, ImageOps, UnidentifiedImageError
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -423,6 +423,28 @@ def project_settings(project_id: TaskId, data: ProjectInput, user: User):
                    (data.name, data.description, data.public_intake, project_id))
 
 
+class ProjectFields(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: Name | None = None
+    description: Description | None = None
+    public_intake: bool | None = None
+
+    @model_validator(mode="after")
+    def valid_fields(self):
+        if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Provide at least one non-null project field.")
+        return self
+
+
+@app.patch("/api/projects/{project_id}/settings", status_code=204)
+def update_project_fields(project_id: TaskId, data: ProjectFields, user: User):
+    fields = data.model_dump(exclude_unset=True)
+    with connect() as db:
+        require_manager(db, project_id, user)
+        db.execute("UPDATE projects SET " + ", ".join(f"{name}=%s" for name in fields) + " WHERE id=%s",
+                   (*fields.values(), project_id))
+
+
 class TaskText(BaseModel):
     title: Name
     description: Description
@@ -460,6 +482,95 @@ def get_project(db, project_id, user, *, lock=False):
         raise HTTPException(404, "Project not found.")
     project["role"] = "admin" if user["is_admin"] or project["owner_id"] == user["id"] else member["role"] if member else "guest"
     return project
+
+
+@app.get("/api/projects/{project_id}/capabilities", tags=["Projects"],
+         summary="Inspect the current user's project and task capabilities")
+def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None = None,
+                         roster_target_id: TaskId | None = None):
+    """Report current permission and state checks; mutation endpoints remain authoritative."""
+    with connect() as db:
+        project = get_project(db, project_id, user)
+        editor = project["role"] != "guest"
+        manager = project["role"] == "admin"
+        owner = project["owner_id"] == user["id"]
+        own_roster = None
+        if project["roster_enabled"] and editor:
+            own_roster = db.execute("""SELECT u.roster_managed FROM users u JOIN project_members m
+                ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s""",
+                (project_id, user["id"])).fetchone()
+        result = {
+            "project_id": project_id, "role": project["role"],
+            "is_owner": owner, "is_system_admin": bool(user["is_admin"]),
+            "project": {
+                "view": True, "create_top_level_task": True,
+                "create_subtask": editor, "import_under_existing_parent": editor,
+                "edit_tasks": editor, "transfer_tasks": editor,
+                "manage_settings_members_tags": manager,
+                "transfer_ownership": bool(owner or user["is_admin"]),
+                "view_roster": bool(project["roster_enabled"]),
+                "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
+                "edit_other_members_roster": bool(project["roster_enabled"] and manager),
+                "comment_and_attach": True,
+            },
+        }
+        if task_id is not None:
+            task = get_task(db, project_id, task_id)
+            leaf = not has_children(db, project_id, task_id)
+            if not leaf:
+                task = lookup_task_rows(db, project_id, [task_id])[0]
+            status, mine = task["status"], task["assignee_id"] == user["id"]
+            result["task"] = {
+                "id": task_id, "status": status, "is_leaf": leaf,
+                "assigned_to_me": mine,
+                "actions": {
+                    "edit_text_schedule_tags_relationships": editor,
+                    "add_child": editor and (not leaf or status not in ("doing", "rejected")),
+                    "schedule_due_date_is_derived": not leaf,
+                    "transfer": editor,
+                    "claim": editor and leaf and (status == "todo" or (status == "doing" and mine)),
+                    "complete": editor and leaf and mine and status in ("doing", "done"),
+                    "reject": editor and leaf and (status in ("todo", "rejected") or (status == "doing" and mine)),
+                    "release": editor and leaf and (status == "todo" or (status == "doing" and mine)),
+                    "reopen": editor and leaf and status in ("todo", "done", "rejected"),
+                    "set_progress": editor and leaf and mine and status == "doing",
+                    "reassign": manager and leaf and status == "doing",
+                    "delete": manager and leaf and status in ("done", "rejected"),
+                    "comment_and_attach": True,
+                },
+            }
+        if roster_target_id is not None:
+            member = db.execute("""SELECT u.roster_managed FROM users u JOIN project_members m
+                ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s""",
+                (project_id, roster_target_id)).fetchone()
+            permitted = bool(project["roster_enabled"] and member and
+                             (manager or (editor and roster_target_id == user["id"])))
+            result["roster_target"] = {
+                "user_id": roster_target_id, "is_member": bool(member),
+                "managed": bool(member and member["roster_managed"]),
+                "change_managed": permitted,
+                "edit_schedule": bool(permitted and member["roster_managed"]),
+            }
+        return result
+
+
+@app.get("/api/projects/{project_id}/transfer-destinations", tags=["Projects"],
+         summary="List visible projects and transfer eligibility")
+def transfer_destinations(project_id: TaskId, user: User):
+    """List only projects visible to the caller; transfers require editing both projects."""
+    with connect() as db:
+        source = get_project(db, project_id, user)
+        rows = db.execute("""SELECT p.id, p.name,
+            CASE WHEN %s OR p.owner_id=%s THEN 'admin' ELSE coalesce(m.role, 'guest') END AS role
+            FROM projects p LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=%s
+            WHERE p.id<>%s AND (p.public_intake OR %s OR m.user_id IS NOT NULL)
+            ORDER BY p.name, p.id""", (user["is_admin"], user["id"], user["id"], project_id,
+                                         user["is_admin"])).fetchall()
+        source_editable = source["role"] != "guest"
+        return {"source_project_id": project_id, "source_editable": source_editable,
+                "destinations": [{**row, "editable": row["role"] != "guest",
+                                  "can_transfer": source_editable and row["role"] != "guest"}
+                                 for row in rows]}
 
 
 def require_manager(db, project_id, user):
@@ -629,6 +740,137 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
     return {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
 
 
+def lookup_task_rows(db, project_id, ids):
+    """Calculate workspace-equivalent summaries in PostgreSQL for the requested page."""
+    if not ids:
+        return []
+    rows = db.execute("""WITH RECURSIVE
+        subtree(root_id,id) AS (
+            SELECT id,id FROM tasks WHERE project_id=%s AND id=ANY(%s)
+            UNION ALL SELECT s.root_id,t.id FROM subtree s JOIN tasks t ON t.parent_id=s.id
+        ), nodes AS (SELECT DISTINCT id FROM subtree),
+        leaves AS (
+            SELECT t.id,t.parent_id,t.status,t.manual_progress,t.started_at,t.ended_at
+            FROM nodes n JOIN tasks t ON t.id=n.id
+            WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id)
+        ), leaf_up(id,leaf_id) AS (
+            SELECT id,id FROM leaves
+            UNION ALL SELECT p.id,u.leaf_id FROM leaf_up u JOIN tasks t ON t.id=u.id
+                JOIN nodes p ON p.id=t.parent_id
+        ), stats AS (
+            SELECT u.id, count(*) FILTER (WHERE l.status<>'rejected') AS total,
+                count(*) FILTER (WHERE l.status='done') AS completed,
+                count(*) FILTER (WHERE l.status='doing') AS active,
+                min(l.started_at) AS started_at,
+                CASE WHEN count(*) FILTER (WHERE l.ended_at IS NULL)=0 THEN max(l.ended_at) END AS ended_at
+            FROM leaf_up u JOIN leaves l ON l.id=u.leaf_id GROUP BY u.id
+        ), child_counts AS (
+            SELECT t.parent_id, count(*) AS active_children FROM nodes n JOIN tasks t ON t.id=n.id
+            JOIN stats s ON s.id=t.id AND s.total>0 GROUP BY t.parent_id
+        ), weights(root_id,id,weight) AS (
+            SELECT id,id,1.0::double precision FROM tasks WHERE project_id=%s AND id=ANY(%s)
+            UNION ALL
+            SELECT w.root_id,t.id,w.weight/cc.active_children FROM weights w
+            JOIN child_counts cc ON cc.parent_id=w.id JOIN tasks t ON t.parent_id=w.id
+            JOIN stats s ON s.id=t.id AND s.total>0
+        ), progress AS (
+            SELECT w.root_id, sum(w.weight * CASE WHEN l.status='done' THEN 100
+                WHEN l.status='doing' THEN l.manual_progress ELSE 0 END) AS value
+            FROM weights w JOIN leaves l ON l.id=w.id GROUP BY w.root_id
+        ), counts AS (
+            SELECT s.root_id, sum((SELECT count(*) FROM task_comments c WHERE c.task_id=s.id)) AS comment_count,
+                sum((SELECT count(*) FROM task_attachments a WHERE a.task_id=s.id)) AS attachment_count
+            FROM subtree s GROUP BY s.root_id
+        )
+        SELECT t.id,t.parent_id,t.title,t.description,t.priority,t.group_hue,t.manual_progress,t.sort_position,
+            t.planned_start,t.due_date,
+            NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) AS is_leaf,
+            CASE WHEN ns.total=0 THEN 'rejected' WHEN ns.completed=ns.total THEN 'done'
+                 WHEN ns.completed>0 OR ns.active>0 THEN 'doing' ELSE 'todo' END AS status,
+            CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN t.assignee_id END AS assignee_id,
+            CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN u.name END AS assignee_name,
+            ns.total,ns.completed,ns.active,ns.started_at,ns.ended_at,
+            coalesce(p.value,0) AS progress,c.comment_count,c.attachment_count,
+            ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids
+        FROM tasks t JOIN stats ns ON ns.id=t.id JOIN counts c ON c.root_id=t.id
+        LEFT JOIN progress p ON p.root_id=t.id LEFT JOIN users u ON u.id=t.assignee_id
+        WHERE t.project_id=%s AND t.id=ANY(%s)""", (project_id, ids, project_id, ids, project_id, ids)).fetchall()
+    by_id = {row['id']: row for row in rows}
+    links = defaultdict(list)
+    for edge in db.execute("""SELECT first_id,second_id FROM task_relations WHERE project_id=%s
+            AND (first_id=ANY(%s) OR second_id=ANY(%s)) ORDER BY first_id,second_id""", (project_id, ids, ids)):
+        links[edge['first_id']].append(edge['second_id'])
+        links[edge['second_id']].append(edge['first_id'])
+    for row in rows:
+        row['progress'] = round(row['progress'], 1)
+        row['related_ids'] = links[row['id']]
+        row['overdue'] = bool(row['due_date'] and row['due_date'] < date.today() and row['status'] in ('todo', 'doing'))
+    return [by_id[task_id] for task_id in ids if task_id in by_id]
+
+
+@app.get("/api/projects/{project_id}/tasks")
+def search_tasks(project_id: TaskId, user: User, task_id: TaskId | None = None,
+                 q: Annotated[str | None, Query(max_length=120)] = None,
+                 status: Literal['todo', 'doing', 'done', 'rejected'] | None = None,
+                 assignee_id: TaskId | None = None, tag_id: TaskId | None = None,
+                 parent_id: TaskId | None = None, root_only: bool = False,
+                 due_from: date | None = None, due_to: date | None = None,
+                 include_closed: bool = False,
+                 offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
+                 limit: Annotated[int, Query(ge=1, le=100)] = 25):
+    filters = ["t.project_id=%s"]
+    params = [project_id]
+    for condition, value in (
+        ("t.id=%s", task_id), ("strpos(lower(t.title),lower(%s))>0", q),
+        ("t.assignee_id=%s", assignee_id), ("t.parent_id=%s", parent_id),
+        ("t.due_date >= %s", due_from), ("t.due_date <= %s", due_to),
+    ):
+        if value is not None:
+            filters.append(condition)
+            params.append(value)
+    if root_only:
+        filters.append("t.parent_id IS NULL")
+    if tag_id is not None:
+        filters.append("EXISTS (SELECT 1 FROM task_tags tt WHERE tt.task_id=t.id AND tt.tag_id=%s)")
+        params.append(tag_id)
+    if status or not include_closed:
+        # Leaf status is stored directly; only candidate groups need a subtree walk.
+        # The ordered index scan can stop as soon as a page of matches is found.
+        derived_status = """CASE WHEN (SELECT 1 FROM tasks c WHERE c.parent_id=t.id LIMIT 1) IS NULL
+            THEN t.status ELSE (
+                WITH RECURSIVE descendants(id,status) AS (
+                    SELECT t.id,t.status
+                    UNION ALL SELECT child.id,child.status FROM descendants d
+                        JOIN tasks child ON child.parent_id=d.id
+                ) SELECT CASE
+                    WHEN count(*) FILTER (WHERE d.status<>'rejected')=0 THEN 'rejected'
+                    WHEN count(*) FILTER (WHERE d.status<>'rejected')=count(*) FILTER (WHERE d.status='done') THEN 'done'
+                    WHEN count(*) FILTER (WHERE d.status IN ('done','doing'))>0 THEN 'doing'
+                    ELSE 'todo' END
+                FROM descendants d WHERE (SELECT 1 FROM tasks c WHERE c.parent_id=d.id LIMIT 1) IS NULL
+            ) END"""
+        if status:
+            filters.append(derived_status + "=%s")
+            params.append(status)
+        else:
+            filters.append(derived_status + " IN ('todo','doing')")
+    with connect() as db:
+        get_project(db, project_id, user)
+        rows = db.execute("SELECT t.id FROM tasks t WHERE " + " AND ".join(filters) +
+                          " ORDER BY t.id DESC LIMIT %s OFFSET %s", (*params, limit + 1, offset)).fetchall()
+        ids = [row['id'] for row in rows[:limit]]
+        return {'tasks': lookup_task_rows(db, project_id, ids), 'offset': offset,
+                'limit': limit, 'has_more': len(rows) > limit}
+
+
+@app.get("/api/projects/{project_id}/tasks/{task_id}")
+def get_task_detail(project_id: TaskId, task_id: TaskId, user: User):
+    with connect() as db:
+        get_project(db, project_id, user)
+        get_task(db, project_id, task_id)
+        return lookup_task_rows(db, project_id, [task_id])[0]
+
+
 def create_task_in_db(db, project_id, data, project):
     if project["role"] == "guest" and data.parent_id is not None:
         raise HTTPException(403, "Public submissions must be top-level tasks.")
@@ -746,31 +988,58 @@ def require_task_editor(db, project_id, user):
         raise HTTPException(403, "Project developer access is required.")
 
 
-@app.post("/api/projects/{project_id}/tasks/transfer")
-def transfer_tasks(project_id: TaskId, data: TaskTransfer, user: User):
+def task_transfer_plan(db, project_id, data, user):
     destination = data.destination_project_id
     if destination == project_id:
         raise HTTPException(422, "Select a different destination project.")
-    selected = list(set(data.task_ids))
-    with connect() as db:
-        # Every tree mutation locks its project; acquire both in a stable order.
-        for pid in sorted((project_id, destination)):
-            require_task_editor(db, pid, user)
-        existing = db.execute("SELECT id FROM tasks WHERE project_id=%s AND id=ANY(%s)",
-                              (project_id, selected)).fetchall()
-        if len(existing) != len(selected):
-            raise HTTPException(404, "Task not found.")
-        rows = db.execute("""WITH RECURSIVE moving AS (
-                SELECT id, parent_id FROM tasks WHERE project_id=%s AND id=ANY(%s)
-                UNION
-                SELECT t.id, t.parent_id FROM tasks t JOIN moving m ON t.parent_id=m.id
-                WHERE t.project_id=%s
-            ) SELECT id, parent_id FROM moving""", (project_id, selected, project_id)).fetchall()
-        ids = [row["id"] for row in rows]
-        ids_set = set(ids)
-        old_parents = list({row["parent_id"] for row in rows
-                            if row["parent_id"] is not None and row["parent_id"] not in ids_set})
+    selected = sorted(set(data.task_ids))
+    # Acquire the same project locks for previews and execution.
+    for pid in sorted((project_id, destination)):
+        require_task_editor(db, pid, user)
+    existing = db.execute("SELECT id FROM tasks WHERE project_id=%s AND id=ANY(%s)",
+                          (project_id, selected)).fetchall()
+    if len(existing) != len(selected):
+        raise HTTPException(404, "Task not found.")
+    rows = db.execute("""WITH RECURSIVE moving AS (
+            SELECT id, parent_id FROM tasks WHERE project_id=%s AND id=ANY(%s)
+            UNION
+            SELECT t.id, t.parent_id FROM tasks t JOIN moving m ON t.parent_id=m.id
+            WHERE t.project_id=%s
+        ) SELECT id, parent_id FROM moving""", (project_id, selected, project_id)).fetchall()
+    ids = sorted(row["id"] for row in rows)
+    ids_set = set(ids)
+    old_parents = sorted({row["parent_id"] for row in rows
+                          if row["parent_id"] is not None and row["parent_id"] not in ids_set})
+    return ids, old_parents
 
+
+@app.get("/api/projects/{project_id}/tasks/transfer/preview")
+def preview_task_transfer(project_id: TaskId, destination_project_id: TaskId,
+                          task_ids: Annotated[list[TaskId], Query(min_length=1, max_length=5000)], user: User):
+    data = TaskTransfer(destination_project_id=destination_project_id, task_ids=task_ids)
+    with connect() as db:
+        ids, old_parents = task_transfer_plan(db, project_id, data, user)
+        effects = db.execute("""SELECT
+            (SELECT count(*) FROM tasks t WHERE t.project_id=%s AND t.id=ANY(%s) AND t.status='doing'
+                AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=%s AND m.user_id=t.assignee_id)) AS requeued_count,
+            (SELECT count(*) FROM task_relations r WHERE r.project_id=%s AND
+                ((r.first_id=ANY(%s)) <> (r.second_id=ANY(%s)))) AS removed_cross_project_links,
+            (SELECT count(*) FROM task_comments WHERE task_id=ANY(%s)) AS comment_count,
+            (SELECT count(*) FROM task_attachments WHERE task_id=ANY(%s)) AS attachment_count,
+            (SELECT count(*) FROM task_history WHERE project_id=%s AND task_id=ANY(%s)) AS history_count,
+            (SELECT count(DISTINCT pt.name) FROM task_tags tt JOIN project_tags pt
+                ON pt.id=tt.tag_id AND pt.project_id=tt.project_id WHERE tt.project_id=%s AND tt.task_id=ANY(%s)
+                AND NOT EXISTS (SELECT 1 FROM project_tags d WHERE d.project_id=%s AND d.name=pt.name)) AS new_tag_count""",
+            (project_id, ids, destination_project_id, project_id, ids, ids, ids, ids, project_id, ids, project_id, ids, destination_project_id)).fetchone()
+        return {"source_project_id": project_id, "destination_project_id": destination_project_id,
+                "task_ids": ids, "moved_count": len(ids), "old_parent_ids": old_parents, **effects}
+
+
+@app.post("/api/projects/{project_id}/tasks/transfer")
+def transfer_tasks(project_id: TaskId, data: TaskTransfer, user: User):
+    destination = data.destination_project_id
+    with connect() as db:
+        ids, old_parents = task_transfer_plan(db, project_id, data, user)
         db.execute("""INSERT INTO project_tags(project_id,name)
             SELECT DISTINCT %s,pt.name FROM task_tags tt
             JOIN project_tags pt ON pt.project_id=tt.project_id AND pt.id=tt.tag_id
@@ -1251,13 +1520,28 @@ def delete_task(project_id: TaskId, task_id: TaskId, user: User):
         refresh_due_dates(db, project_id)
 
 
+def check_owner_transfer(db, project_id, member_id, user):
+    project = require_manager(db, project_id, user)
+    if not user["is_admin"] and project["owner_id"] != user["id"]:
+        raise HTTPException(403, "Only the owner or a system administrator can transfer ownership.")
+    project_member(db, project_id, member_id)
+    return project
+
+
+@app.get("/api/projects/{project_id}/owner/preview")
+def preview_owner_transfer(project_id: TaskId, user_id: TaskId, user: User):
+    with connect() as db:
+        project = check_owner_transfer(db, project_id, user_id, user)
+        member = db.execute("""SELECT u.id,u.name,m.role FROM users u JOIN project_members m ON m.user_id=u.id
+            WHERE m.project_id=%s AND u.id=%s""", (project_id, user_id)).fetchone()
+        return {"project_id": project_id, "current_owner_id": project['owner_id'],
+                "new_owner": member, "new_owner_role": "admin", "previous_owner_role_unchanged": True}
+
+
 @app.put("/api/projects/{project_id}/owner", status_code=204)
 def transfer_owner(project_id: TaskId, data: MemberTarget, user: User):
     with connect() as db:
-        project=require_manager(db,project_id,user)
-        if not user["is_admin"] and project["owner_id"]!=user["id"]:
-            raise HTTPException(403,"Only the owner or a system administrator can transfer ownership.")
-        project_member(db,project_id,data.user_id)
+        check_owner_transfer(db, project_id, data.user_id, user)
         db.execute("UPDATE project_members SET role='admin' WHERE project_id=%s AND user_id=%s",(project_id,data.user_id))
         db.execute("UPDATE projects SET owner_id=%s WHERE id=%s",(data.user_id,project_id))
 

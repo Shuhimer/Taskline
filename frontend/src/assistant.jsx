@@ -10,6 +10,29 @@ const pendingConversations = new Map()
 const labels = {
   transfer_tasks: tr("Move tasks to another project", "다른 프로젝트로 태스크 이동", "タスクを別のプロジェクトへ移動"),
   toggle_roster_batch: tr("Toggle work schedule", "근무 일정 전환", "勤務予定の切り替え"),
+  reset_roster_month: tr("Reset monthly schedule", "월 근무표 초기화", "月間勤務表をリセット"),
+  replace_attachment: tr("Replace attachment", "첨부파일 교체", "添付ファイルを差し替え"),
+  administrator_permission: tr("Change system administrator permission", "전체 관리자 권한 변경", "システム管理者権限を変更"),
+  update_project_fields: tr("Update project settings", "프로젝트 설정 변경", "プロジェクト設定を変更"),
+  edit_task_text: tr("Edit task title and description", "태스크 이름과 설명 수정", "タスク名と説明を編集"),
+  delete_task: tr("Delete task", "태스크 삭제", "タスクを削除"),
+  edit_comment: tr("Edit comment", "댓글 수정", "コメントを編集"),
+  visit_project: tr("Record project visit", "프로젝트 방문 기록", "プロジェクト訪問を記録"),
+  set_progress: tr("Change progress", "진행률 변경", "進捗を変更"),
+  order_task: tr("Change task order", "태스크 순서 변경", "タスク順序を変更"),
+  create_tag: tr("Create tag", "태그 추가", "タグを追加"),
+  rename_tag: tr("Rename tag", "태그 이름 변경", "タグ名を変更"),
+  delete_project_tag: tr("Delete project tag", "프로젝트 태그 삭제", "プロジェクトタグを削除"),
+  tag_task: tr("Add task tag", "태스크 태그 추가", "タスクにタグを追加"),
+  untag_task: tr("Remove task tag", "태스크 태그 해제", "タスクのタグを解除"),
+  reassign_task: tr("Change assignee", "담당자 변경", "担当者を変更"),
+  transfer_owner: tr("Transfer project ownership", "프로젝트 소유권 이전", "プロジェクトの所有権を移譲"),
+  member_role: tr("Change member role", "멤버 역할 변경", "メンバーの役割を変更"),
+  set_availability: tr("Change availability", "근무 가능률 변경", "勤務可能率を変更"),
+  set_project_features: tr("Change project features", "프로젝트 기능 변경", "プロジェクト機能を変更"),
+  update_roster: tr("Update work schedule", "근무 일정 변경", "勤務予定を変更"),
+  roster_membership: tr("Change schedule membership", "근무표 관리 대상 변경", "勤務表の対象者を変更"),
+  toggle_roster: tr("Toggle workdays", "근무일 전환", "勤務日を切り替え"),
   projects: tr("List projects"), project_workspace: tr("View tasks and schedules"), task_discussion: tr("View comments and attachments"),
   create_project: tr("Create projects"), create_task: tr("Create task","태스크 등록","タスクを登録"), import_tasks: tr("Import tasks","일괄 등록","一括登録"), change_task: tr("Change status"),
   add_comment: tr("Add comment"), schedule_task: tr("Change schedule"), move_task: tr("Change parent task"), link_tasks: tr("Link tasks"),
@@ -22,7 +45,13 @@ function Proposal({ action, changed, record, openToken, logout }) {
   const [state, setState] = useState('')
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
-  const upload = action.name === 'add_attachment'
+  const upload = ['add_attachment', 'replace_attachment'].includes(action.name)
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(action.query || {})) {
+    for (const item of Array.isArray(value) ? value : [value]) if (item != null) query.append(key, String(item))
+  }
+  const target = action.path + (query.size ? '?' + query.toString() : '')
+  const rosterMember = action.name === 'reset_roster_month' ? action.path.match(/\/roster\/members\/(\d+)\/month$/)?.[1] : null
   async function apply() {
     if (['issue_token', 'revoke_token'].includes(action.name)) { openToken(); return }
     if (action.name === 'logout') { logout(); return }
@@ -31,17 +60,18 @@ function Proposal({ action, changed, record, openToken, logout }) {
     try {
       let body = action.body ?? undefined
       if (upload) { body = new FormData(); body.append('file', file) }
-      const result = await api(action.path.slice(4), { method: action.method, body })
+      const result = await api(target.slice(4), { method: action.method, body })
       setState('done')
       record((labels[action.name] || action.name) + tr(" applied ") + (result?.id ? '#' + result.id : ''))
       changed()
     } catch (failure) { setError(failure.message); setState('') }
   }
   return <div className="agent-proposal"><strong>{labels[action.name] || action.name}</strong>
-    <small>{action.method} {action.path}</small>
+    <small>{action.method} {target}</small>
+    {rosterMember && <p>{tr('Member ID', '멤버 ID', 'メンバーID')}: {rosterMember} · {tr('Month', '월', '月')}: {action.query?.month}</p>}
     {action.body && <pre>{JSON.stringify(action.body, null, 2)}</pre>}
     {upload && <input aria-label={tr("File to attach")} type="file" onChange={e => setFile(e.target.files[0])} />}
-    {action.name === 'download_attachment' ? <a href={action.path} download>{tr("Download")}</a> :
+    {action.name === 'download_attachment' ? <a href={target} download>{tr("Download")}</a> :
       <button className="button secondary" disabled={!!state || (upload && !file)} onClick={apply}>{state === 'done' ? tr("Applied") : state === 'busy' ? tr("Applying") : tr("Apply")}</button>}
     {error && <p role="alert" className="error">{error}</p>}
   </div>

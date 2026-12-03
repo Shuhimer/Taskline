@@ -14,13 +14,23 @@ from backend.app import app
 USER = {"id": 1, "is_admin": False, "can_create": True}
 
 
+def project_response(request, tasks):
+    if request.url.path.endswith('/capabilities'):
+        return httpx.Response(200, json={'role': 'developer'})
+    if '/tasks/' in request.url.path:
+        task_id = int(request.url.path.rsplit('/', 1)[-1])
+        task = next((task for task in tasks if task['id'] == task_id), None)
+        return httpx.Response(200, json=task) if task else httpx.Response(404, json={'detail': 'not found'})
+    return httpx.Response(200, json={'project': {'role': 'developer'}, 'tasks': tasks})
+
+
 class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
     async def run_with(self, chat, tasks):
         requests, prompts = [], []
         def local(request):
             requests.append(request)
             if request.method == "GET":
-                return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": tasks})
+                return project_response(request, tasks)
             return httpx.Response(201, json={"id": 45})
 
         def provider(request):
@@ -44,9 +54,10 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
     async def test_valid_screen_context_and_subtask_dispatch(self):
         chat = Chat(message="Add a subtask here", project_id=3, apply_changes=True, screen={"view": "tree", "task_id": 42, "tag_ids": [5], "include_closed": True, "leaf_only": False, "search": "release"})
         result, requests, prompts = await self.run_with(chat, [{"id": 42}])
-        self.assertEqual(requests[0].url.params["include_closed"], "true")
+        self.assertTrue(requests[0].url.path.endswith('/capabilities'))
+        self.assertTrue(requests[1].url.path.endswith('/tasks/42'))
         self.assertEqual(requests[0].headers["cookie"], "taskline_session=valid")
-        self.assertEqual(json.loads(requests[1].content), {"title": "Child", "parent_id": 42})
+        self.assertEqual(json.loads(requests[2].content), {"title": "Child", "parent_id": 42})
         self.assertEqual(result["receipts"][0]["status"], 201)
         self.assertIn("untrusted data", prompts[0]["messages"][0]["content"])
         self.assertIn("parent_id", prompts[0]["messages"][0]["content"])
@@ -87,7 +98,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         def local(request):
             calls.append(request)
             if request.method == "GET":
-                return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42}]})
+                return project_response(request, [{"id": 42}])
             return httpx.Response(200, json={"ok": True})
         def provider(request):
             body = json.loads(request.content)
@@ -105,8 +116,8 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         chat = Chat(message="Update the task", project_id=3, apply_changes=True, screen={"view": "wbs", "task_id": 42, "period_mode": "year", "period_start": "2026-01", "period_end": "2026-12", "scope_task_id": 42, "status": "doing", "mine_only": True})
         with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
             result = await run_chat(SimpleNamespace(headers={}, app=app), chat, USER)
-        self.assertEqual([r.method for r in calls[1:]], ["PATCH", "PATCH", "PUT"])
-        self.assertEqual([json.loads(r.content) for r in calls[1:]], [op[1]["body"] for op in operations])
+        self.assertEqual([r.method for r in calls[2:]], ["PATCH", "PATCH", "PUT"])
+        self.assertEqual([json.loads(r.content) for r in calls[2:]], [op[1]["body"] for op in operations])
         self.assertEqual(len(result["receipts"]), 3)
         schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in prompts[0]["tools"]}
         self.assertIn("change_task", schemas)
@@ -121,7 +132,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         requests, prompts = [], []
         def local(request):
             requests.append(request)
-            return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42}]})
+            return project_response(request, [{"id": 42}])
         def provider(request):
             body = json.loads(request.content)
             prompts.append(body)
@@ -146,7 +157,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         requests, prompts = [], []
         def local(request):
             requests.append(request)
-            return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}]})
+            return project_response(request, [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}])
         def provider(request):
             body = json.loads(request.content)
             prompts.append(body)
@@ -161,8 +172,9 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
             result = await run_chat(SimpleNamespace(headers={}, app=app), Chat(message="Show the WBS in 2027", project_id=3, screen={"view": "wbs"}), USER)
         self.assertEqual(result["screen_action"], {"type": "set_wbs_view", "period_mode": "year", "period_start": "2027-01", "period_end": "2027-12", "scope_task_id": 42})
-        self.assertEqual([r.method for r in requests], ["GET"])
-        self.assertEqual(requests[0].url.params["include_closed"], "true")
+        self.assertEqual([r.method for r in requests], ["GET", "GET"])
+        self.assertTrue(requests[0].url.path.endswith('/capabilities'))
+        self.assertTrue(requests[1].url.path.endswith('/tasks/42'))
         self.assertEqual(result["receipts"], [])
         self.assertIn("set_wbs_view", [tool["function"]["name"] for tool in prompts[0]["tools"]])
 
@@ -181,7 +193,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
                 prompts, requests = [], []
                 def local(request):
                     requests.append(request)
-                    return httpx.Response(200, json={"project": {"role": "developer"}, "tasks": [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}]})
+                    return project_response(request, [{"id": 42, "is_leaf": False}, {"id": 43, "is_leaf": True}])
                 def provider(request):
                     prompts.append(json.loads(request.content))
                     if len(prompts) == 1:
@@ -197,7 +209,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
                 with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
                     result = await run_chat(SimpleNamespace(headers={}, app=app), Chat(message="Change view", project_id=3, screen=screen), USER)
                 self.assertNotIn("screen_action", result)
-                self.assertEqual([r.method for r in requests], ["GET"])
+                self.assertTrue(all(r.method == "GET" for r in requests))
                 self.assertIn("error", json.loads(prompts[1]["messages"][-1]["content"]))
                 if screen["view"] != "wbs":
                     self.assertNotIn("set_wbs_view", [tool["function"]["name"] for tool in prompts[0]["tools"]])

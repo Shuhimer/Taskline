@@ -6,18 +6,13 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 try:
+    from .tool_calls import resolve_call
     from .locale_messages import language, translate
 except ImportError:
+    from tool_calls import resolve_call
     from locale_messages import language, translate
 
 VERSIONS = ("2025-11-25", "2025-06-18")
-DESCRIPTIONS = {
-    "projects": "List accessible projects and their IDs. Start here to choose a project.",
-    "project_workspace": "Read project members, tags and the task tree. Tasks are paged in groups of 25; use offset and task_count.",
-    "create_task": "Create a task in the project. Provide body.title; optionally set parent_id, dates, priority and tag_ids in body.",
-    "change_task": "Change a task state: claim, release, complete, reject or reopen.",
-    "import_tasks": "Create up to 500 tasks in one transaction. Optional depth creates a hierarchy in input order.",
-}
 
 
 def reply(request_id, result):
@@ -35,23 +30,8 @@ def external_tools(app, user, catalog):
 
 
 async def call_tool(request, entry, name, arguments):
-    definition, method, path = entry
-    schema = definition["function"]["parameters"]
-    if not isinstance(arguments, dict) or arguments.keys() - schema["properties"].keys():
-        raise ValueError("Unknown or invalid tool arguments.")
-    if set(schema["required"]) - arguments.keys():
-        raise ValueError("Missing required tool arguments.")
-    query = dict(arguments)
-    for part in path.split("/"):
-        if part.startswith("{"):
-            value = query.pop(part[1:-1])
-            if type(value) is not int or value <= 0:
-                raise ValueError("Path IDs must be positive integers.")
-            path = path.replace(part, str(value))
-    body = query.pop("body", None)
-    offset = query.pop("offset", 0)
-    if type(offset) is not int or offset < 0:
-        raise ValueError("offset must be a nonnegative integer.")
+    _, method, _ = entry
+    path, query, body, offset = resolve_call(entry, arguments)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline") as client:
         response = await client.request(method, path, params=query, json=body,
                                         headers={"Authorization": request.headers["authorization"],
@@ -96,15 +76,20 @@ async def handle(request: Request, user, catalog):
         requested = params.get("protocolVersion")
         return reply(rid, {"protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                            "capabilities": {"tools": {}}, "serverInfo": {"name": "taskline", "version": "1.0"},
-                           "instructions": translate("Start with projects, then project_workspace. Use project_id from the results. Mutating tools apply immediately.", lang)})
+                           "instructions": translate("Start with projects and project_capabilities, then search_tasks or get_task_detail. Mutating tools apply immediately. Preview transfers when you need their impact.", lang)})
     if method == "ping":
         return reply(rid, {})
     if method not in ("tools/list", "tools/call"):
         return error(rid, -32601, "Method not found.")
     tools = external_tools(request.app, user, catalog)
+    if "update_project_fields" in tools:
+        # Older clients used this name for the full replacement endpoint.
+        definition, alias_method, path = tools["update_project_fields"]
+        alias = dict(definition["function"], name="project_settings")
+        tools["project_settings"] = ({"type": "function", "function": alias}, alias_method, path)
     if method == "tools/list":
         return reply(rid, {"tools": [
-            {"name": name, "description": translate(DESCRIPTIONS.get(name, entry[0]["function"]["description"]), lang),
+            {"name": name, "description": translate(entry[0]["function"]["description"], lang),
              "inputSchema": entry[0]["function"]["parameters"], "annotations": {"readOnlyHint": entry[1] == "GET"}}
             for name, entry in tools.items()]})
     name = params.get("name")

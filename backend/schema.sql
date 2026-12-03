@@ -55,6 +55,8 @@ ALTER TABLE tasks
     ADD COLUMN IF NOT EXISTS ended_at timestamptz;
 
 CREATE INDEX IF NOT EXISTS tasks_project_parent ON tasks (project_id, parent_id);
+-- IDs are global, so recursive cross-project-safe lookups can index parent_id directly.
+CREATE INDEX IF NOT EXISTS tasks_parent_id ON tasks (parent_id);
 
 CREATE TABLE IF NOT EXISTS task_comments (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
