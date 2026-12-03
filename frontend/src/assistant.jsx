@@ -3,6 +3,7 @@ import { MessageSquare, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
+import { AgentResizer } from './agent-resizer'
 import { t as tr } from './i18n'
 
 const pendingConversations = new Map()
@@ -165,6 +166,7 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
 
   return <aside id="task-agent-panel" className="agent-panel" hidden={!visible} aria-labelledby="agent-heading"
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
+    {visible && <AgentResizer />}
     <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
       <small>{[project?.name, viewLabel, screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
       <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></header>

@@ -204,6 +204,8 @@ In edit mode, toggle **Schedule members** below the table. This setting is share
 
 ## AI agent
 
+Drag the left edge of the AI panel to resize it. With the divider focused, use the left arrow to widen the panel and the right arrow to narrow it. Taskline remembers your preferred width in this browser.
+
 Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. AI conversation history is saved for 30 days per account and project; Home has its own history. This retention limit applies only to AI conversations; task comments and task change history are not removed by the conversation cleanup. Closing the panel preserves your draft in the current session. After a refresh or project change, saved messages return as plain text, and old proposals cannot be applied again.
 
 The agent can use the current project, view, open task and available filters to interpret references to what you are looking at. For example, open a task and ask, “Add a subtask to this task called Prepare interview questions.” Review the proposed parent and task before applying it. Screen context helps interpret the request; check the response when the intended scope matters.
