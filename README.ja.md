@@ -13,6 +13,12 @@ Taskline はチームの作業をプロジェクトごとに登録・追跡す�
 | 個人トークン、REST、外部エージェントの MCP 接続 | [連携](docs/integrations.ja.md) |
 | 開発作業の割り当てと検証 | [開発ハーネス（英語）](AGENTS.md) |
 
+## AI エージェントの使い方
+
+**Taskline 内では**、タスク詳細を開いて AI パネルに「このタスクに『ログイン手順の確認』という子タスクを追加して」と依頼できます。開いているタスクが親になり、既定では変更案を確認してから適用します。API サービスに `OPENAI_BASE_URL`、`OPENAI_MODEL` とプロバイダーが要求する API キーを設定してください。[環境設定](.env.example)
+
+**外部エージェントから**接続するには、Taskline の **API トークン → 外部エージェント接続ガイド**で個人トークンを発行し、現在のサービス URL に合わせた Streamable HTTP 設定をコピーします。`projects` でプロジェクトを選び、`project_capabilities` で権限を確認します。`search_tasks` でタスクを検索し、変更結果は `get_task_detail` で確認できます。MCP の変更操作はトークン所有者の権限で即時に反映されます。ツリーの移動前には `preview_task_transfer` で対象タスクと解除されるリンクを確認できます。[MCP 設定と REST の例](docs/integrations.ja.md)
+
 ## 実行
 
 リポジトリのルートで Docker Compose を実行します。

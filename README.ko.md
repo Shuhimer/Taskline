@@ -13,6 +13,12 @@
 | 개인 토큰 발급, REST 호출, 외부 에이전트 MCP 연결 | [연동 가이드](docs/integrations.ko.md) |
 | 개발 작업 배정과 검증 기준 | [개발 하네스](AGENTS.md) |
 
+## AI 에이전트 사용
+
+**Taskline 안에서** 태스크 상세를 열고 AI 패널에 “이 태스크 아래에 로그인 흐름 검증을 추가해 줘”라고 요청할 수 있습니다. 에이전트는 열린 태스크를 상위로 지정하고, 기본적으로 변경안을 먼저 보여줍니다. API 서비스에 `OPENAI_BASE_URL`, `OPENAI_MODEL`과 제공자가 요구하는 API 키를 설정하면 사용할 수 있습니다. [환경 설정](.env.example)
+
+**외부 에이전트에서** 연결하려면 Taskline의 **API 토큰 → 외부 에이전트 연결 가이드**에서 개인 토큰을 발급하고 현재 서비스 주소에 맞는 Streamable HTTP 설정을 복사하세요. `projects`로 프로젝트를 찾고 `project_capabilities`로 권한을 확인합니다. `search_tasks`로 태스크를 찾고 `get_task_detail`로 변경 결과를 확인할 수 있습니다. MCP 변경 요청은 토큰 소유자의 권한으로 즉시 반영됩니다. 태스크 트리를 옮기기 전에는 `preview_task_transfer`로 이동할 태스크와 해제될 연결을 확인하세요. [MCP 설정과 REST 예제](docs/integrations.ko.md)
+
 ## 실행
 
 저장소 루트에서 Docker Compose로 실행합니다.

@@ -17,6 +17,12 @@ Taskline is a self-hosted task manager for teams that plan projects as a hierarc
 | Discuss a task | [Task details](docs/images/user-guide/en/detail.webp) | Add comments and files, inspect the change history, and follow links to child or related tasks. |
 | Check delivery and workload | [Project overview](docs/images/user-guide/en/summary.webp) · [Developer workload](docs/images/user-guide/en/developers.webp) | Spot overdue work and upcoming deadlines, or see what each developer has in progress across the projects you can access. |
 
+## Work with AI agents
+
+**In Taskline**, open the assistant beside the board, WBS, or a task. For example, open a task and ask “Add a subtask called Verify the sign-in flow.” The assistant uses the open task as the parent and proposes the change for review by default. Configure `OPENAI_BASE_URL`, `OPENAI_MODEL`, and the provider’s API key in the API service to enable it. [Environment settings](.env.example)
+
+**From an external agent**, open **API Tokens → External agent connection guide** in Taskline. Issue a personal token and copy the Streamable HTTP configuration for your deployment. Call `projects` first, then `project_capabilities` to check what you can do. Use `search_tasks` to find work and `get_task_detail` to verify a change. MCP writes take effect immediately with the token owner’s permissions. Before moving a task tree, use `preview_task_transfer` to see which tasks will move and which links will be removed. [MCP setup and REST examples](docs/integrations.md)
+
 ## Architecture
 
 The default deployment runs three Docker Compose services. Nginx serves the React application built by Vite and forwards same-origin API requests to FastAPI. External tools use the same backend and project permissions as the web application.
