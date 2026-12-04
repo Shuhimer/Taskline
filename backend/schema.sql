@@ -235,7 +235,7 @@ CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT OR UPDATE ON task_comments
 CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT OR UPDATE ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;
 
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS documents_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS documents_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS roster_managed boolean;
@@ -538,3 +538,29 @@ UPDATE wiki_page_revisions r SET publisher_name=u.name FROM users u
     WHERE r.publisher_name IS NULL AND r.published_by=u.id;
 UPDATE wiki_pages w SET published_publisher_name=r.publisher_name FROM wiki_page_revisions r
     WHERE w.published_publisher_name IS NULL AND r.page_id=w.id AND r.revision=w.published_revision;
+
+-- Existing true values were historically the default even when documents were
+-- disabled server-wide. Migrate once: retain enabled projects with stored
+-- document/wiki work, keep explicit false values, and turn empty projects off.
+-- New projects are opt-in. Subsequent starts never revisit the user's choice.
+ALTER TABLE projects ALTER COLUMN documents_enabled SET DEFAULT false;
+CREATE TABLE IF NOT EXISTS taskline_schema_migrations (
+    name text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+DO $$
+BEGIN
+    INSERT INTO taskline_schema_migrations(name) VALUES('documents_project_opt_in_v1') ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+        UPDATE projects p SET documents_enabled=false
+        WHERE p.documents_enabled
+          AND NOT EXISTS (SELECT 1 FROM project_documents d WHERE d.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM project_wiki w WHERE w.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM project_wiki_jobs j WHERE j.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM wiki_revisions r WHERE r.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM wiki_pages w WHERE w.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM wiki_images i WHERE i.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM wiki_image_intents i WHERE i.project_id=p.id)
+          AND NOT EXISTS (SELECT 1 FROM document_upload_intents i WHERE i.project_id=p.id);
+    END IF;
+END $$;

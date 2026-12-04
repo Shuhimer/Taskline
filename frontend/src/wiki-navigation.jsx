@@ -19,22 +19,26 @@ export function useWikiNavigation() {
     else window.removeEventListener('beforeunload', protectDraft)
   }, [])
   useEffect(() => () => window.removeEventListener('beforeunload', protectDraft), [])
-  const requestLeave = useCallback(proceed => {
+  const requestLeave = useCallback((proceed, cancel) => {
     if (!saveDraft.current) return proceed()
-    continuation.current = proceed
+    continuation.current = { proceed, cancel }
     setPrompt(true)
   }, [])
 
-  function dismiss() {
+  const confirmLeave = useCallback(() => new Promise(resolve => {
+    requestLeave(() => resolve(true), () => resolve(false))
+  }), [requestLeave])
+
+  function finish(proceed) {
     if (savingRef.current) return
+    const action = continuation.current
     continuation.current = null
     setPrompt(false)
+    if (proceed) action?.proceed()
+    else action?.cancel?.()
   }
-  function leave() {
-    const proceed = continuation.current
-    dismiss()
-    proceed?.()
-  }
+  const dismiss = () => finish(false)
+  const leave = () => finish(true)
   async function save() {
     if (savingRef.current) return
     savingRef.current = true
@@ -49,7 +53,7 @@ export function useWikiNavigation() {
       else dismiss() // The editor displays validation or conflict details.
     }
   }
-  return { onDirtyChange, requestLeave, saveDraft, prompt, saving, dismiss, leave, save }
+  return { onDirtyChange, requestLeave, confirmLeave, saveDraft, prompt, saving, dismiss, leave, save }
 }
 
 export function WikiLeavePrompt({ navigation, Dialog }) {

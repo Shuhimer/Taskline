@@ -114,6 +114,8 @@ docker compose -f compose.external.yaml up --build -d
 
 文書機能は既定で無効です。API 環境ファイルに `TASKLINE_DOCUMENTS_ENABLED=true` を設定し、`docker compose --profile documents up --build -d` でワーカーを起動します。外部 DB はマイグレーション後に `docker compose -f compose.external.yaml --profile documents up --build -d` を使用します。API とワーカーには同じ DB、保存先設定、認証情報が必要です。ワーカーは API の準備後に文書インデックスのジョブを処理します。
 
+サービスを有効にした後、プロジェクト所有者または管理者がプロジェクトごとに文書機能を有効にします。旧バージョンから更新すると、文書や Wiki のデータがあるプロジェクトは従来の設定を維持します。空のプロジェクトは、以前有効にしていた場合も無効になります。
+
 `TASKLINE_DOCUMENT_STORAGE` の既定値は `s3` です。`TASKLINE_DOCUMENT_BUCKET`、`TASKLINE_DOCUMENT_REGION` と、S3 互換サーバーの場合は `TASKLINE_DOCUMENT_ENDPOINT` を設定します。保護された API 環境ファイルに `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、必要なら `AWS_SESSION_TOKEN` を指定するか、適切な AWS 認証プロバイダーを使用します。バケットとアクセス方針は別途用意してください。ファイルシステム保存は `TASKLINE_DOCUMENT_STORAGE=filesystem` を指定し、`TASKLINE_DOCUMENT_DIR` の既定値は `/var/lib/taskline/documents` です。Compose の API とワーカーは同じ名前付きボリュームをそのパスにマウントします。パス変更時はシェル環境または Compose の `.env` と API 環境ファイルの両方に設定します。既定のイメージ内パスはアプリユーザーが書き込めますが、変更先や既存ボリュームの権限は別途確認してください。文書オブジェクトと DB は一緒にバックアップします。`docker compose down -v` はファイルシステム文書を含むローカルボリュームを削除します。
 
 Taskline は現在の版を含む文書ごとの最新3バージョンを保持します。新しい版が受理されると、超過した版のメタデータ、ジョブ、抽出本文は削除され、原本オブジェクトはワーカーの削除キューに入ります。既存文書に3版を超える版がある場合もワーカーがバッチで整理します。削除された版のリンクと引用は利用できません。文書のアーカイブ保持期間は別の設定です。ストレージ提供元のバージョニング、ライフサイクル規則、オブジェクトロック、複製、バックアップに追加のコピーが残る場合があるため、保持と削除の方針を別途設定・確認してください。バックアップの復元により、稼働中のアプリケーションで整理済みの版が戻る場合もあります。

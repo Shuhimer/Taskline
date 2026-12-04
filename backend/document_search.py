@@ -84,11 +84,19 @@ def extract_bounded(filename, data):
 
 def finish_job(job, passages=None, retry=False, error_code="invalid_document"):
     with connect() as db:
+        # Serialize publication with changes to the project's processing setting.
+        project = db.execute('SELECT documents_enabled FROM projects WHERE id=%s FOR UPDATE',
+                             (job['project_id'],)).fetchone()
         current = db.execute("""SELECT j.version_id, d.current_version_id, d.archived_at FROM document_jobs j
             JOIN document_versions v ON v.id=j.version_id JOIN project_documents d ON d.id=v.document_id
             WHERE j.version_id=%s AND j.status='processing' AND j.claim_token=%s AND j.lease_until>now()
             FOR UPDATE OF j, d""", (job['version_id'], job['claim_token'])).fetchone()
         if not current:
+            return False
+        if not project or not project['documents_enabled'] or os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() != 'true':
+            db.execute("""UPDATE document_jobs SET status='pending', attempt=GREATEST(attempt-1,0),
+                       claim_token=NULL, lease_until=NULL, error=NULL, updated_at=now() WHERE version_id=%s""",
+                       (job['version_id'],))
             return False
         if current['archived_at'] is not None or current['current_version_id'] != job['version_id']:
             passages = None

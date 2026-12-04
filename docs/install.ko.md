@@ -114,6 +114,8 @@ docker compose -f compose.external.yaml up --build -d
 
 문서 기능은 기본적으로 꺼져 있습니다. API 환경 파일에 `TASKLINE_DOCUMENTS_ENABLED=true`를 설정하고 `docker compose --profile documents up --build -d`로 선택적 워커를 시작하세요. 외부 DB는 마이그레이션 후 `docker compose -f compose.external.yaml --profile documents up --build -d`를 사용합니다. API와 워커는 동일한 DB, 저장소 설정과 자격 증명이 필요합니다. 워커는 API가 준비된 뒤 문서 인덱싱 작업을 처리합니다.
 
+서버에서 문서 서비스를 켠 뒤 프로젝트 소유자 또는 관리자가 프로젝트별로 문서 기능을 활성화해야 합니다. 이전 버전에서 업그레이드하면 문서나 위키 자료가 있는 프로젝트는 기존 설정을 유지합니다. 자료가 없는 프로젝트는 이전에 켰더라도 비활성화되므로 사용할 프로젝트에서 다시 켜세요.
+
 `TASKLINE_DOCUMENT_STORAGE` 기본값은 `s3`입니다. `TASKLINE_DOCUMENT_BUCKET`, `TASKLINE_DOCUMENT_REGION`과 S3 호환 서버의 `TASKLINE_DOCUMENT_ENDPOINT`를 지정하고, 보호된 API 환경 파일에 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, 필요한 경우 `AWS_SESSION_TOKEN`을 설정하거나 적절한 AWS 자격 증명 공급자를 사용하세요. 버킷과 접근 정책은 별도로 준비합니다. 파일시스템 저장은 `TASKLINE_DOCUMENT_STORAGE=filesystem`, `TASKLINE_DOCUMENT_DIR` 기본 경로는 `/var/lib/taskline/documents`입니다. Compose의 API와 워커가 같은 명명 볼륨을 이 경로에 마운트합니다. 경로를 변경하면 Compose의 셸 환경 또는 `.env`와 API 환경 파일에 모두 지정하세요. 기본 이미지 경로는 앱 사용자가 쓸 수 있지만, 변경한 경로나 기존 볼륨의 쓰기 권한은 직접 확인해야 합니다. 문서 객체와 DB를 함께 백업하세요. `docker compose down -v`는 파일시스템 문서를 포함한 로컬 볼륨을 삭제합니다.
 
 Taskline은 현재 버전을 포함해 문서별 최신 3개 버전을 보존합니다. 새 버전이 승인되면 초과 버전의 메타데이터, 작업 및 추출 본문을 삭제하고 원본 객체는 워커 삭제 대기열에 넣습니다. 기존 문서에 3개를 넘는 버전이 있으면 워커가 배치로 정리합니다. 삭제된 버전의 링크와 인용은 사용할 수 없습니다. 문서 보관 기간은 별도 설정입니다. 저장소 공급자의 버전 관리, 수명 주기 규칙, 객체 잠금, 복제 및 백업에는 추가 사본이 남을 수 있으므로 보존과 삭제 정책을 별도로 설정하고 확인하세요. 백업을 복원하면 실행 중인 애플리케이션에서 정리한 버전이 다시 나타날 수도 있습니다.

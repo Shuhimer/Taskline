@@ -44,6 +44,51 @@ class EmbeddingTest(unittest.TestCase):
             self.assertEqual(semantic.search_vector(1, "private", 3, None, role="developer"), [])
             semantic.embed_passages(1, [{"ordinal": 0, "content": "private"}], None)
 
+    def test_disable_after_first_batch_prevents_further_egress_and_publication(self):
+        config = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true',
+                  'TASKLINE_DOCUMENT_EMBEDDINGS_MODEL': 'test', 'TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS': '2'}
+        db = Mock()
+        context = Mock()
+        context.__enter__ = Mock(return_value=db)
+        context.__exit__ = Mock(return_value=False)
+        passages = [{'ordinal': i, 'content': 'private'} for i in range(17)]
+        def provider(texts, model, dimensions):
+            os.environ['TASKLINE_DOCUMENTS_ENABLED'] = 'false'
+            return ['[1,0]'] * len(texts)
+        with patch.dict(os.environ, config), patch.object(semantic, '_installed', return_value=True), \
+             patch.object(semantic, '_current', return_value=True), patch.object(semantic, '_vectors', side_effect=provider) as vectors:
+            semantic.embed_passages(1, passages, lambda: context)
+            self.assertEqual(vectors.call_count, 1)
+            db.cursor.assert_not_called()
+
+    def test_project_disabled_between_batches_prevents_second_call(self):
+        config = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true',
+                  'TASKLINE_DOCUMENT_EMBEDDINGS_MODEL': 'test', 'TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS': '2'}
+        db = Mock()
+        context = Mock()
+        context.__enter__ = Mock(return_value=db)
+        context.__exit__ = Mock(return_value=False)
+        passages = [{'ordinal': i, 'content': 'private'} for i in range(17)]
+        with patch.dict(os.environ, config), patch.object(semantic, '_installed', return_value=True), \
+             patch.object(semantic, '_current', side_effect=[True, True, False]), \
+             patch.object(semantic, '_vectors', return_value=['[1,0]'] * 16) as vectors:
+            semantic.embed_passages(1, passages, lambda: context)
+            self.assertEqual(vectors.call_count, 1)
+            db.cursor.assert_not_called()
+
+    def test_disabled_project_does_not_send_search_query(self):
+        config = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true',
+                  'TASKLINE_DOCUMENT_EMBEDDINGS_MODEL': 'test', 'TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS': '2'}
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = None
+        context = Mock()
+        context.__enter__ = Mock(return_value=db)
+        context.__exit__ = Mock(return_value=False)
+        with patch.dict(os.environ, config), patch.object(semantic, '_installed', return_value=True), \
+             patch.object(semantic, '_vectors') as vectors:
+            self.assertEqual(semantic.search_vector(1, 'private', 3, lambda: context, role='developer'), [])
+            vectors.assert_not_called()
+
 
 @unittest.skipUnless(os.getenv("TASKLINE_TEST_VECTOR_DATABASE_URL"), "requires disposable PostgreSQL with pgvector")
 class VectorQueryTest(unittest.TestCase):
@@ -65,7 +110,7 @@ class VectorQueryTest(unittest.TestCase):
             project_ids = []
             records = []
             for i in range(2):
-                pid = db.execute("INSERT INTO projects(name) VALUES('Private') RETURNING id").fetchone()["id"]
+                pid = db.execute("INSERT INTO projects(name,documents_enabled) VALUES('Private',true) RETURNING id").fetchone()["id"]
                 project_ids.append(pid)
                 doc = db.execute("INSERT INTO project_documents(project_id,title,created_by) VALUES(%s,'Spec',%s) RETURNING id",
                                  (pid, uid)).fetchone()["id"]

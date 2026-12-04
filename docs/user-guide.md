@@ -206,7 +206,9 @@ In edit mode, toggle **Schedule members** below the table. This setting is share
 
 ## Project documents
 
-When the server operator enables documents and a project administrator enables them in **Project settings → Features**, eligible users can open **Documents**. Upload a file with an optional title, then select it to download versions, upload a new version, read extracted text, or link it to a task. A document must finish processing before its content can be searched; retry a failed version from its details. Project administrators can rename or archive documents.
+New projects start with documents turned off. In **Project settings → Features**, select **Enable project documents** and save to show the document library and wiki. Turning it off hides both and blocks access through project links and APIs. Turning it back on restores access to retained content under its existing permissions. If the checkbox is unavailable, ask the server operator to configure document storage and enable the document service.
+
+Upload a file with an optional title, then select it to download versions, upload a new version, read extracted text, or link it to a task. A document must finish processing before its content can be searched; retry a failed version from its details. Project administrators can rename or archive documents.
 
 Each document has an access level, set by its author or an effective project administrator: **Everyone with project access** allows people who can access the project to see it, **Project members** limits it to project developers and administrators, and **Project administrators** limits it to project administrators. The default is Developer. These levels do not grant access to a private project: users must first be authorized for that project. Public-intake guests can access only the current version of an Everyone document. Everyone remains the document's level when a new version is uploaded; archiving hides it.
 

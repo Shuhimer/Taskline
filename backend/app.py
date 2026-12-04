@@ -1863,17 +1863,27 @@ def team_availability(project_id: TaskId, day: date, user: User):
                 WHERE m.project_id=%s ORDER BY u.name,u.id""",(100 if day.weekday()<5 else 0,day,project_id)).fetchall()
 
 
-class RosterFeature(BaseModel):
-    roster_enabled: bool
+class ProjectFeatures(BaseModel):
+    model_config = {'extra': 'forbid'}
+    roster_enabled: bool | None = None
     documents_enabled: bool | None = None
+
+    @model_validator(mode='after')
+    def valid_features(self):
+        if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError('Provide at least one non-null project feature.')
+        return self
 
 
 @app.put("/api/projects/{project_id}/features", status_code=204)
-def set_project_features(project_id: TaskId, data: RosterFeature, user: User):
+def set_project_features(project_id: TaskId, data: ProjectFeatures, user: User):
     with connect() as db:
         require_manager(db, project_id, user)
-        db.execute("UPDATE projects SET roster_enabled=%s, documents_enabled=COALESCE(%s,documents_enabled) WHERE id=%s",
-                   (data.roster_enabled, data.documents_enabled, project_id))
+        if data.documents_enabled is True and not document_storage.enabled():
+            raise HTTPException(409, 'Documents are disabled on this server.')
+        db.execute("""UPDATE projects SET roster_enabled=COALESCE(%s,roster_enabled),
+            documents_enabled=COALESCE(%s,documents_enabled) WHERE id=%s""",
+            (data.roster_enabled, data.documents_enabled, project_id))
 
 
 def roster_project(db, project_id, user):

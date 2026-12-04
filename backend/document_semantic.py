@@ -61,9 +61,10 @@ def _installed(db):
     return db.execute("SELECT to_regclass('document_embeddings') IS NOT NULL AS installed").fetchone()["installed"]
 
 
-def _current(db, version_id):
+def _current(db, version_id, *, lock=False):
     return db.execute("""SELECT d.id FROM project_documents d JOIN projects p ON p.id=d.project_id
-                         WHERE current_version_id=%s AND archived_at IS NULL AND p.documents_enabled""",
+                         WHERE current_version_id=%s AND archived_at IS NULL AND p.documents_enabled""" +
+                      (' FOR SHARE OF p, d' if lock else ''),
                       (version_id,)).fetchone() is not None
 
 
@@ -80,11 +81,14 @@ def embed_passages(version_id, passages, connect):
     # Publish vectors only after every batch succeeded, leaving the prior index usable on error.
     records = []
     for start in range(0, len(passages), 16):
+        with connect() as db:
+            if _configuration() != config or not _current(db, version_id):
+                return
         batch = passages[start:start + 16]
         vectors = _vectors([p["content"] for p in batch], model, dimensions)
         records.extend((version_id, p["ordinal"], model, dimensions, vec) for p, vec in zip(batch, vectors))
     with connect() as db:
-        if _current(db, version_id):
+        if _configuration() == config and _current(db, version_id, lock=True):
             with db.cursor() as cursor:
                 cursor.executemany("""INSERT INTO document_embeddings(version_id,ordinal,model,dimensions,embedding)
                                       VALUES(%s,%s,%s,%s,%s::vector)
@@ -100,7 +104,8 @@ def search_vector(project_id, query, limit, connect, *, role, task_id=None):
             return []
         model, dimensions = config
         with connect() as db:
-            if not _installed(db):
+            if (not _installed(db) or _configuration() != config or not db.execute(
+                    'SELECT 1 FROM projects WHERE id=%s AND documents_enabled', (project_id,)).fetchone()):
                 return []
         vector, = _vectors([query], model, dimensions)
         if __package__:

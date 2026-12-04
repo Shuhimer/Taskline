@@ -376,3 +376,7 @@ JAPANESE.update({
 })
 KOREAN['Project member access is required.'] = '프로젝트 멤버 권한이 필요합니다.'
 JAPANESE['Project member access is required.'] = 'プロジェクトメンバー権限が必要です。'
+KOREAN['Provide at least one non-null project feature.'] = '변경할 프로젝트 기능을 하나 이상 입력하세요.'
+JAPANESE['Provide at least one non-null project feature.'] = '変更するプロジェクト機能を1つ以上指定してください。'
+KOREAN['Documents are disabled on this server.'] = '이 서버에서 문서 기능이 비활성화되어 있습니다.'
+JAPANESE['Documents are disabled on this server.'] = 'このサーバーではドキュメント機能が無効です。'

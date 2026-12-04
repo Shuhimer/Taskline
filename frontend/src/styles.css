@@ -726,6 +726,8 @@ dialog:has(.project-settings) .dialog-heading, .settings-navigation {flex-shrink
 .roster-tools button[aria-pressed=true] {background:#26364f;color:white}
 .roster-feature .settings-form label {display:flex;gap:.5rem;align-items:center}
 .roster-feature input {width:auto}
+.roster-feature .feature-setting { display: grid; gap: .25rem; padding: .8rem; border: 1px solid var(--border); border-radius: .55rem; }
+.roster-feature .feature-setting small { color: var(--muted); line-height: 1.5; margin-left: 1.5rem; }
 .roster-scroll {overflow-x:auto}
 table.roster-grid {width:100%;min-width:57rem;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
 .roster-grid :is(th,td) {text-align:center;padding:.45rem 0;border-top:1px solid var(--border);border-bottom:0;border-right:1px solid #e4e9ef;font-size:.75rem}

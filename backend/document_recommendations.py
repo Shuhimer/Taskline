@@ -45,7 +45,7 @@ def process_one():
     if not enabled():
         return False
     with connect() as db:
-        job = db.execute("""SELECT d.id, v.id AS version_id FROM project_documents d
+        job = db.execute("""SELECT d.id, d.project_id, v.id AS version_id FROM project_documents d
             JOIN projects p ON p.id=d.project_id JOIN document_versions v ON v.id=d.current_version_id
             JOIN document_jobs j ON j.version_id=v.id
             WHERE p.documents_enabled AND d.archived_at IS NULL AND j.status='ready'
@@ -63,6 +63,10 @@ def process_one():
             (job["version_id"],)).fetchall()
     if not passages:
         return True
+    with connect() as db:
+        active = db.execute('SELECT 1 FROM projects WHERE id=%s AND documents_enabled', (job['project_id'],)).fetchone()
+        if not enabled() or not active:
+            return True
     try:
         level = classify(passages)
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError):
@@ -70,6 +74,9 @@ def process_one():
         return True
     if enabled():
         with connect() as db:
+            active = db.execute('SELECT 1 FROM projects WHERE id=%s AND documents_enabled FOR SHARE', (job['project_id'],)).fetchone()
+            if not enabled() or not active:
+                return True
             db.execute("""UPDATE project_documents d SET recommended_access_level=%s
                 FROM projects p,document_versions v WHERE d.project_id=p.id AND p.documents_enabled
                   AND d.id=%s AND d.current_version_id=v.id AND v.id=%s AND d.archived_at IS NULL

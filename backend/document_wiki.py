@@ -287,6 +287,10 @@ def process_one():
         for row in passages:
             row['content'] = row['content'][:4000]
         dependencies = [{k: row[k] for k in ('document_id', 'version_id', 'revision', 'ordinal', 'page')} for row in passages]
+        with main.connect() as db:
+            active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
+            if not enabled() or not active or not active['documents_enabled']:
+                raise ValueError('Document generation disabled')
         body, citations = _generate(passages)
         with main.connect() as db:
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s FOR SHARE', (job['project_id'],)).fetchone()

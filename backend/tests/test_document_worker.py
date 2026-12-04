@@ -51,6 +51,25 @@ class DocumentWorkerTest(unittest.TestCase):
             text = db.execute('SELECT content FROM document_passages WHERE version_id=%s', (self.version,)).fetchone()['content']
         self.assertEqual(text, 'fresh')
 
+    def test_disabling_during_extraction_defers_publication_and_preserves_retry(self):
+        for setting in ('project', 'global'):
+            with self.subTest(setting=setting):
+                job = document_search.claim_job()
+                if setting == 'project':
+                    with app.connect() as db:
+                        db.execute('UPDATE projects SET documents_enabled=false WHERE id=%s', (self.pid,))
+                else:
+                    os.environ['TASKLINE_DOCUMENTS_ENABLED'] = 'false'
+                self.assertFalse(document_search.finish_job(job, [{'ordinal': 0, 'page': None, 'content': 'private'}]))
+                with app.connect() as db:
+                    row = db.execute('SELECT status,attempt FROM document_jobs WHERE version_id=%s', (self.version,)).fetchone()
+                    self.assertEqual((row['status'], row['attempt']), ('pending', 0))
+                    self.assertEqual(db.execute('SELECT count(*) AS n FROM document_passages').fetchone()['n'], 0)
+                    db.execute('UPDATE projects SET documents_enabled=true WHERE id=%s', (self.pid,))
+                os.environ['TASKLINE_DOCUMENTS_ENABLED'] = 'true'
+        job = document_search.claim_job()
+        self.assertTrue(document_search.finish_job(job, [{'ordinal': 0, 'page': None, 'content': 'ready'}]))
+
     def test_transient_failure_retries_bounded_and_disabled_project_not_claimed(self):
         with app.connect() as db:
             db.execute('UPDATE projects SET documents_enabled=false WHERE id=%s', (self.pid,))

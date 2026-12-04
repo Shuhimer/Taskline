@@ -25,8 +25,8 @@ class DocumentTest(unittest.TestCase):
             self.uid=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','owner@example.test','x') RETURNING id").fetchone()['id']
             self.dev=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Developer','dev@example.test','x') RETURNING id").fetchone()['id']
             self.guest=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Guest','guest@example.test','x') RETURNING id").fetchone()['id']
-            self.project=db.execute("INSERT INTO projects(name,owner_id,public_intake) VALUES('Project',%s,true) RETURNING id",(self.uid,)).fetchone()['id']
-            self.other=db.execute("INSERT INTO projects(name,owner_id) VALUES('Other',%s) RETURNING id",(self.uid,)).fetchone()['id']
+            self.project=db.execute("INSERT INTO projects(name,owner_id,public_intake,documents_enabled) VALUES('Project',%s,true,true) RETURNING id",(self.uid,)).fetchone()['id']
+            self.other=db.execute("INSERT INTO projects(name,owner_id,documents_enabled) VALUES('Other',%s,true) RETURNING id",(self.uid,)).fetchone()['id']
             db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'admin'),(%s,%s,'developer'),(%s,%s,'admin')",(self.project,self.uid,self.project,self.dev,self.other,self.uid))
         self.task=app.create_task(self.project,app.TaskInput(title='Task'),{'id':self.uid,'is_admin':False})['id']
         self.actor={'id':self.dev,'is_admin':False}

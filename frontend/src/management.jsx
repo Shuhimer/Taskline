@@ -191,7 +191,7 @@ function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
   </dialog>
 }
 
-export function MemberSettings({ close, closeGuardRef, tags, user, path, project, members, refresh }) {
+export function MemberSettings({ close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -266,7 +266,13 @@ export function MemberSettings({ close, closeGuardRef, tags, user, path, project
     if (!featureDirty || saving) return false
     setSaving(true)
     try {
-      await request('/features', 'PUT', {roster_enabled: roster, ...(project.documents_available ? {documents_enabled: documents} : {})})
+      const changes = {}
+      if (roster !== !!project.roster_enabled) changes.roster_enabled = roster
+      if (project.documents_available && documents !== !!project.documents_enabled) {
+        if (!documents && !await confirmDisableDocuments()) return false
+        changes.documents_enabled = documents
+      }
+      await request('/features', 'PUT', changes)
       setRoster(null)
       setDocuments(null)
       setNotice({text:tr('Feature settings saved.', '기능 설정을 저장했습니다.', '機能設定を保存しました。')})
@@ -329,9 +335,16 @@ export function MemberSettings({ close, closeGuardRef, tags, user, path, project
     <section hidden={section !== 'features'} className="roster-feature">
       <h3>{tr("Project features")}</h3>
       <form className="form settings-form" onSubmit={saveFeatures}>
-        <label><input type="checkbox" name="roster" checked={roster} disabled={saving} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
-        {project.documents_available && <label><input type="checkbox" name="documents" checked={documents} disabled={saving} onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>}
-        <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
+        <div className="feature-setting">
+          <label><input type="checkbox" name="roster" checked={roster} disabled={saving} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
+          <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
+        </div>
+        <div className="feature-setting">
+          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
+          <small id="documents-feature-help">{project.documents_available === false
+            ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
+            : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
+        </div>
         <button className="button secondary" disabled={!featureDirty || saving}>{tr("Save feature settings")}</button>
       </form>
     </section>

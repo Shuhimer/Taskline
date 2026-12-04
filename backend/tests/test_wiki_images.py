@@ -34,7 +34,7 @@ class WikiImagesTest(unittest.TestCase):
             self.author=db.execute("INSERT INTO users(name,email) VALUES('Author','author@example.test') RETURNING id").fetchone()['id']
             self.member=db.execute("INSERT INTO users(name,email) VALUES('Member','member@example.test') RETURNING id").fetchone()['id']
             self.guest=db.execute("INSERT INTO users(name,email) VALUES('Guest','guest@example.test') RETURNING id").fetchone()['id']
-            self.project=db.execute("INSERT INTO projects(name,owner_id,public_intake) VALUES('P',%s,true) RETURNING id",(self.admin,)).fetchone()['id']
+            self.project=db.execute("INSERT INTO projects(name,owner_id,public_intake,documents_enabled) VALUES('P',%s,true,true) RETURNING id",(self.admin,)).fetchone()['id']
             db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'admin'),(%s,%s,'developer'),(%s,%s,'developer')",(self.project,self.admin,self.project,self.author,self.project,self.member))
         self.actor={'id':self.author,'is_admin':False}
         app.app.dependency_overrides[app.current_user]=lambda:self.actor
