@@ -78,6 +78,12 @@ function Proposal({ action, changed, record, openToken, logout }) {
   </div>
 }
 
+function citationHref(source) {
+  if (source.kind === 'wiki') return '/projects/' + source.project_id + '?wiki=1&wiki_revision=' + source.revision
+  const query = new URLSearchParams({document: String(source.document_id), revision: String(source.revision), passage: String(source.ordinal)})
+  return '/projects/' + source.project_id + '?' + query.toString()
+}
+
 export function Assistant({ project, applyScreenAction, sessionSignal, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
   const [config, setConfig] = useState(null)
   const [message, setMessage] = useState('')
@@ -106,13 +112,14 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
     setHistoryReady(false)
     setHistoryError('')
     Promise.resolve(pendingConversations.get(historyPath)).then(() => api(historyPath, { signal: sessionSignal })).then(rows => {
-      if (live) { setTurns(rows.map(({ role, content }) => ({ role, content }))); setHistoryReady(true) }
+      if (live) { setTurns(rows.map(({ role, content, sources }) => ({ role, content, sources: sources || [] }))); setHistoryReady(true) }
     }).catch(failure => { if (live) setHistoryError(failure.message) })
     return () => { live = false }
   }, [historyPath, historyAttempt, sessionSignal])
 
-  function saveTurn(role, content) {
-    const request = saveQueue.current.then(() => api(historyPath, { method: 'POST', signal: sessionSignal, body: { role, content: content.slice(0, 30000) } }))
+  function saveTurn(role, content, sources = []) {
+    const references = sources.map(source => source.kind === 'wiki' ? ({kind: 'wiki', project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal}))
+    const request = saveQueue.current.then(() => api(historyPath, { method: 'POST', signal: sessionSignal, body: { role, content: content.slice(0, 30000), sources: references } }))
     saveQueue.current = request.catch(() => {})
     return request
   }
@@ -135,6 +142,7 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
     setMessage('')
     const history = turns.slice(-12).map(turn => ({
       role: turn.role, content: [turn.content, turn.question?.options?.join(' / '), turn.result].filter(Boolean).join('\n').slice(0, 6000),
+      sources: (turn.sources || []).map(source => source.kind === 'wiki' ? ({kind: 'wiki', project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal})),
     }))
     try {
       await saveTurn('user', question)
@@ -147,11 +155,11 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
       }
       const result = (answer.receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
       setTurns(prev => [...prev, { role: 'assistant', content: answer.message, question: answer.question,
-        proposals: answer.proposals, tools: answer.tools, result }])
+        proposals: answer.proposals, tools: answer.tools, sources: answer.sources || [], result }])
       if (answer.receipts?.length) changed()
       const proposalSummary = (answer.proposals || []).map(action => labels[action.name] || action.name).join(', ')
       const plain = [answer.message, answer.question?.options?.join(' / '), proposalSummary && tr('Proposed actions: ', '변경 제안: ', '変更提案: ') + proposalSummary, result].filter(Boolean).join('\n')
-      try { await saveTurn('assistant', plain) }
+      try { await saveTurn('assistant', plain, answer.sources || []) }
       catch (failure) { setError(tr('Could not save conversation history: ', '대화 기록을 저장하지 못했습니다: ', '会話履歴を保存できませんでした: ') + failure.message) }
     } catch (failure) {
       setError(failure.message)
@@ -182,7 +190,14 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
         <strong>{turn.role === 'user' ? tr("Me") : tr("AI agent")}</strong>
-        {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
+        {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,
+          a: ({href, children}) => {
+            const allowed = (turn.sources || []).some(source => citationHref(source) === href)
+            return (href?.includes('document=') || href?.includes('wiki=')) && !allowed ? <span>{children}</span> : <a href={href}>{children}</a>
+          }}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
+        {!!turn.sources?.length && <div className="agent-sources"><strong>{tr('Sources consulted', '참고 문서', '参照した文書')}</strong><ol>
+          {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}</a></li>)}
+        </ol></div>}
         {!!turn.tools?.length && <details><summary>{tr("Tools used")} {turn.tools.length}{tr("","건","件")}</summary>
           <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? tr("Succeeded") : tr("Failed: ") + tool.status}</li>)}</ul></details>}
         {turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}

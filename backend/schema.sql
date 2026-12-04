@@ -235,6 +235,7 @@ CREATE OR REPLACE TRIGGER audit_comments AFTER INSERT OR UPDATE ON task_comments
 CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT OR UPDATE ON task_attachments FOR EACH ROW EXECUTE FUNCTION taskline_audit_aux('attachment');
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;
 
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS documents_enabled boolean NOT NULL DEFAULT true;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS roster_managed boolean;
@@ -273,3 +274,148 @@ RETURNS void LANGUAGE sql AS $$
       AND t.due_date IS DISTINCT FROM d.due_date;
 $$;
 SELECT taskline_refresh_due_dates();
+
+-- Immutable file revisions and project-scoped task associations.
+CREATE TABLE IF NOT EXISTS project_documents (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title text NOT NULL, description text NOT NULL DEFAULT '',
+    current_version_id bigint,
+    created_by bigint NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    archived_at timestamptz,
+    UNIQUE(project_id,id)
+);
+CREATE TABLE IF NOT EXISTS document_versions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_id bigint NOT NULL REFERENCES project_documents(id) ON DELETE CASCADE,
+    revision integer NOT NULL CHECK (revision > 0),
+    storage_key text NOT NULL UNIQUE,
+    filename text NOT NULL, content_type text NOT NULL,
+    size_bytes bigint NOT NULL CHECK(size_bytes > 0), sha256 text NOT NULL,
+    created_by bigint NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE(document_id,id), UNIQUE(document_id,revision)
+);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='project_documents'::regclass AND conname='document_current_version_fk') THEN
+        ALTER TABLE project_documents ADD CONSTRAINT document_current_version_fk
+            FOREIGN KEY(id,current_version_id) REFERENCES document_versions(document_id,id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS project_documents_project ON project_documents(project_id,id DESC) WHERE archived_at IS NULL;
+CREATE TABLE IF NOT EXISTS document_task_links (
+    project_id bigint NOT NULL, document_id bigint NOT NULL, task_id bigint NOT NULL,
+    created_by bigint NOT NULL REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(document_id,task_id),
+    FOREIGN KEY(project_id,document_id) REFERENCES project_documents(project_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(project_id,task_id) REFERENCES tasks(project_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS document_task_links_task ON document_task_links(project_id,task_id);
+CREATE TABLE IF NOT EXISTS document_upload_intents (
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id bigint NOT NULL REFERENCES users(id), request_key text NOT NULL,
+    fingerprint text NOT NULL, state text NOT NULL CHECK(state IN ('pending','failed','complete')),
+    claim_token text, lease_until timestamptz, storage_key text NOT NULL,
+    document_id bigint REFERENCES project_documents(id), version_id bigint REFERENCES document_versions(id),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(project_id,user_id,request_key)
+);
+
+-- Source references for authorization-aware assistant conversation history.
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Reviewed, project-wide summaries. Generated suggestions never overwrite edited text.
+CREATE TABLE IF NOT EXISTS project_wiki (
+    project_id bigint PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    title text NOT NULL DEFAULT 'Project overview',
+    body text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published')),
+    citations jsonb NOT NULL DEFAULT '[]'::jsonb,
+    suggestion text,
+    suggestion_citations jsonb NOT NULL DEFAULT '[]'::jsonb,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS project_wiki_jobs (
+    project_id bigint PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    generation bigint NOT NULL DEFAULT 1,
+    status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','done','failed')),
+    locked_at timestamptz,
+    error text,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_title text,
+    ADD COLUMN IF NOT EXISTS published_body text,
+    ADD COLUMN IF NOT EXISTS published_citations jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS published_at timestamptz,
+    ADD COLUMN IF NOT EXISTS edit_version bigint NOT NULL DEFAULT 0;
+ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS claim_token text;
+ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS suggestion_version bigint NOT NULL DEFAULT 0;
+ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_revision bigint NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS wiki_revisions (
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    revision bigint NOT NULL CHECK (revision > 0),
+    title text NOT NULL,
+    body text NOT NULL,
+    citations jsonb NOT NULL,
+    published_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(project_id, revision)
+);
+-- Preserve the current publication for deployments upgrading from the first wiki release.
+INSERT INTO wiki_revisions(project_id,revision,title,body,citations,published_at)
+    SELECT project_id,published_revision,published_title,published_body,published_citations,published_at
+    FROM project_wiki WHERE status='published' AND published_revision > 0
+        AND published_title IS NOT NULL AND published_body IS NOT NULL AND published_at IS NOT NULL
+    ON CONFLICT(project_id,revision) DO NOTHING;
+CREATE TABLE IF NOT EXISTS document_jobs (
+  version_id bigint PRIMARY KEY REFERENCES document_versions(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','ready','failed')),
+  attempt integer NOT NULL DEFAULT 0,
+  claim_token text,
+  lease_until timestamptz,
+  error text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS document_jobs_claimable ON document_jobs(status, lease_until);
+CREATE TABLE IF NOT EXISTS document_passages (
+  version_id bigint NOT NULL REFERENCES document_versions(id) ON DELETE CASCADE,
+  ordinal integer NOT NULL CHECK (ordinal >= 0),
+  page integer CHECK (page > 0),
+  content text NOT NULL,
+  PRIMARY KEY (version_id, ordinal)
+);
+CREATE INDEX IF NOT EXISTS document_passages_search ON document_passages USING gin (to_tsvector('simple', content));
+
+-- Objects are deleted asynchronously after their metadata transaction commits.
+CREATE TABLE IF NOT EXISTS document_object_cleanup (
+    storage_key text PRIMARY KEY,
+    available_at timestamptz NOT NULL DEFAULT now(),
+    claim_token text, lease_until timestamptz,
+    attempts integer NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- A sharing decision is scoped to exactly one reviewed file version.
+ALTER TABLE project_documents ADD COLUMN IF NOT EXISTS shared_version_id bigint;
+
+-- Deleting a project or expiring an intent must not orphan private objects.
+CREATE OR REPLACE FUNCTION taskline_queue_document_objects() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_TABLE_NAME='project_documents' THEN
+        INSERT INTO document_object_cleanup(storage_key)
+            SELECT storage_key FROM document_versions WHERE document_id=OLD.id
+            ON CONFLICT(storage_key) DO NOTHING;
+    ELSIF OLD.state <> 'complete' THEN
+        INSERT INTO document_object_cleanup(storage_key,available_at)
+            VALUES(OLD.storage_key,now()+interval '1 hour') ON CONFLICT(storage_key) DO NOTHING;
+    END IF;
+    RETURN OLD;
+END $$;
+CREATE OR REPLACE TRIGGER queue_document_objects BEFORE DELETE ON project_documents
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_document_objects();
+CREATE OR REPLACE TRIGGER queue_document_intent_object BEFORE DELETE ON document_upload_intents
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_document_objects();
+
+-- Preserve stateless history for installations and accounts that never used document evidence.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS used_document_evidence boolean NOT NULL DEFAULT false;

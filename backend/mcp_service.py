@@ -1,5 +1,6 @@
 """Stateless, JSON-response Streamable HTTP tools backed by Taskline REST handlers."""
 import json
+import os
 
 import httpx
 from fastapi import Request
@@ -24,7 +25,7 @@ def rpc_error(request_id, code, message, status=200):
 
 
 def external_tools(app, user, catalog):
-    return {name: entry for name, entry in catalog(app, user, None, None).items()
+    return {name: entry for name, entry in catalog(app, user, None, None, document_mode=os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true").items()
             if (not entry[2].startswith("/api/auth/") or entry[2] == "/api/auth/me")
             and "/attachments" not in entry[2]}
 

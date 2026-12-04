@@ -109,3 +109,24 @@ docker compose -f compose.external.yaml up --build -d
 컨테이너 없이 실행할 때는 같은 DB 접속 설정으로 `.venv/bin/python backend/migrate.py`를 실행하고 API 프로세스에 `TASKLINE_AUTO_MIGRATE=false`를 설정하세요. 로컬 Compose와 직접 API 실행의 기본값은 기존처럼 `true`입니다. `.env`에 이 변수를 지정하면 외부 Compose의 기본값도 덮어씁니다.
 
 두 Compose 구성은 API 환경 변수를 선택적으로 `.env` 또는 `TASKLINE_ENV_FILE`로 지정한 파일에서 읽습니다. `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, 포트처럼 Compose가 치환하는 값은 셸 환경 또는 Compose의 `.env`에 지정해야 하며 `TASKLINE_ENV_FILE`만으로는 치환되지 않습니다. Compose에 명시된 환경 항목이 API 환경 파일보다 우선합니다.
+
+## 선택 기능: 프로젝트 문서
+
+문서 기능은 기본적으로 꺼져 있습니다. API 환경 파일에 `TASKLINE_DOCUMENTS_ENABLED=true`를 설정하고 `docker compose --profile documents up --build -d`로 선택적 워커를 시작하세요. 외부 DB는 마이그레이션 후 `docker compose -f compose.external.yaml --profile documents up --build -d`를 사용합니다. API와 워커는 동일한 DB, 저장소 설정과 자격 증명이 필요합니다. 워커는 API가 준비된 뒤 문서 인덱싱 작업을 처리합니다.
+
+`TASKLINE_DOCUMENT_STORAGE` 기본값은 `s3`입니다. `TASKLINE_DOCUMENT_BUCKET`, `TASKLINE_DOCUMENT_REGION`과 S3 호환 서버의 `TASKLINE_DOCUMENT_ENDPOINT`를 지정하고, 보호된 API 환경 파일에 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, 필요한 경우 `AWS_SESSION_TOKEN`을 설정하거나 적절한 AWS 자격 증명 공급자를 사용하세요. 버킷과 접근 정책은 별도로 준비합니다. 파일시스템 저장은 `TASKLINE_DOCUMENT_STORAGE=filesystem`, `TASKLINE_DOCUMENT_DIR` 기본 경로는 `/var/lib/taskline/documents`입니다. Compose의 API와 워커가 같은 명명 볼륨을 이 경로에 마운트합니다. 경로를 변경하면 Compose의 셸 환경 또는 `.env`와 API 환경 파일에 모두 지정하세요. 기본 이미지 경로는 앱 사용자가 쓸 수 있지만, 변경한 경로나 기존 볼륨의 쓰기 권한은 직접 확인해야 합니다. 문서 객체와 DB를 함께 백업하세요. `docker compose down -v`는 파일시스템 문서를 포함한 로컬 볼륨을 삭제합니다.
+
+`TASKLINE_DOCUMENT_MODEL_ENABLED=true`는 권한 있는 사용자의 문서 내용을 설정한 공통 LLM 및 설정된 임베딩 공급자에 전송할 수 있게 합니다. `TASKLINE_DOCUMENT_MCP_ENABLED=true`는 토큰 기반 외부 에이전트의 문서 도구를 별도로 켭니다. 둘 다 기본값은 `false`입니다.
+
+선택적인 의미 검색에는 `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL`과 `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`(모델 사용 시 필수, 1–16000)가 필요하며 `OPENAI_BASE_URL`과 `OPENAI_API_KEY`를 사용합니다. PostgreSQL에 pgvector가 설치되어 있어야 합니다. 앱 마이그레이션 후 DB와 모델 설정을 사용해 벡터 스키마를 초기화하고 재색인합니다.
+
+```sh
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py init
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
+```
+
+외부 PostgreSQL에는 `docker compose` 뒤에 `-f compose.external.yaml`을 추가하세요. 초기화에는 확장과 스키마 권한이 필요하며 관리형 DB에서 요구하면 확장을 미리 설치합니다. 임베딩할 문서 내용은 설정한 외부 공급자에게 전송됩니다.
+
+보관 처리된 문서는 기본 30일 동안 유지되며 `TASKLINE_DOCUMENT_RETENTION_DAYS`로 기간을 바꿀 수 있습니다(최소 1일). 워커가 기간이 지난 문서 기록과 객체의 삭제를 예약하고 재시도하므로 정리를 위해 워커를 계속 실행하세요. 저장소의 버전 관리와 백업 보존 정책은 별도로 적용됩니다.
+
+자동 위키 초안을 사용하려면 `TASKLINE_WIKI_ENABLED=true`, `TASKLINE_DOCUMENT_MODEL_ENABLED=true`, `OPENAI_MODEL`을 지정하고 워커를 실행하세요. 컨테이너 없이 실행할 때는 API와 동일한 가상 환경과 설정으로 저장소 루트에서 `python -m backend.document_search worker`를 실행합니다.

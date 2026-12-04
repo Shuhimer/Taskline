@@ -1,6 +1,8 @@
 # Project documents, retrieval and wiki
 
-**Status — proposed implementation plan.** The first release should let a member upload a release specification, link it to a task, then ask from the Kanban board, “What are the acceptance criteria for this task?” The answer should cite a specific version and page that the member can open. A newly uploaded revision must never silently redirect that citation to another page.
+**Implementation record.** Project documents, revision-pinned guest sharing, lexical retrieval, optional pgvector retrieval, citation-aware agent tools and a reviewed project wiki are implemented. The initial wiki combines four topics on one project page. The tables and routes below describe the design proposal. For deployed settings and request contracts use [Installation](../install.md) and the running service’s `/api/docs`.
+
+**Release goal.** The first release should let a member upload a release specification, link it to a task, then ask from the Kanban board, “What are the acceptance criteria for this task?” The answer should cite a specific version and page that the member can open. A newly uploaded revision must never silently redirect that citation to another page.
 
 ## Components and ownership
 

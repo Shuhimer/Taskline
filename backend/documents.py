@@ -1,0 +1,322 @@
+"""Project-scoped document metadata and immutable private file revisions."""
+import hashlib
+import json
+import logging
+import mimetypes
+import os
+import re
+import secrets
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+MAX_DOCUMENT = 10 * 1024 * 1024
+log = logging.getLogger(__name__)
+
+
+def require_document_access(db, project_id, user):
+    try:
+        from .app import get_project
+    except ImportError:
+        from app import get_project
+    project = get_project(db, project_id, user)
+    if not project.get('documents_enabled'):
+        raise HTTPException(404, 'Documents are not available in this project.')
+    return project
+
+
+def storage_module():
+    try:
+        from . import document_storage
+    except ImportError:
+        import document_storage
+    return document_storage
+
+
+class DocumentPatch(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError('Provide at least one document field.')
+        return self
+
+
+def document_row(db, project_id, document_id, *, lock=False):
+    row = db.execute('SELECT * FROM project_documents WHERE project_id=%s AND id=%s AND archived_at IS NULL' + (' FOR UPDATE' if lock else ''),
+                     (project_id, document_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Document not found.')
+    return row
+
+
+def document_info(db, project_id, document_id, *, include_versions=True):
+    row = document_row(db, project_id, document_id)
+    # Storage keys are never exposed to clients.
+    row['task_ids'] = [x['task_id'] for x in db.execute(
+        'SELECT task_id FROM document_task_links WHERE project_id=%s AND document_id=%s ORDER BY task_id', (project_id, document_id))]
+    versions = db.execute('''SELECT v.id,v.revision,v.filename,v.content_type,v.size_bytes,v.sha256,v.created_by,v.created_at,
+        coalesce(j.status,'pending') AS processing_status,j.error AS processing_error FROM document_versions v
+        LEFT JOIN document_jobs j ON j.version_id=v.id WHERE v.document_id=%s
+        AND (%s OR v.id=%s) ORDER BY v.revision DESC''', (document_id,include_versions,row['current_version_id'])).fetchall()
+    row['current_version'] = next((v for v in versions if v['id'] == row['current_version_id']), None)
+    row['processing_status'] = row['current_version']['processing_status'] if row['current_version'] else None
+    row['processing_error'] = row['current_version']['processing_error'] if row['current_version'] else None
+    if include_versions:
+        row['versions'] = versions
+    return row
+
+
+def upload_bytes(file):
+    filename = (file.filename or '').replace('\\', '/').split('/')[-1].strip()
+    if not filename or len(filename) > 255 or any(ord(c) < 32 or ord(c) == 127 for c in filename):
+        raise HTTPException(422, 'Invalid document filename.')
+    data = file.file.read(MAX_DOCUMENT + 1)
+    if not data or len(data) > MAX_DOCUMENT:
+        raise HTTPException(422, 'Documents must be between 1 byte and 10 MB.')
+    content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    return filename, content_type, data
+
+
+def upload_document(connect, project_id, user, file, request_key, *, document_id=None,
+                    expected_current_version=None, title=None, description='', task_id=None):
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', request_key):
+        raise HTTPException(422, 'Invalid document request key.')
+    # Authorize before consuming or storing the uploaded content.
+    with connect() as db:
+        require_document_access(db, project_id, user)
+        if document_id is not None:
+            document_row(db, project_id, document_id)
+        if task_id is not None and not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
+            raise HTTPException(404, 'Task not found.')
+    filename, content_type, data = upload_bytes(file)
+    if document_id is None:
+        title = (title or filename).strip()
+        description = description.strip()
+        if not title or len(title) > 120 or len(description) > 2000:
+            raise HTTPException(422, 'Please check the document details.')
+    digest = hashlib.sha256(data).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps([document_id,expected_current_version,title,description,task_id,filename,digest], ensure_ascii=False).encode()).hexdigest()
+    token = secrets.token_urlsafe(24)
+    key = 'documents/' + secrets.token_urlsafe(32)
+    # Reserve an idempotency intent; release the transaction before storage I/O.
+    with connect() as db:
+        require_document_access(db, project_id, user)
+        inserted = db.execute('''INSERT INTO document_upload_intents(project_id,user_id,request_key,fingerprint,state,claim_token,lease_until,storage_key)
+            VALUES(%s,%s,%s,%s,'pending',%s,now()+interval '10 minutes',%s) ON CONFLICT DO NOTHING''',
+            (project_id,user['id'],request_key,fingerprint,token,key)).rowcount
+        intent = db.execute('''SELECT *, lease_until>now() AS active FROM document_upload_intents
+            WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''', (project_id,user['id'],request_key)).fetchone()
+        if intent['fingerprint'] != fingerprint:
+            raise HTTPException(409, 'The document request key was already used for different content.')
+        if intent['state'] == 'complete':
+            return document_info(db, project_id, intent['document_id'])
+        if not inserted and intent['state'] == 'pending' and intent['active']:
+            raise HTTPException(409, 'This document upload is already in progress.')
+        if not inserted:
+            db.execute("""INSERT INTO document_object_cleanup(storage_key,available_at) VALUES(%s,now()+interval '1 hour')
+                ON CONFLICT(storage_key) DO NOTHING""", (intent['storage_key'],))
+            db.execute('''UPDATE document_upload_intents SET state='pending',claim_token=%s,lease_until=now()+interval '10 minutes',
+                storage_key=%s,updated_at=now() WHERE project_id=%s AND user_id=%s AND request_key=%s''',
+                (token,key,project_id,user['id'],request_key))
+    try:
+        storage_module().put(key, data)
+        with connect() as db:
+            require_document_access(db, project_id, user)
+            intent = db.execute('''SELECT * FROM document_upload_intents WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''',
+                                (project_id,user['id'],request_key)).fetchone()
+            if not intent or intent['state'] != 'pending' or intent['claim_token'] != token:
+                raise HTTPException(409, 'This document upload was superseded.')
+            if document_id is None:
+                document_id = db.execute('''INSERT INTO project_documents(project_id,title,description,created_by)
+                    VALUES(%s,%s,%s,%s) RETURNING id''', (project_id,title,description,user['id'])).fetchone()['id']
+                revision = 1
+                if task_id is not None:
+                    if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
+                        raise HTTPException(404, 'Task not found.')
+                    db.execute('INSERT INTO document_task_links(project_id,document_id,task_id,created_by) VALUES(%s,%s,%s,%s)',
+                               (project_id,document_id,task_id,user['id']))
+            else:
+                doc = document_row(db, project_id, document_id, lock=True)
+                if doc['current_version_id'] != expected_current_version:
+                    raise HTTPException(409, 'The document has changed. Refresh and try again.')
+                revision = db.execute('SELECT coalesce(max(revision),0)+1 AS revision FROM document_versions WHERE document_id=%s',
+                                      (document_id,)).fetchone()['revision']
+            version_id = db.execute('''INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id''',
+                (document_id,revision,key,filename,content_type,len(data),digest,user['id'])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s,updated_at=now() WHERE id=%s', (version_id,document_id))
+            db.execute('INSERT INTO document_jobs(version_id) VALUES(%s)', (version_id,))
+            db.execute('''UPDATE document_upload_intents SET state='complete',document_id=%s,version_id=%s,claim_token=NULL,lease_until=NULL,updated_at=now()
+                WHERE project_id=%s AND user_id=%s AND request_key=%s''', (document_id,version_id,project_id,user['id'],request_key))
+            return document_info(db, project_id, document_id)
+    except Exception:
+        # A commit may have succeeded even if its acknowledgement was lost. Only
+        # queue deletion after a fresh transaction proves this key was not accepted.
+        try:
+            with connect() as db:
+                intent = db.execute('''SELECT * FROM document_upload_intents
+                    WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''',
+                    (project_id,user['id'],request_key)).fetchone()
+                if intent and intent['state'] == 'complete' and intent['storage_key'] == key:
+                    return document_info(db,project_id,intent['document_id'])
+                db.execute("""INSERT INTO document_object_cleanup(storage_key,available_at)
+                    VALUES(%s,now()+interval '1 hour') ON CONFLICT(storage_key) DO NOTHING""", (key,))
+                db.execute('''UPDATE document_upload_intents SET state='failed',claim_token=NULL,lease_until=NULL,updated_at=now()
+                    WHERE project_id=%s AND user_id=%s AND request_key=%s AND claim_token=%s AND state='pending' ''',
+                    (project_id,user['id'],request_key,token))
+        except Exception:
+            # The still-pending intent is recovered when its lease expires.
+            log.exception('Failed to schedule uncommitted document cleanup')
+        raise
+
+
+def cleanup_document_storage():
+    """Queue expired intents and old archives, then retry one durable object deletion."""
+    try:
+        from .app import connect
+    except ImportError:
+        from app import connect
+    try:
+        retention = max(1, int(os.getenv('TASKLINE_DOCUMENT_RETENTION_DAYS', '30')))
+    except ValueError:
+        retention = 30
+    token = secrets.token_urlsafe(24)
+    with connect() as db:
+        expired = db.execute("""SELECT project_id,user_id,request_key,storage_key FROM document_upload_intents
+            WHERE state='pending' AND lease_until<now() ORDER BY lease_until FOR UPDATE SKIP LOCKED LIMIT 100""").fetchall()
+        for row in expired:
+            db.execute("""INSERT INTO document_object_cleanup(storage_key,available_at) VALUES(%s,now()+interval '1 hour')
+                ON CONFLICT(storage_key) DO NOTHING""", (row['storage_key'],))
+            db.execute("""UPDATE document_upload_intents SET state='failed',claim_token=NULL,lease_until=NULL,updated_at=now()
+                WHERE project_id=%s AND user_id=%s AND request_key=%s""", (row['project_id'],row['user_id'],row['request_key']))
+        db.execute("""DELETE FROM document_upload_intents WHERE state IN ('failed','complete')
+            AND updated_at < now()-interval '30 days'""")
+        archived = db.execute("""SELECT id FROM project_documents WHERE archived_at < now()-(%s * interval '1 day')
+            ORDER BY archived_at FOR UPDATE SKIP LOCKED LIMIT 20""", (retention,)).fetchall()
+        for doc in archived:
+            doc_id = doc['id']
+            db.execute("""INSERT INTO document_object_cleanup(storage_key)
+                SELECT storage_key FROM document_versions WHERE document_id=%s ON CONFLICT(storage_key) DO NOTHING""", (doc_id,))
+            db.execute('DELETE FROM document_upload_intents WHERE document_id=%s', (doc_id,))
+            db.execute('UPDATE project_documents SET current_version_id=NULL WHERE id=%s', (doc_id,))
+            db.execute('DELETE FROM project_documents WHERE id=%s', (doc_id,))
+        job = db.execute("""SELECT storage_key FROM document_object_cleanup
+            WHERE available_at<=now() AND (lease_until IS NULL OR lease_until<now())
+            ORDER BY available_at,storage_key FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
+        if job:
+            db.execute("""UPDATE document_object_cleanup SET claim_token=%s,lease_until=now()+interval '5 minutes',
+                attempts=attempts+1,updated_at=now() WHERE storage_key=%s""", (token,job['storage_key']))
+    if not job:
+        return False
+    try:
+        storage_module().delete(job['storage_key'])
+    except Exception:
+        log.exception('Document object cleanup failed')
+        with connect() as db:
+            db.execute("""UPDATE document_object_cleanup SET claim_token=NULL,lease_until=NULL,
+                available_at=now()+interval '5 minutes',updated_at=now() WHERE storage_key=%s AND claim_token=%s""", (job['storage_key'],token))
+        return False
+    with connect() as db:
+        db.execute('DELETE FROM document_object_cleanup WHERE storage_key=%s AND claim_token=%s', (job['storage_key'],token))
+    return True
+
+
+
+def install_documents(app, connect, User):
+    @app.get('/api/projects/{project_id}/documents')
+    def list_documents(project_id: int, user: User, task_id: Annotated[int | None, Query(gt=0)] = None, offset: Annotated[int, Query(ge=0)] = 0,
+                       limit: Annotated[int, Query(ge=1, le=100)] = 25):
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            rows = db.execute("""SELECT d.*, ARRAY(SELECT l.task_id FROM document_task_links l
+                    WHERE l.project_id=d.project_id AND l.document_id=d.id ORDER BY l.task_id) AS task_ids,
+                    to_jsonb(v) - 'storage_key' - 'document_id' ||
+                        jsonb_build_object('processing_status',coalesce(j.status,'pending'),'processing_error',j.error)
+                        AS current_version,
+                    coalesce(j.status,'pending') AS processing_status,j.error AS processing_error
+                FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
+                LEFT JOIN document_jobs j ON j.version_id=v.id
+                WHERE d.project_id=%s AND d.archived_at IS NULL AND (%s::bigint IS NULL OR EXISTS (
+                    SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
+                ORDER BY d.updated_at DESC,d.id DESC LIMIT %s OFFSET %s""",
+                (project_id, task_id, task_id, limit + 1, offset)).fetchall()
+            return {"documents": rows[:limit], "offset": offset, "limit": limit, "has_more": len(rows) > limit}
+
+    @app.get('/api/projects/{project_id}/documents/{document_id}')
+    def get_document(project_id: int, document_id: int, user: User):
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            return document_info(db,project_id,document_id)
+
+    @app.post('/api/projects/{project_id}/documents', status_code=201)
+    def create_document(project_id: int, user: User, file: Annotated[UploadFile, File()], request_key: Annotated[str, Form()],
+                        title: Annotated[str | None, Form()] = None, description: Annotated[str, Form()] = '',
+                        task_id: Annotated[int | None, Form(gt=0)] = None):
+        return upload_document(connect,project_id,user,file,request_key,title=title,description=description,task_id=task_id)
+
+    @app.post('/api/projects/{project_id}/documents/{document_id}/versions', status_code=201)
+    def create_document_version(project_id: int, document_id: int, user: User, file: Annotated[UploadFile, File()],
+                                request_key: Annotated[str, Form()], expected_current_version: Annotated[int, Form(gt=0)]):
+        return upload_document(connect,project_id,user,file,request_key,document_id=document_id,expected_current_version=expected_current_version)
+
+    @app.patch('/api/projects/{project_id}/documents/{document_id}')
+    def update_document(project_id: int, document_id: int, data: DocumentPatch, user: User):
+        with connect() as db:
+            project = require_document_access(db,project_id,user)
+            if project['role'] != 'admin':
+                raise HTTPException(403, 'Project administrator access is required.')
+            document_row(db,project_id,document_id,lock=True)
+            changes = data.model_dump(exclude_unset=True)
+            db.execute('UPDATE project_documents SET '+','.join(k+'=%s' for k in changes)+',updated_at=now() WHERE id=%s', (*changes.values(),document_id))
+            return document_info(db,project_id,document_id)
+
+    @app.delete('/api/projects/{project_id}/documents/{document_id}', status_code=204)
+    def archive_document(project_id: int, document_id: int, user: User):
+        with connect() as db:
+            project = require_document_access(db,project_id,user)
+            if project['role'] != 'admin':
+                raise HTTPException(403, 'Project administrator access is required.')
+            document_row(db,project_id,document_id,lock=True)
+            db.execute('UPDATE project_documents SET archived_at=now(),updated_at=now() WHERE id=%s', (document_id,))
+
+    @app.get('/api/projects/{project_id}/documents/{document_id}/versions/{version_id}/download')
+    def download_document(project_id: int, document_id: int, version_id: int, user: User):
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            document_row(db,project_id,document_id)
+            version = db.execute('SELECT filename,storage_key FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone()
+            if not version:
+                raise HTTPException(404, 'Document version not found.')
+        data = storage_module().get(version['storage_key'])
+        # Permissions and lifecycle may have changed while the object was fetched.
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            document_row(db,project_id,document_id)
+            if not db.execute('SELECT 1 FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone():
+                raise HTTPException(404, 'Document version not found.')
+        return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(version['filename'],safe=''), 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})
+
+    @app.put('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
+    def link_document_task(project_id: int, document_id: int, task_id: int, user: User):
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            document_row(db,project_id,document_id)
+            if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
+                raise HTTPException(404, 'Task not found.')
+            db.execute('''INSERT INTO document_task_links(project_id,document_id,task_id,created_by)
+                VALUES(%s,%s,%s,%s) ON CONFLICT(document_id,task_id) DO NOTHING''', (project_id,document_id,task_id,user['id']))
+
+    @app.delete('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
+    def unlink_document_task(project_id: int, document_id: int, task_id: int, user: User):
+        with connect() as db:
+            require_document_access(db,project_id,user)
+            document_row(db,project_id,document_id)
+            if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
+                raise HTTPException(404, 'Task not found.')
+            db.execute('DELETE FROM document_task_links WHERE project_id=%s AND document_id=%s AND task_id=%s', (project_id,document_id,task_id))

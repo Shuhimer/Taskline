@@ -1,0 +1,168 @@
+"""PostgreSQL integration tests for reviewed wiki and document citations."""
+import os
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+import psycopg
+from fastapi import HTTPException
+from backend import app, document_wiki as wiki
+
+
+class WikiModelTest(unittest.TestCase):
+    def test_inline_citations_must_match_returned_sources(self):
+        class Response:
+            def __init__(self, content): self.content = content
+            def raise_for_status(self): pass
+            def json(self): return {'choices': [{'message': {'content': self.content}}]}
+        class Client:
+            def __init__(self, content): self.content = content
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def post(self, *args, **kwargs): return Response(self.content)
+        passage = {'document_id': 1, 'version_id': 2, 'revision': 1, 'ordinal': 0, 'page': 1, 'title': 'A', 'content': 'B'}
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}):
+            with patch.object(wiki.httpx, 'Client', return_value=Client('{"content":"Text [1]","citations":[1]}')):
+                body, sources = wiki._generate([passage])
+                self.assertEqual((body, sources[0]['label']), ('Text [1]', 1))
+            with patch.object(wiki.httpx, 'Client', return_value=Client('{"content":"Text [2]","citations":[1]}')):
+                with self.assertRaises(ValueError): wiki._generate([passage])
+
+
+@unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
+class WikiTest(unittest.TestCase):
+    def setUp(self):
+        self.schema = 'wiki_test_' + uuid.uuid4().hex
+        self.url = os.environ['TASKLINE_TEST_DATABASE_URL']
+        self.env = patch.dict(os.environ, {'DATABASE_URL': self.url, 'PGOPTIONS': '-c search_path='+self.schema,
+            'TASKLINE_DOCUMENTS_ENABLED':'true','TASKLINE_WIKI_ENABLED':'true',
+            'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'})
+        with psycopg.connect(self.url, autocommit=True) as db: db.execute(f'CREATE SCHEMA {self.schema}')
+        self.env.start()
+        with app.connect() as db:
+            db.execute(Path(app.__file__).with_name('schema.sql').read_text())
+            self.ids = [db.execute('INSERT INTO users(name,email,password_hash) VALUES(%s,%s,%s) RETURNING id', (str(i), f'{i}@test.example', 'x')).fetchone()['id'] for i in range(3)]
+            self.project = db.execute("INSERT INTO projects(name,owner_id,documents_enabled) VALUES('P',%s,true) RETURNING id", (self.ids[0],)).fetchone()['id']
+            for uid, role in zip(self.ids[:2], ('admin','developer')):
+                db.execute('INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,%s)', (self.project, uid, role))
+            self.doc = db.execute("INSERT INTO project_documents(project_id,title,created_by) VALUES(%s,'Evidence',%s) RETURNING id", (self.project,self.ids[0])).fetchone()['id']
+            self.version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,1,'test-key','test.txt','text/plain',4,'hash',%s) RETURNING id""", (self.doc,self.ids[0])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (self.version,self.doc))
+            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (self.version,))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,page,content) VALUES(%s,0,1,'Source evidence')", (self.version,))
+        self.users = [{'id': uid, 'is_admin': False} for uid in self.ids]
+        self.routes = {r.path+':'+next(iter(r.methods)):r.endpoint for r in wiki.router_for(app).routes}
+
+    def tearDown(self):
+        self.env.stop()
+        with psycopg.connect(self.url, autocommit=True) as db: db.execute(f'DROP SCHEMA {self.schema} CASCADE')
+
+    def call(self, path, method, **kwargs):
+        return self.routes['/api/projects/{project_id}/wiki'+path+':'+method](self.project, **kwargs)
+
+    def test_review_publish_and_preserve_existing_publication(self):
+        admin, member, outsider = self.users
+        self.call('', 'PATCH', data=wiki.WikiEdit(title='Title',body='Original',expected_version=0), user=admin)
+        self.call('/publish', 'POST', data=wiki.WikiVersion(expected_version=1), user=admin)
+        self.call('', 'PATCH', data=wiki.WikiEdit(title='Draft',body='Unreviewed',expected_version=1), user=admin)
+        page = self.call('', 'GET', user=member)['page']
+        self.assertEqual((page['title'],page['body']), ('Title','Original'))
+        with self.assertRaises(HTTPException): self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        with self.assertRaises(HTTPException): self.call('', 'GET', user=outsider)
+        with self.assertRaises(HTTPException): self.call('', 'PATCH',data=wiki.WikiEdit(title='x',body='x',expected_version=2),user=member)
+
+    def test_generation_preserves_edits_and_citations_become_stale(self):
+        admin = self.users[0]
+        self.call('', 'PATCH', data=wiki.WikiEdit(title='Mine',body='Manual',expected_version=0), user=admin)
+        with app.connect() as db: wiki.enqueue_document(db,self.project,self.doc,1)
+        citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with patch.object(wiki,'_generate',return_value=('Generated [1]',[citation])):
+            self.assertTrue(wiki.process_one())
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual((page['body'],page['suggestion']), ('Manual','Generated [1]'))
+        with self.assertRaises(HTTPException):
+            self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=1,expected_suggestion_version=0),user=admin)
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=1,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        published = self.call('/published/{page_id}', 'GET', page_id=self.project, user=self.users[1])
+        self.assertEqual((published['revision'], published['content']), (1, 'Generated [1]'))
+        self.assertEqual(published['sources'], [{'project_id':self.project,'document_id':self.doc,'revision':1,'ordinal':0}])
+        with app.connect() as db: db.execute('UPDATE project_documents SET archived_at=now() WHERE id=%s',(self.doc,))
+        self.assertIsNone(self.call('', 'GET',user=self.users[1])['page'])
+        self.assertTrue(self.call('', 'GET',user=admin)['page']['published_stale'])
+        with self.assertRaises(HTTPException): self.call('/published/{page_id}', 'GET',page_id=self.project,user=self.users[1])
+        with self.assertRaises(HTTPException): self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+
+    def test_disabled_never_queues_or_calls_model(self):
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'false'}):
+            with app.connect() as db: wiki.enqueue_document(db,self.project,self.doc,1)
+            with patch.object(wiki,'_generate') as model:
+                self.assertFalse(wiki.process_one())
+                model.assert_not_called()
+
+    def test_project_disabled_during_generation_discards_result(self):
+        with app.connect() as db: wiki.enqueue_document(db,self.project,self.doc,1)
+        def generate(passages):
+            with app.connect() as db:
+                db.execute('UPDATE projects SET documents_enabled=false WHERE id=%s', (self.project,))
+            return ('Generated [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
+        with patch.object(wiki, '_generate', side_effect=generate):
+            self.assertTrue(wiki.process_one())
+        with app.connect() as db:
+            self.assertIsNone(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s', (self.project,)).fetchone()['suggestion'])
+            self.assertEqual(db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()['status'], 'failed')
+
+    def test_sources_sampled_across_documents(self):
+        with app.connect() as db:
+            for n in range(1, 31):
+                db.execute('INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,%s)', (self.version,n,'Passage'))
+            other = db.execute("INSERT INTO project_documents(project_id,title,created_by) VALUES(%s,'Other',%s) RETURNING id", (self.project,self.ids[0])).fetchone()['id']
+            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,1,'other-key','other.txt','text/plain',4,'hash',%s) RETURNING id""", (other,self.ids[0])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,other))
+            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Other source')", (version,))
+            wiki.enqueue_document(db,self.project,other,1)
+        seen = []
+        def generate(passages):
+            seen.extend(passages)
+            return ('Overview [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
+        with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
+        self.assertIn(other, {row['document_id'] for row in seen})
+        self.assertEqual(len(seen), 25)
+
+    def test_revision_history_is_immutable_manager_only_and_source_checked(self):
+        admin, member, _ = self.users
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='First',body='Original',expected_version=0),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Second',body='Updated',expected_version=1),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        history = self.call('/revisions','GET',user=admin)['items']
+        self.assertEqual([item['revision'] for item in history], [2,1])
+        snapshot = self.call('/revisions/{revision}','GET',revision=1,user=admin)
+        self.assertEqual((snapshot['title'],snapshot['body']), ('First','Original'))
+        with self.assertRaises(HTTPException): self.call('/revisions','GET',user=member)
+        citation = [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}]
+        with app.connect() as db:
+            from psycopg.types.json import Jsonb
+            db.execute('UPDATE project_wiki SET citations=%s WHERE project_id=%s', (Jsonb(citation),self.project))
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        with app.connect() as db: db.execute('UPDATE project_documents SET archived_at=now() WHERE id=%s',(self.doc,))
+        history = self.call('/revisions','GET',user=admin)['items']
+        self.assertEqual((history[0]['revision'],history[0]['available'],history[0]['title']), (3,False,None))
+        with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=3,user=admin)
+        self.assertEqual(self.call('/revisions/{revision}','GET',revision=1,user=admin)['body'], 'Original')
+
+    def test_snapshot_failure_rolls_back_publication(self):
+        admin = self.users[0]
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Page',body='Text',expected_version=0),user=admin)
+        with app.connect() as db:
+            db.execute("""CREATE FUNCTION fail_wiki_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'simulated failure'; END $$""")
+            db.execute('CREATE TRIGGER fail_wiki_snapshot BEFORE INSERT ON wiki_revisions FOR EACH ROW EXECUTE FUNCTION fail_wiki_snapshot()')
+        with self.assertRaises(psycopg.Error): self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT status,published_revision FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone(), {'status':'draft','published_revision':0})
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM wiki_revisions').fetchone()['n'],0)

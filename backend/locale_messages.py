@@ -2,6 +2,18 @@
 import re
 
 KOREAN = {
+    'Documents are not available in this project.': '이 프로젝트에서 문서를 사용할 수 없습니다.',
+    'Document not found.': '문서를 찾을 수 없습니다.',
+    'Document version not found.': '문서 버전을 찾을 수 없습니다.',
+    'Invalid document filename.': '문서 파일 이름을 확인하세요.',
+    'Documents must be between 1 byte and 10 MB.': '문서는 1바이트 이상 10MB 이하여야 합니다.',
+    'Please check the document details.': '문서 정보를 확인하세요.',
+    'Invalid document request key.': '유효하지 않은 문서 요청 키입니다.',
+    'The document request key was already used for different content.': '이 문서 요청 키는 다른 내용에 이미 사용되었습니다.',
+    'This document upload is already in progress.': '이 문서 업로드가 이미 진행 중입니다.',
+    'This document upload was superseded.': '이 문서 업로드가 다른 요청으로 대체되었습니다.',
+    'The document has changed. Refresh and try again.': '문서가 변경되었습니다. 새로 고친 후 다시 시도하세요.',
+    'Provide at least one document field.': '변경할 문서 정보를 하나 이상 입력하세요.',
     "The identity provider returned an invalid identifier.": "인증 제공자가 반환한 사용자 식별자가 올바르지 않습니다.",
     "The identity provider returned an invalid name or email.": "인증 제공자가 반환한 이름이나 이메일이 올바르지 않습니다.",
     "This email is already in use. Ask an administrator to verify the account mapping.": "이미 사용 중인 이메일입니다. 관리자에게 계정 연결 확인을 요청하세요.",
@@ -103,6 +115,18 @@ KOREAN = {
 }
 
 JAPANESE = {
+    'Documents are not available in this project.': 'このプロジェクトでは文書を利用できません。',
+    'Document not found.': '文書が見つかりません。',
+    'Document version not found.': '文書のバージョンが見つかりません。',
+    'Invalid document filename.': '文書のファイル名を確認してください。',
+    'Documents must be between 1 byte and 10 MB.': '文書は1バイト以上10MB以下にしてください。',
+    'Please check the document details.': '文書の情報を確認してください。',
+    'Invalid document request key.': '文書のリクエストキーが無効です。',
+    'The document request key was already used for different content.': 'この文書リクエストキーは別の内容に使用済みです。',
+    'This document upload is already in progress.': 'この文書のアップロードは既に進行中です。',
+    'This document upload was superseded.': 'この文書のアップロードは別のリクエストに置き換えられました。',
+    'The document has changed. Refresh and try again.': '文書が変更されました。更新してからもう一度お試しください。',
+    'Provide at least one document field.': '変更する文書情報を少なくとも一つ指定してください。',
     "The identity provider returned an invalid identifier.": "認証プロバイダーが返した識別子が無効です。",
     "The identity provider returned an invalid name or email.": "認証プロバイダーが返した名前またはメールアドレスが無効です。",
     "This email is already in use. Ask an administrator to verify the account mapping.": "このメールアドレスは使用中です。管理者にアカウントの対応関係の確認を依頼してください。",

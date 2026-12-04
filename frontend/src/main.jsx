@@ -1,4 +1,5 @@
 import { Description } from './description'
+import { SharedDocuments } from './shared-documents'
 import { t, locale } from './i18n'
 import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
@@ -17,6 +18,9 @@ import { Roster } from './roster'
 import { WbsCalendar } from './calendar'
 import { AutoSaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
 import './styles.css'
+
+const Documents = React.lazy(() => import('./documents').then(module => ({ default: module.Documents })))
+const TaskDocuments = React.lazy(() => import('./documents').then(module => ({ default: module.TaskDocuments })))
 
 const statuses = [
   { id: 'todo', label: t("To do"), icon: Circle },
@@ -864,6 +868,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
+        {data.project.documents_enabled && !user.guest && <React.Suspense fallback={null}><TaskDocuments path={path} task={task} /></React.Suspense>}
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
         {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}
@@ -931,7 +936,7 @@ function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complet
 
 function Workspace({ screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [selectedTab, setTab] = useState('board')
+  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') ? 'documents' : 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
   const [wbsDetails, setWbsDetails] = useState(null)
   const [tagIds,setTagIds] = useState([])
@@ -1019,7 +1024,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
     setLeafOnly(!!status)
     setTab('tasks')
   }
-  const tab = selectedTab === 'roster' && !data?.project.roster_enabled ? 'board' : selectedTab
+  const tab = (selectedTab === 'roster' && !data?.project.roster_enabled) || (selectedTab === 'documents' && data && !data.project.documents_enabled && !data.project.shared_documents_available) ? 'board' : selectedTab
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
   const matches = tagMatches(data?.tasks ?? [],selectedTags)
@@ -1105,11 +1110,11 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
         {data && <>
 
           <div className="workspace-navigation"><nav className="view-tabs" aria-label={t("Project views")}>
-            {(data.project.roster_enabled ? [...tabItems, {id:'roster',label:t("Work schedule"),icon:CalendarDays}] : tabItems).map(({ id, label, icon: Icon }) => (
+            {[...tabItems, ...((data.project.documents_enabled || (guest && data.project.shared_documents_available)) ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(data.project.roster_enabled ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          {tab !== 'roster' && tab !== 'insight' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
+          {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
@@ -1123,6 +1128,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
           {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
+          {tab === 'documents' && (guest ? <SharedDocuments path={path} /> : <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}><Documents onScreenDetails={setScreenDetails} path={path} tasks={data.tasks} isManager={data.project.role === 'admin'} publicIntake={data.project.public_intake} openTask={openTask} initialDocumentId={Number(new URLSearchParams(location.search).get('document')) || null} initialRevision={new URLSearchParams(location.search).get('revision')} initialPassage={new URLSearchParams(location.search).get('passage')} wikiRevision={new URLSearchParams(location.search).get('wiki_revision')} /></React.Suspense>)}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
           {taskDialogs}
         </>}

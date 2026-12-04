@@ -109,3 +109,24 @@ docker compose -f compose.external.yaml up --build -d
 コンテナを使わない場合は同じ DB 接続設定で `.venv/bin/python backend/migrate.py` を実行し、API プロセスに `TASKLINE_AUTO_MIGRATE=false` を設定します。ローカル Compose と直接 API 起動の既定値は従来どおり `true` です。`.env` で変数を指定すると外部 Compose の既定値も上書きされます。
 
 両 Compose 構成は API の環境変数を任意の `.env` または `TASKLINE_ENV_FILE` で指定したファイルから読み込みます。`DATABASE_URL`、`TASKLINE_AUTO_MIGRATE`、ポートなど Compose の補間に使う値はシェル環境または Compose の `.env` に指定してください。`TASKLINE_ENV_FILE` だけでは補間されません。Compose の明示的な環境設定は API 環境ファイルより優先されます。
+
+## オプション: プロジェクト文書
+
+文書機能は既定で無効です。API 環境ファイルに `TASKLINE_DOCUMENTS_ENABLED=true` を設定し、`docker compose --profile documents up --build -d` でワーカーを起動します。外部 DB はマイグレーション後に `docker compose -f compose.external.yaml --profile documents up --build -d` を使用します。API とワーカーには同じ DB、保存先設定、認証情報が必要です。ワーカーは API の準備後に文書インデックスのジョブを処理します。
+
+`TASKLINE_DOCUMENT_STORAGE` の既定値は `s3` です。`TASKLINE_DOCUMENT_BUCKET`、`TASKLINE_DOCUMENT_REGION` と、S3 互換サーバーの場合は `TASKLINE_DOCUMENT_ENDPOINT` を設定します。保護された API 環境ファイルに `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、必要なら `AWS_SESSION_TOKEN` を指定するか、適切な AWS 認証プロバイダーを使用します。バケットとアクセス方針は別途用意してください。ファイルシステム保存は `TASKLINE_DOCUMENT_STORAGE=filesystem` を指定し、`TASKLINE_DOCUMENT_DIR` の既定値は `/var/lib/taskline/documents` です。Compose の API とワーカーは同じ名前付きボリュームをそのパスにマウントします。パス変更時はシェル環境または Compose の `.env` と API 環境ファイルの両方に設定します。既定のイメージ内パスはアプリユーザーが書き込めますが、変更先や既存ボリュームの権限は別途確認してください。文書オブジェクトと DB は一緒にバックアップします。`docker compose down -v` はファイルシステム文書を含むローカルボリュームを削除します。
+
+`TASKLINE_DOCUMENT_MODEL_ENABLED=true` は権限を持つユーザーの文書内容を設定済みの共通 LLM および設定済みの埋め込みプロバイダーへ送信できるようにします。`TASKLINE_DOCUMENT_MCP_ENABLED=true` はトークンを使用する外部エージェントの文書ツールを別途有効にします。いずれも既定値は `false` です。
+
+オプションの意味検索には `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` と `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`（モデル使用時に必須、1–16000）が必要で、`OPENAI_BASE_URL` と `OPENAI_API_KEY` を使用します。PostgreSQL に pgvector が必要です。アプリのマイグレーション後、DB とモデルの設定を使ってベクトルスキーマを初期化し再インデックスします。
+
+```sh
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py init
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
+```
+
+外部 PostgreSQL の場合は `docker compose` の後に `-f compose.external.yaml` を追加します。初期化には拡張とスキーマの権限が必要です。管理 DB の要件に応じて拡張を事前に用意してください。埋め込み対象の文書内容は設定したプロバイダーに送信されます。
+
+アーカイブした文書の保持期間は既定で 30 日です。`TASKLINE_DOCUMENT_RETENTION_DAYS` で変更でき、最小は 1 日です。ワーカーが期限後の文書レコードとオブジェクトの削除を予約・再試行するため、クリーンアップにはワーカーを稼働させてください。ストレージのバージョン管理とバックアップには別の保持ポリシーが適用されます。
+
+Wiki の提案を自動生成するには `TASKLINE_WIKI_ENABLED=true`、`TASKLINE_DOCUMENT_MODEL_ENABLED=true`、`OPENAI_MODEL` を設定し、ワーカーを起動します。Compose を使用しない場合は、API と同じ仮想環境と設定でリポジトリのルートから `python -m backend.document_search worker` を実行します。

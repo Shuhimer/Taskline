@@ -17,6 +17,8 @@ Taskline is a self-hosted task manager for teams that plan projects as a hierarc
 | Discuss a task | [Task details](docs/images/user-guide/en/detail.webp) | Add comments and files, inspect the change history, and follow links to child or related tasks. |
 | Check delivery and workload | [Project overview](docs/images/user-guide/en/summary.webp) · [Developer workload](docs/images/user-guide/en/developers.webp) | Spot overdue work and upcoming deadlines, or see what each developer has in progress across the projects you can access. |
 
+Optional project documents let members upload, search, version, and link documents to tasks; administrators can review and publish a project wiki. The server operator enables the feature and indexing worker in the [installation guide](docs/install.md#optional-project-documents).
+
 ## Work with AI agents
 
 **In Taskline**, open the assistant beside the board, WBS, or a task. For example, open a task and ask “Add a subtask called Verify the sign-in flow.” The assistant uses the open task as the parent and proposes the change for review by default. Configure `OPENAI_BASE_URL`, `OPENAI_MODEL`, and the provider’s API key in the API service to enable it. [Environment settings](.env.example)

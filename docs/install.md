@@ -111,3 +111,24 @@ The migration command uses `DATABASE_URL` (or standard PostgreSQL `PG*` variable
 For a non-container installation, use the same database connection settings with `.venv/bin/python backend/migrate.py`, then set `TASKLINE_AUTO_MIGRATE=false` for the API process. Local Compose and direct API startup default to `true` to preserve automatic schema setup. Set `TASKLINE_AUTO_MIGRATE=true` only when startup-time schema changes are intended. The external Compose file defaults to `false`; if `.env` defines the variable, its value overrides that default.
 
 Both Compose files load optional API environment variables from `.env`, or from the file named by `TASKLINE_ENV_FILE`. Compose interpolation values such as `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, and port settings must still be supplied through the shell or Compose’s `.env`; `TASKLINE_ENV_FILE` alone does not provide interpolation values. Explicit Compose environment entries take precedence over the API environment file.
+
+## Optional project documents
+
+Documents are disabled by default. To enable them, set `TASKLINE_DOCUMENTS_ENABLED=true` in the API environment file and start the opt-in worker with `docker compose --profile documents up --build -d`. For an external database use `docker compose -f compose.external.yaml --profile documents up --build -d` after applying migrations. The API and worker need the same database, storage settings, and credentials. The worker waits for the API health check; it processes document indexing jobs separately from web requests.
+
+`TASKLINE_DOCUMENT_STORAGE` defaults to `s3`. Set `TASKLINE_DOCUMENT_BUCKET`, `TASKLINE_DOCUMENT_REGION`, and, for an S3-compatible server, `TASKLINE_DOCUMENT_ENDPOINT`; supply standard AWS credentials such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and, when required, `AWS_SESSION_TOKEN` in the protected API environment file or use an appropriate AWS credential provider. Provision the bucket and its access policy separately. For local or shared filesystem storage, set `TASKLINE_DOCUMENT_STORAGE=filesystem`; `TASKLINE_DOCUMENT_DIR` defaults to `/var/lib/taskline/documents`. Both Compose services mount the same named volume at that path. If overriding the path, set it in the shell or Compose `.env` as well as the API environment file so Compose mounts it there. The default image directory is writable by the app user; ensure an overridden path or pre-existing volume is writable too. Back up document objects and the database together. `docker compose down -v` deletes local named volumes, including filesystem document data.
+
+`TASKLINE_DOCUMENT_MODEL_ENABLED=true` separately allows authorized document content to be sent to the configured common LLM and, when configured, embedding provider. `TASKLINE_DOCUMENT_MCP_ENABLED=true` separately enables token-based external agent document tools. Both default to `false`; enabling documents alone does not enable either integration.
+
+Optional semantic search uses `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` and `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS` (required with a model, 1–16000); it uses `OPENAI_BASE_URL` and `OPENAI_API_KEY`. PostgreSQL must have pgvector installed and available. After migrating the application schema, initialize the vector schema and reindex using the deployment's database and model settings:
+
+```sh
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py init
+docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
+```
+
+For external PostgreSQL add `-f compose.external.yaml` after `docker compose`. Use a database role with extension and schema privileges for initialization; provision the extension separately if your managed database requires it. Document content sent for embedding leaves the server for the configured provider.
+
+Archived documents are retained for 30 days by default; `TASKLINE_DOCUMENT_RETENTION_DAYS` changes that period (minimum one day). The worker schedules and retries deletion of archived records and their objects after the retention period. Keep the worker running for cleanup; storage-provider versioning and backups have their own retention policies.
+
+For automatic wiki suggestions set both `TASKLINE_WIKI_ENABLED=true` and `TASKLINE_DOCUMENT_MODEL_ENABLED=true`, configure `OPENAI_MODEL`, and run the document worker. Without Compose, run `python -m backend.document_search worker` from the repository root using the same virtual environment and configuration as the API.

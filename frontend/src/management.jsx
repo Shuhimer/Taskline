@@ -254,8 +254,9 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     </section>
     <section hidden={section !== 'features'} className="roster-feature">
       <h3>{tr("Project features")}</h3>
-      <SaveForm button={tr("Save feature settings")} submit={v => request('/features', 'PUT', {roster_enabled: v.roster === 'on'})}>
+      <SaveForm button={tr("Save feature settings")} submit={v => request('/features', 'PUT', {roster_enabled: v.roster === 'on', ...(project.documents_available ? {documents_enabled: v.documents === 'on'} : {})})}>
         <label><input type="checkbox" name="roster" defaultChecked={project.roster_enabled}/> {tr("Enable roster")}</label>
+        {project.documents_available && <label><input type="checkbox" name="documents" defaultChecked={project.documents_enabled}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>}
         <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
       </SaveForm>
     </section>

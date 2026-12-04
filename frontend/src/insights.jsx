@@ -148,6 +148,15 @@ function DeadlinePanel({title, tasks, empty, openTask}) {
   </section>
 }
 
+function RecentDocuments({ path }) {
+  const { rows, error, retry } = useRows(path + '/documents?limit=3')
+  if (error) return <LoadError error={error} retry={retry} />
+  if (!rows.documents?.length) return null
+  return <div className="recent-project-documents"><h4>{tr('Recently updated documents', '최근 변경 문서', '最近更新された文書')}</h4>
+    <ul>{rows.documents.map(doc => <li key={doc.id}><a href={path + '?document=' + doc.id}>{doc.title}</a></li>)}</ul>
+  </div>
+}
+
 export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
@@ -178,6 +187,7 @@ export function ProjectInsight({path,data,openTask}) {
     <div className="metrics">{[[tr("Total"),leaves.length],[tr("Unassigned to do"),counts.todo],[tr("In progress"),counts.doing],[tr("Overdue","마감 지연","期限超過"),overdue.length]].map(([title,n])=><div key={title}><small>{title}</small><strong>{n}</strong></div>)}</div>
     <div className="summary-panels">
       <section><h3>{tr("Project overview")}</h3><Description>{data.project.description || tr("No description provided.")}</Description>
+        {data.project.documents_enabled && <RecentDocuments path={path} />}
         <div className="overview-progress"><span>{tr("Overall progress")}</span><strong>{data.totals.progress}%</strong></div>
         <progress aria-label={tr("Overall progress")} value={data.totals.progress} max="100"/>
         <div className="overview-status">{Object.entries(statusLabels).map(([status,label])=><span key={status}>{label} {counts[status]}</span>)}</div>

@@ -1,0 +1,70 @@
+"""Validate document evidence before exposing saved assistant answers."""
+import os
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DocumentSource(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    project_id: Annotated[int, Field(gt=0)]
+    document_id: Annotated[int, Field(gt=0)]
+    revision: Annotated[int, Field(gt=0)]
+    ordinal: Annotated[int, Field(ge=0)]
+
+
+class WikiSource(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['wiki']
+    project_id: Annotated[int, Field(gt=0)]
+    page_id: Annotated[int, Field(gt=0)]
+    revision: Annotated[int, Field(gt=0)]
+
+
+EvidenceSource = DocumentSource | WikiSource
+
+
+def valid_sources(db, user_id, project_id, sources):
+    """Return current, member-readable source labels; None means suppress the answer."""
+    if not sources:
+        return []
+    if project_id is None or os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() != 'true':
+        return None
+    verified = []
+    try:
+        for raw in sources:
+            source = (WikiSource if raw.get('kind') == 'wiki' else DocumentSource).model_validate(raw)
+            if source.project_id != project_id:
+                return None
+            if isinstance(source, WikiSource):
+                row = db.execute('''SELECT w.published_title,w.published_citations FROM project_wiki w
+                    JOIN projects project ON project.id=w.project_id AND project.documents_enabled
+                    JOIN users actor ON actor.id=%s
+                    LEFT JOIN project_members m ON m.project_id=w.project_id AND m.user_id=actor.id
+                    WHERE w.project_id=%s AND w.project_id=%s AND w.published_revision=%s AND w.status='published'
+                      AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
+                    (user_id, source.project_id, source.page_id, source.revision)).fetchone()
+                if row is None:
+                    return None
+                citations = [{'project_id': project_id, 'document_id': item['document_id'],
+                              'revision': item['revision'], 'ordinal': item['ordinal']} for item in row['published_citations']]
+                if citations and valid_sources(db, user_id, project_id, citations) is None:
+                    return None
+                verified.append({**source.model_dump(), 'title': row['published_title']})
+                continue
+            row = db.execute('''SELECT d.title,p.page FROM project_documents d
+                JOIN projects project ON project.id=d.project_id AND project.documents_enabled
+                JOIN users actor ON actor.id=%s
+                LEFT JOIN project_members m ON m.project_id=d.project_id AND m.user_id=actor.id
+                JOIN document_versions v ON v.id=d.current_version_id AND v.document_id=d.id
+                JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
+                JOIN document_passages p ON p.version_id=v.id AND p.ordinal=%s
+                WHERE d.project_id=%s AND d.id=%s AND v.revision=%s AND d.archived_at IS NULL
+                  AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
+                (user_id, source.ordinal, source.project_id, source.document_id, source.revision)).fetchone()
+            if row is None:
+                return None
+            verified.append({**source.model_dump(), 'title': row['title'], 'page': row['page']})
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return verified

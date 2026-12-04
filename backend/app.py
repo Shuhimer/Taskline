@@ -7,6 +7,7 @@ import warnings
 import os
 import re
 import secrets
+import sys
 from datetime import date
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -27,10 +28,11 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import directory_provider, identities, sso
+    from . import directory_provider, document_storage, identities, sso
     from .migrate import migrate
 else:
     import directory_provider
+    import document_storage
     import identities
     import sso
     from migrate import migrate
@@ -554,13 +556,16 @@ def create_project(data: ProjectInput, user: User):
 
 def get_project(db, project_id, user, *, lock=False):
     db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
-    query = "SELECT id, name, description, owner_id, public_intake, roster_enabled FROM projects WHERE id=%s"
+    query = "SELECT id, name, description, owner_id, public_intake, roster_enabled, documents_enabled FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
     member = db.execute("SELECT role FROM project_members WHERE project_id=%s AND user_id=%s",
                         (project_id, user["id"])).fetchone()
     if not project or not (project["public_intake"] or member or user["is_admin"]):
         raise HTTPException(404, "Project not found.")
     project["role"] = "admin" if user["is_admin"] or project["owner_id"] == user["id"] else member["role"] if member else "guest"
+    project["documents_available"] = document_storage.enabled()
+    project["shared_documents_available"] = bool(project["documents_available"] and project.get("documents_enabled") and project["public_intake"])
+    project["documents_enabled"] = bool(project["documents_available"] and project.get("documents_enabled") and project["role"] != "guest")
     return project
 
 
@@ -589,6 +594,7 @@ def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None 
                 "manage_settings_members_tags": manager,
                 "transfer_ownership": bool(owner or user["is_admin"]),
                 "view_roster": bool(project["roster_enabled"]),
+                "view_documents": bool(project.get("documents_enabled")),
                 "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
                 "edit_other_members_roster": bool(project["roster_enabled"] and manager),
                 "comment_and_attach": True,
@@ -1142,11 +1148,14 @@ def preview_task_transfer(project_id: TaskId, destination_project_id: TaskId,
                 ((r.first_id=ANY(%s)) <> (r.second_id=ANY(%s)))) AS removed_cross_project_links,
             (SELECT count(*) FROM task_comments WHERE task_id=ANY(%s)) AS comment_count,
             (SELECT count(*) FROM task_attachments WHERE task_id=ANY(%s)) AS attachment_count,
+            (SELECT count(*) FROM document_task_links WHERE project_id=%s AND task_id=ANY(%s)) AS removed_document_links,
             (SELECT count(*) FROM task_history WHERE project_id=%s AND task_id=ANY(%s)) AS history_count,
             (SELECT count(DISTINCT pt.name) FROM task_tags tt JOIN project_tags pt
                 ON pt.id=tt.tag_id AND pt.project_id=tt.project_id WHERE tt.project_id=%s AND tt.task_id=ANY(%s)
                 AND NOT EXISTS (SELECT 1 FROM project_tags d WHERE d.project_id=%s AND d.name=pt.name)) AS new_tag_count""",
-            (project_id, ids, destination_project_id, project_id, ids, ids, ids, ids, project_id, ids, project_id, ids, destination_project_id)).fetchone()
+            (project_id, ids, destination_project_id, project_id, ids, ids, ids, ids, project_id, ids, project_id, ids, project_id, ids, destination_project_id)).fetchone()
+        if not get_project(db, project_id, user).get('documents_enabled'):
+            effects.pop('removed_document_links', None)
         return {"source_project_id": project_id, "destination_project_id": destination_project_id,
                 "task_ids": ids, "moved_count": len(ids), "old_parent_ids": old_parents, **effects}
 
@@ -1169,6 +1178,7 @@ def transfer_tasks(project_id: TaskId, data: TaskTransfer, user: User):
             WHERE project_id=%s AND first_id=ANY(%s) AND second_id=ANY(%s)""",
             (project_id, ids, ids)).fetchall()
         # Remove dependencies before changing the composite project/task keys.
+        db.execute("DELETE FROM document_task_links WHERE project_id=%s AND task_id=ANY(%s)", (project_id, ids))
         db.execute("DELETE FROM task_tags WHERE project_id=%s AND task_id=ANY(%s)", (project_id, ids))
         db.execute("DELETE FROM task_relations WHERE project_id=%s AND (first_id=ANY(%s) OR second_id=ANY(%s))",
                    (project_id, ids, ids))
@@ -1471,10 +1481,17 @@ def agent_status(user: User):
     return agent.status()
 
 
+if __package__:
+    from .document_citations import EvidenceSource, valid_sources
+else:
+    from document_citations import EvidenceSource, valid_sources
+
+
 class AgentHistoryEntry(BaseModel):
     model_config = {"extra": "forbid"}
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=30000)
+    sources: list[EvidenceSource] = Field(default_factory=list, max_length=30)
 
 
 @app.get("/api/agent/history")
@@ -1482,10 +1499,17 @@ def get_agent_history(user: User, project_id: TaskId | None = None):
     with connect() as db:
         if project_id is not None:
             get_project(db, project_id, user)
-        return db.execute("""SELECT role,content,created_at FROM agent_history
+        rows = db.execute("""SELECT role,content,created_at,sources FROM agent_history
             WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
               AND created_at >= now() - interval '30 days'
             ORDER BY created_at,id""", (user["id"], project_id)).fetchall()
+        visible = []
+        for row in rows:
+            verified = valid_sources(db, user["id"], project_id, row["sources"])
+            if verified is not None:
+                row["sources"] = verified
+                visible.append(row)
+        return visible
 
 
 @app.post("/api/agent/history", status_code=204)
@@ -1493,13 +1517,36 @@ def add_agent_history(data: AgentHistoryEntry, user: User, project_id: TaskId | 
     with connect() as db:
         if project_id is not None:
             get_project(db, project_id, user)
-        db.execute("INSERT INTO agent_history(user_id,project_id,role,content) VALUES(%s,%s,%s,%s)",
-                   (user["id"], project_id, data.role, data.content))
+        sources = [source.model_dump() for source in data.sources]
+        if sources and (data.role != "assistant" or valid_sources(db, user["id"], project_id, sources) is None):
+            raise HTTPException(422, "Document sources are unavailable.")
+        if sources:
+            db.execute("UPDATE users SET used_document_evidence=true WHERE id=%s AND NOT used_document_evidence", (user["id"],))
+        db.execute("INSERT INTO agent_history(user_id,project_id,role,content,sources) VALUES(%s,%s,%s,%s,%s::jsonb)",
+                   (user["id"], project_id, data.role, data.content, json.dumps(sources)))
 
 
 @app.post("/api/agent/chat")
 async def agent_chat(request: Request, data: agent.Chat, user: User):
-    return await agent.run_chat(request, data, user)
+    # Client history is untrusted. Only server-stored, currently authorized turns
+    # may be replayed; this remains true if document/model flags later change.
+    with connect() as db:
+        if data.project_id is not None:
+            get_project(db, data.project_id, user)
+        rows = db.execute("""SELECT role,content,sources FROM agent_history
+            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
+              AND created_at >= now() - interval '30 days'
+            ORDER BY created_at DESC,id DESC LIMIT 25""", (user['id'], data.project_id)).fetchall()
+        rows.reverse()
+        if rows and rows[-1]['role'] == 'user' and rows[-1]['content'] == data.message:
+            rows.pop()
+        history = [agent.Turn(role=row['role'], content=row['content'][:6000], sources=row['sources'])
+                   for row in rows if valid_sources(db, user['id'], data.project_id, row['sources']) is not None][-12:]
+        if not document_storage.enabled() and data.history and not any(turn.sources for turn in data.history):
+            used = db.execute("SELECT used_document_evidence FROM users WHERE id=%s", (user["id"],)).fetchone()
+            if used and not used["used_document_evidence"]:
+                history = data.history
+    return await agent.run_chat(request, data.model_copy(update={'history': history}), user)
 
 
 class ProgressInput(BaseModel):
@@ -1814,13 +1861,15 @@ def team_availability(project_id: TaskId, day: date, user: User):
 
 class RosterFeature(BaseModel):
     roster_enabled: bool
+    documents_enabled: bool | None = None
 
 
 @app.put("/api/projects/{project_id}/features", status_code=204)
 def set_project_features(project_id: TaskId, data: RosterFeature, user: User):
     with connect() as db:
         require_manager(db, project_id, user)
-        db.execute("UPDATE projects SET roster_enabled=%s WHERE id=%s", (data.roster_enabled, project_id))
+        db.execute("UPDATE projects SET roster_enabled=%s, documents_enabled=COALESCE(%s,documents_enabled) WHERE id=%s",
+                   (data.roster_enabled, data.documents_enabled, project_id))
 
 
 def roster_project(db, project_id, user):
@@ -1934,3 +1983,17 @@ def toggle_roster_batch(project_id: TaskId, data: RosterBatch, user: User):
             ORDER BY member_id,day
             ON CONFLICT(user_id,day) DO UPDATE SET capacity=CASE WHEN availability.capacity>0 THEN 0 ELSE 100 END
             RETURNING user_id,day,capacity""", (member_ids, data.start, data.end, data.start)).fetchall()
+
+# Register static search routes before the dynamic document ID route.
+if __package__:
+    from . import document_search, document_sharing, document_wiki, documents
+else:
+    import document_search
+    import document_sharing
+    import document_wiki
+    import documents
+
+document_search.install_document_search(app)
+app.include_router(document_sharing.router_for(sys.modules[__name__]))
+documents.install_documents(app, connect, User)
+app.include_router(document_wiki.router_for(sys.modules[__name__]))
