@@ -229,3 +229,73 @@ class DocumentTest(unittest.TestCase):
             queued={r['storage_key'] for r in db.execute('SELECT storage_key FROM document_object_cleanup')}
             self.assertNotIn(versions[-1]['storage_key'],queued)
             self.assertEqual(len(queued),1)
+
+    def test_newest_three_versions_retained_and_cleanup_retries(self):
+        doc=self.upload('original',b'v1').json()
+        docid=doc['id']; version_ids=[doc['current_version_id']]; storage_keys=[]
+        with app.connect() as db:
+            storage_keys.append(db.execute('SELECT storage_key FROM document_versions WHERE id=%s',(version_ids[-1],)).fetchone()['storage_key'])
+            db.execute("UPDATE document_jobs SET status='ready' WHERE version_id=%s",(version_ids[-1],))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'source v1')",(version_ids[-1],))
+        for revision in range(2,6):
+            previous=version_ids[-1]
+            response=self.client.post(f'{self.base}/{docid}/versions',
+                data={'request_key':f'revision-{revision}','expected_current_version':str(previous)},
+                files={'file':('spec.txt',f'v{revision}'.encode(),'text/plain')})
+            self.assertEqual(response.status_code,201,response.text)
+            version_ids.append(response.json()['current_version_id'])
+            with app.connect() as db:
+                storage_keys.append(db.execute('SELECT storage_key FROM document_versions WHERE id=%s',(version_ids[-1],)).fetchone()['storage_key'])
+                db.execute("UPDATE document_jobs SET status='ready' WHERE version_id=%s",(version_ids[-1],))
+                db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,%s)",(version_ids[-1],f'source v{revision}'))
+        result=self.client.get(f'{self.base}/{docid}').json()
+        self.assertEqual([v['revision'] for v in result['versions']],[5,4,3])
+        self.assertEqual(result['current_version_id'],version_ids[-1])
+        for revision in (1,2):
+            self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version_ids[revision-1]}/download').status_code,404)
+            self.assertEqual(self.client.get(f'{self.base}/{docid}/passages',params={'revision':revision}).status_code,404)
+        for revision in (3,4,5):
+            self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version_ids[revision-1]}/download').content,f'v{revision}'.encode())
+            self.assertEqual(self.client.get(f'{self.base}/{docid}/passages',params={'revision':revision}).json()['passages'][0]['content'],f'source v{revision}')
+        # A replay of a pruned revision remains idempotent and never resurrects it.
+        replay=self.client.post(f'{self.base}/{docid}/versions',data={'request_key':'revision-2','expected_current_version':str(version_ids[0])},files={'file':('spec.txt',b'v2','text/plain')})
+        self.assertEqual(replay.status_code,201,replay.text)
+        self.assertEqual(replay.json()['current_version_id'],version_ids[-1])
+        self.assertEqual([v['revision'] for v in replay.json()['versions']],[5,4,3])
+        with app.connect() as db:
+            queued={row['storage_key'] for row in db.execute('SELECT storage_key FROM document_object_cleanup')}
+            self.assertEqual(queued,set(storage_keys[:2]))
+            db.execute('UPDATE document_object_cleanup SET available_at=now()')
+        with self.assertLogs(documents.log, level='ERROR'), patch('backend.document_storage.delete',side_effect=OSError('temporary outage')):
+            self.assertFalse(documents.cleanup_document_storage())
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT max(attempts) AS attempts FROM document_object_cleanup').fetchone()['attempts'],1)
+            db.execute('UPDATE document_object_cleanup SET available_at=now()')
+        while documents.cleanup_document_storage(): pass
+        self.assertFalse(set(storage_keys[:2]) & set(self.objects))
+        self.assertTrue(set(storage_keys[2:]).issubset(self.objects))
+
+    def test_cleanup_backfills_legacy_excess_versions(self):
+        doc=self.upload('original',b'v1').json();docid=doc['id']
+        version_ids=[doc['current_version_id']]
+        # Legacy versions are inserted directly to reproduce a pre-retention database.
+        with app.connect() as db:
+            for revision in range(2,7):
+                key=f'legacy-{revision}';self.objects[key]=f'v{revision}'.encode()
+                vid=db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                    VALUES(%s,%s,%s,'spec.txt','text/plain',2,%s,%s) RETURNING id""",(docid,revision,key,'0'*64,self.dev)).fetchone()['id']
+                version_ids.append(vid)
+                db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')",(vid,))
+                db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,%s)",(vid,f'source v{revision}'))
+            # Legacy current pointers can precede the newest revision; never prune current.
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s',(version_ids[0],docid))
+        documents.cleanup_document_storage()
+        detail=self.client.get(f'{self.base}/{docid}').json()
+        self.assertEqual([v['revision'] for v in detail['versions']],[6,5,1])
+        self.assertEqual(detail['current_version_id'],version_ids[0])
+        self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version_ids[0]}/download').content,b'v1')
+        self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version_ids[1]}/download').status_code,404)
+        self.assertEqual(self.client.get(f'{self.base}/{docid}/passages',params={'revision':2}).status_code,404)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM document_versions WHERE document_id=%s',(docid,)).fetchone()['n'],3)
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM document_passages WHERE version_id=ANY(%s)',(version_ids[1:4],)).fetchone()['n'],0)

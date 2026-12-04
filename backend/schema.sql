@@ -322,6 +322,9 @@ CREATE TABLE IF NOT EXISTS document_upload_intents (
     PRIMARY KEY(project_id,user_id,request_key)
 );
 
+CREATE INDEX IF NOT EXISTS document_upload_intents_version ON document_upload_intents(version_id)
+    WHERE version_id IS NOT NULL;
+
 -- Source references for authorization-aware assistant conversation history.
 ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS sources jsonb NOT NULL DEFAULT '[]'::jsonb;
 

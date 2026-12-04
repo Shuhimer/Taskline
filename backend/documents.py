@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 MAX_DOCUMENT = 10 * 1024 * 1024
+RETAINED_VERSIONS = 3
 log = logging.getLogger(__name__)
 
 
@@ -81,6 +82,25 @@ def upload_bytes(file):
         raise HTTPException(422, 'Documents must be between 1 byte and 10 MB.')
     content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
     return filename, content_type, data
+
+
+def prune_versions(db, document_id):
+    """Called with the document locked. Keep current bytes and the newest prior revisions."""
+    obsolete = db.execute("""SELECT v.id FROM document_versions v
+        JOIN project_documents d ON d.id=v.document_id WHERE v.document_id=%s
+        ORDER BY (v.id=d.current_version_id) DESC, v.revision DESC OFFSET %s""",
+        (document_id, RETAINED_VERSIONS)).fetchall()
+    if not obsolete:
+        return
+    ids = [row['id'] for row in obsolete]
+    # Retain the completed request receipt so an old retry cannot create another upload.
+    db.execute("UPDATE document_upload_intents SET version_id=NULL WHERE version_id=ANY(%s)", (ids,))
+    db.execute("""UPDATE project_documents SET shared_version_id=NULL
+        WHERE id=%s AND shared_version_id=ANY(%s)""", (document_id, ids))
+    db.execute("""WITH removed AS (
+            DELETE FROM document_versions WHERE document_id=%s AND id=ANY(%s) RETURNING storage_key)
+        INSERT INTO document_object_cleanup(storage_key) SELECT storage_key FROM removed
+        ON CONFLICT(storage_key) DO NOTHING""", (document_id, ids))
 
 
 def upload_document(connect, project_id, user, file, request_key, *, document_id=None,
@@ -154,6 +174,8 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
             db.execute('INSERT INTO document_jobs(version_id) VALUES(%s)', (version_id,))
             db.execute('''UPDATE document_upload_intents SET state='complete',document_id=%s,version_id=%s,claim_token=NULL,lease_until=NULL,updated_at=now()
                 WHERE project_id=%s AND user_id=%s AND request_key=%s''', (document_id,version_id,project_id,user['id'],request_key))
+            if revision > RETAINED_VERSIONS:
+                prune_versions(db, document_id)
             return document_info(db, project_id, document_id)
     except Exception:
         # A commit may have succeeded even if its acknowledgement was lost. Only
@@ -177,7 +199,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
 
 
 def cleanup_document_storage():
-    """Queue expired intents and old archives, then retry one durable object deletion."""
+    """Apply retention policies, then drain a bounded batch of queued objects."""
     try:
         from .app import connect
     except ImportError:
@@ -186,7 +208,6 @@ def cleanup_document_storage():
         retention = max(1, int(os.getenv('TASKLINE_DOCUMENT_RETENTION_DAYS', '30')))
     except ValueError:
         retention = 30
-    token = secrets.token_urlsafe(24)
     with connect() as db:
         expired = db.execute("""SELECT project_id,user_id,request_key,storage_key FROM document_upload_intents
             WHERE state='pending' AND lease_until<now() ORDER BY lease_until FOR UPDATE SKIP LOCKED LIMIT 100""").fetchall()
@@ -206,6 +227,23 @@ def cleanup_document_storage():
             db.execute('DELETE FROM document_upload_intents WHERE document_id=%s', (doc_id,))
             db.execute('UPDATE project_documents SET current_version_id=NULL WHERE id=%s', (doc_id,))
             db.execute('DELETE FROM project_documents WHERE id=%s', (doc_id,))
+        # Gradually apply the limit to existing libraries, including recently archived files.
+        over_limit = db.execute("""SELECT d.id FROM project_documents d WHERE EXISTS (
+            SELECT 1 FROM document_versions v WHERE v.document_id=d.id OFFSET %s)
+            ORDER BY d.id LIMIT 20 FOR UPDATE OF d SKIP LOCKED""", (RETAINED_VERSIONS,)).fetchall()
+        for doc in over_limit:
+            prune_versions(db, doc['id'])
+    deleted = False
+    for _ in range(20):
+        if not delete_next_object(connect):
+            break
+        deleted = True
+    return deleted
+
+
+def delete_next_object(connect):
+    token = secrets.token_urlsafe(24)
+    with connect() as db:
         job = db.execute("""SELECT storage_key FROM document_object_cleanup
             WHERE available_at<=now() AND (lease_until IS NULL OR lease_until<now())
             ORDER BY available_at,storage_key FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()

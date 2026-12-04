@@ -206,6 +206,8 @@ In edit mode, toggle **Schedule members** below the table. This setting is share
 
 When the server operator enables documents and a project administrator enables them in **Project settings → Features**, project members can open **Documents**. Upload a file with an optional title, then select it to download versions, upload a new version, read extracted text, or link it to a task. A document must finish processing before its content can be searched; retry a failed version from its details. Project administrators can rename or archive documents. For public intake, administrators may explicitly share the current file version with guests for read-only listing and download. Uploading a new version or archiving the document automatically hides the share. Guests cannot search document contents or use wiki and agent document features.
 
+Taskline retains the latest three versions of each document, including the current version. Uploading a new version removes the oldest version beyond that limit. Removed versions and passages cannot be opened or downloaded; links and citations to them become unavailable.
+
 ![Document library with a selected document and its versions](images/user-guide/en/documents.webp)
 
 Search uses extracted passages; select a result to open its document. The project wiki can be edited and published by project administrators. Where enabled, AI can suggest a wiki draft; review the suggestion before applying it and publishing. Source changes may mark a generated overview as stale. The server operator controls whether document content can be sent to the model and whether external MCP agents can use document tools; see [installation](install.md#optional-project-documents).
