@@ -77,7 +77,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(self.client.patch(f'{self.base}/{docid}',json={'title':'New'}).status_code,403)
         self.assertEqual(self.client.delete(f'{self.base}/{docid}').status_code,403)
         self.actor={'id':self.guest,'is_admin':False}
-        self.assertEqual(self.client.get(self.base).status_code,404)
+        self.assertEqual(self.client.get(self.base).json()['documents'],[])
         self.assertEqual(self.client.get(download).status_code,404)
         self.actor={'id':self.uid,'is_admin':False}
         self.assertEqual(self.client.patch(f'{self.base}/{docid}',json={'title':'Renamed'}).json()['title'],'Renamed')
@@ -117,9 +117,9 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual([d['id'] for d in listing.json()['items']],[docid])
         shared_download=f'{self.base}/shared/{docid}/versions/{version}/download'
         self.assertEqual(self.client.get(shared_download).content,b'Version one')
-        self.assertEqual(self.client.get(self.base).status_code,404)
-        self.assertEqual(self.client.get(f'{self.base}/{docid}').status_code,404)
-        self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version}/download').status_code,404)
+        self.assertEqual(self.client.get(self.base).status_code,200)
+        self.assertEqual(self.client.get(f'{self.base}/{docid}').status_code,200)
+        self.assertEqual(self.client.get(f'{self.base}/{docid}/versions/{version}/download').status_code,200)
         self.actor={'id':self.uid,'is_admin':False}
         self.assertLess(self.client.delete(f'{self.base}/{docid}/share').status_code,300)
         self.actor={'id':self.guest,'is_admin':False}
@@ -299,3 +299,79 @@ class DocumentTest(unittest.TestCase):
         with app.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM document_versions WHERE document_id=%s',(docid,)).fetchone()['n'],3)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM document_passages WHERE version_id=ANY(%s)',(version_ids[1:4],)).fetchone()['n'],0)
+
+    def test_document_audience_filters_reads_writes_and_replay(self):
+        def create(level,key):
+            data={'request_key':key,'title':level,'access_level':level}
+            return self.client.post(self.base,data=data,files={'file':('spec.txt',level.encode(),'text/plain')})
+        own_private=create('admin','dev-private')
+        self.assertEqual(own_private.status_code,201,own_private.text)
+        own_id=own_private.json()['id']
+        self.assertEqual(own_private.json()['access_level'],'admin')
+        self.assertNotIn('versions',own_private.json())
+        self.assertEqual(self.client.get(f'{self.base}/{own_id}').status_code,404)
+        settings=self.client.get(self.base+'/my-access-settings').json()['documents']
+        self.assertIn(own_id,[d['id'] for d in settings])
+        self.assertEqual(self.client.patch(f'{self.base}/{own_id}',json={'title':'Not allowed'}).status_code,403)
+        self.assertEqual(self.client.patch(f'{self.base}/{own_id}',json={'access_level':'developer'}).status_code,200)
+        self.assertEqual(self.client.get(f'{self.base}/{own_id}').status_code,200)
+        dev_doc=self.upload('default').json()
+        self.assertEqual(dev_doc['access_level'],'developer')
+        self.actor={'id':self.uid,'is_admin':False}
+        public=create('everyone','everyone').json()
+        restricted=create('admin','admin').json()
+        before=public['current_version_id']
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET recommended_access_level='admin' WHERE id=%s",(public['id'],))
+        replacement=self.client.post(f"{self.base}/{public['id']}/versions",data={'request_key':'public-revision','expected_current_version':str(before)},files={'file':('spec.txt',b'new public','text/plain')})
+        self.assertEqual(replacement.status_code,201,replacement.text)
+        current=replacement.json()['current_version_id']
+        self.assertIsNone(replacement.json()['recommended_access_level'])
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET recommended_access_level='admin' WHERE id=%s",(public['id'],))
+        self.assertEqual({x['id'] for x in self.client.get(self.base).json()['documents']},{public['id'],restricted['id'],dev_doc['id'],own_id})
+        self.actor={'id':self.dev,'is_admin':False}
+        developer_docs=self.client.get(self.base).json()['documents']
+        self.assertEqual({x['id'] for x in developer_docs},{public['id'],dev_doc['id'],own_id})
+        self.assertNotIn('recommended_access_level',next(x for x in developer_docs if x['id']==public['id']))
+        for method,path in [('get',f"{self.base}/{restricted['id']}"),('get',f"{self.base}/{restricted['id']}/versions/{restricted['current_version_id']}/download"),('put',f"{self.base}/{restricted['id']}/tasks/{self.task}"),('delete',f"{self.base}/{restricted['id']}/tasks/{self.task}")]:
+            self.assertEqual(getattr(self.client,method)(path).status_code,404)
+        self.assertEqual(self.client.post(f"{self.base}/{restricted['id']}/versions",data={'request_key':'no','expected_current_version':str(restricted['current_version_id'])},files={'file':('spec.txt',b'no','text/plain')}).status_code,404)
+        self.actor={'id':self.guest,'is_admin':False}
+        self.assertEqual([x['id'] for x in self.client.get(self.base).json()['documents']],[public['id']])
+        detail=self.client.get(f"{self.base}/{public['id']}")
+        self.assertEqual(detail.status_code,200)
+        self.assertNotIn('versions',detail.json())
+        self.assertEqual(self.client.get(f"{self.base}/{public['id']}/versions/{before}/download").status_code,404)
+        self.assertEqual(self.client.get(f"{self.base}/{public['id']}/versions/{current}/download").content,b'new public')
+        self.assertEqual(self.client.get(f"{self.base}/{dev_doc['id']}").status_code,404)
+        self.assertNotEqual(self.client.put(f"{self.base}/{public['id']}/tasks/{self.task}").status_code,204)
+        self.actor={'id':self.uid,'is_admin':False}
+        with app.connect() as db:
+            db.execute('UPDATE project_documents SET shared_version_id=%s WHERE id=%s',(current,public['id']))
+        changed=self.client.patch(f"{self.base}/{public['id']}",json={'access_level':'admin'})
+        self.assertEqual(changed.status_code,200,changed.text)
+        self.assertIsNone(changed.json()['shared_version_id'])
+        self.assertEqual(self.client.patch(f"{self.base}/{dev_doc['id']}",json={'access_level':'admin'}).status_code,200)
+        self.actor={'id':self.dev,'is_admin':False}
+        # An old completed request cannot reveal a document made admin-only later.
+        replay=self.upload('default')
+        self.assertEqual(replay.status_code,201,replay.text)
+        self.assertEqual(replay.json()['id'],dev_doc['id'])
+        self.assertNotIn('versions',replay.json())
+        self.assertNotIn('description',replay.json())
+        self.actor={'id':self.guest,'is_admin':False}
+        self.assertEqual(self.client.get(self.base).json()['documents'],[])
+        self.assertEqual(self.client.get(f"{self.base}/{public['id']}/versions/{current}/download").status_code,404)
+
+    def test_upload_rechecks_visibility_before_committing(self):
+        doc=self.upload().json();docid=doc['id'];version=doc['current_version_id']
+        def restrict(key,data):
+            self.objects[key]=data
+            with app.connect() as db:
+                db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s",(docid,))
+        with patch('backend.document_storage.put',side_effect=restrict):
+            response=self.client.post(f'{self.base}/{docid}/versions',data={'request_key':'changed-permission','expected_current_version':str(version)},files={'file':('spec.txt',b'no longer allowed','text/plain')})
+        self.assertEqual(response.status_code,404)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM document_versions WHERE document_id=%s',(docid,)).fetchone()['n'],1)

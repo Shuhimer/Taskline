@@ -166,3 +166,67 @@ class WikiTest(unittest.TestCase):
         with app.connect() as db:
             self.assertEqual(db.execute('SELECT status,published_revision FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone(), {'status':'draft','published_revision':0})
             self.assertEqual(db.execute('SELECT count(*) AS n FROM wiki_revisions').fetchone()['n'],0)
+
+    def test_uncited_restricted_input_protects_generated_wiki_everywhere(self):
+        admin, member, _ = self.users
+        with app.connect() as db:
+            secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'admin') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
+            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,1,'secret-key','secret.txt','text/plain',4,'hash',%s) RETURNING id""", (secret,self.ids[0])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,secret))
+            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Secret input')", (version,))
+            wiki.enqueue_document(db,self.project,secret,1)
+        citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with patch.object(wiki,'_generate',return_value=('Derived from both [1]',[citation])): wiki.process_one()
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual(len(page['suggestion_dependencies']),2)
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Edited',body='Reviewed derived content [1]',expected_version=1),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        with self.assertRaises(HTTPException): self.call('/published/{page_id}','GET',page_id=self.project,user=member)
+        with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=1,user=member)
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='developer' WHERE id=%s", (secret,))
+            db.execute('UPDATE projects SET public_intake=true WHERE id=%s', (self.project,))
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Reviewed derived content [1]')
+        with self.assertRaises(HTTPException): self.call('', 'GET',user=self.users[2])
+        sources = self.call('/published/{page_id}','GET',page_id=self.project,user=member)['sources']
+        self.assertEqual({item['document_id'] for item in sources}, {self.doc,secret})
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        # The secret is still readable to the manager, but no longer an input to
+        # the new suggestion; retaining its old title would drop its protection.
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Sensitive old title',body='Old [1]',expected_version=2),user=admin)
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed' WHERE version_id=%s", (version,))
+        self.call('/regenerate','POST',user=admin)
+        with patch.object(wiki,'_generate',return_value=('New public [1]',[citation])): wiki.process_one()
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual({d['document_id'] for d in page['suggestion_dependencies']}, {self.doc})
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=3,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=4),user=admin)
+        page = self.call('', 'GET',user=member)['page']
+        self.assertEqual((page['title'],page['body']), ('Project overview','New public [1]'))
+
+    def test_legacy_unknown_dependencies_fail_closed(self):
+        admin, member, _ = self.users
+        with app.connect() as db:
+            db.execute("""INSERT INTO project_wiki(project_id,title,body,status,published_title,published_body,published_revision)
+                VALUES(%s,'Old','Old draft','published','Old','Old published',1)""", (self.project,))
+            db.execute("INSERT INTO wiki_revisions(project_id,revision,title,body,citations) VALUES(%s,1,'Old','Old published','[]')", (self.project,))
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertIsNone(page['body'])
+        self.assertIsNone(page['published_body'])
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        self.assertFalse(self.call('/revisions','GET',user=admin)['items'][0]['available'])
+        with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=1,user=admin)
+        self.call('/regenerate','POST',user=admin)
+        citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with patch.object(wiki,'_generate',return_value=('Fresh [1]',[citation])): wiki.process_one()
+        page = self.call('', 'GET',user=admin)['page']
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual((page['title'],page['body']), ('Project overview','Fresh [1]'))

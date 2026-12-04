@@ -7,6 +7,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 
+if __package__:
+    from .document_access import visible_sql
+else:
+    from document_access import visible_sql
+
+
 class ShareVersion(BaseModel):
     version_id: int = Field(gt=0)
 
@@ -23,9 +29,9 @@ def router_for(main):
         if manager and project["role"] != "admin":
             raise HTTPException(403, "Project administrator access is required.")
 
-    shared = """ FROM project_documents d JOIN document_versions v
-        ON (v.document_id,v.id)=(d.id,d.shared_version_id)
-        WHERE d.project_id=%s AND d.current_version_id=d.shared_version_id AND d.archived_at IS NULL"""
+    shared = f""" FROM project_documents d JOIN document_versions v
+        ON (v.document_id,v.id)=(d.id,d.current_version_id)
+        WHERE d.project_id=%s AND {visible_sql("guest")} AND d.archived_at IS NULL"""
 
     @router.get(base + "/shared")
     def list_shared_documents(project_id: main.TaskId, user: dict = user_dep,
@@ -60,10 +66,12 @@ def router_for(main):
                                user: dict = user_dep):
         with main.connect() as db:
             check(db, project_id, user, True)
-            row = db.execute("SELECT current_version_id FROM project_documents WHERE project_id=%s AND id=%s "
+            row = db.execute("SELECT current_version_id,access_level FROM project_documents WHERE project_id=%s AND id=%s "
                              "AND archived_at IS NULL FOR UPDATE", (project_id, document_id)).fetchone()
             if not row:
                 raise HTTPException(404, "Document not found.")
+            if row["access_level"] != "developer":
+                raise HTTPException(409, "Revision sharing is available for developer-level documents only.")
             if row["current_version_id"] != data.version_id:
                 raise HTTPException(409, "The document version has changed.")
             db.execute("UPDATE project_documents SET shared_version_id=%s WHERE id=%s", (data.version_id, document_id))

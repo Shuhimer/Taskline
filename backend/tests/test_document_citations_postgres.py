@@ -87,7 +87,7 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_wiki_is_opt_in_current_published_only_and_guest_denied(self):
         with app.connect() as db:
             db.execute("""INSERT INTO project_wiki(project_id,status,published_title,published_body,published_revision,
-                title,body,suggestion) VALUES(%s,'published','Public reviewed','Published content',1,'Private draft','Draft secret','Suggestion secret')""", (self.pid,))
+                title,body,suggestion,published_dependencies) VALUES(%s,'published','Public reviewed','Published content',1,'Private draft','Draft secret','Suggestion secret','[]'::jsonb)""", (self.pid,))
             guest = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Guest','guest@example.test','x') RETURNING id").fetchone()['id']
             db.execute('INSERT INTO api_tokens(token_hash,user_id) VALUES(%s,%s)', (app.token_digest('member-token'),self.uid))
             db.execute('INSERT INTO api_tokens(token_hash,user_id) VALUES(%s,%s)', (app.token_digest('guest-token'),guest))
@@ -122,8 +122,8 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
     async def test_published_wiki_evidence_and_dependent_history_invalidation(self):
         citations = [{'version_id':self.version,'document_id':self.did,'revision':1,'ordinal':0}]
         with app.connect() as db:
-            db.execute("""INSERT INTO project_wiki(project_id,status,published_title,published_body,published_revision,published_citations)
-                VALUES(%s,'published','Reviewed page','Reviewed text',1,%s::jsonb)""", (self.pid,json.dumps(citations)))
+            db.execute("""INSERT INTO project_wiki(project_id,status,published_title,published_body,published_revision,published_citations,published_dependencies)
+                VALUES(%s,'published','Reviewed page','Reviewed text',1,%s::jsonb,%s::jsonb)""", (self.pid,json.dumps(citations),json.dumps(citations)))
         prompts = []
         def provider(request):
             prompts.append(json.loads(request.content))
@@ -175,8 +175,148 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         clean = [{k:v for k,v in source.items() if k not in ('title','page')} for source in dependent['sources']]
         self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':dependent['message'],'sources':clean})).status_code,204)
         with app.connect() as db:
-            db.execute('UPDATE project_wiki SET published_revision=2 WHERE project_id=%s', (self.pid,))
+            db.execute('UPDATE project_wiki SET published_dependencies=NULL WHERE project_id=%s', (self.pid,))
         self.assertEqual((await self.client.get(self.path)).json(), [])
+        with app.connect() as db:
+            db.execute('UPDATE project_wiki SET published_revision=2,published_dependencies=%s::jsonb WHERE project_id=%s', (json.dumps(citations),self.pid))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+
+    async def test_guest_history_visibility_and_legacy_pinned_share(self):
+        await self.save_answer()
+        with app.connect() as db:
+            owner = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','visibility-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (owner,self.pid))
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.pid,self.uid))
+            db.execute("UPDATE project_documents SET access_level='everyone' WHERE id=%s", (self.did,))
+        self.assertEqual(len((await self.client.get(self.path)).json()), 1)
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='developer',shared_version_id=current_version_id WHERE id=%s", (self.did,))
+        self.assertEqual(len((await self.client.get(self.path)).json()), 1)
+        with app.connect() as db:
+            db.execute('UPDATE project_documents SET shared_version_id=NULL WHERE id=%s', (self.did,))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.did,))
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'developer')", (self.pid,self.uid))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+
+    async def test_guest_can_ground_everyone_document_not_wiki(self):
+        with app.connect() as db:
+            owner = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','guest-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (owner,self.pid))
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.pid,self.uid))
+            db.execute("UPDATE project_documents SET access_level='everyone' WHERE id=%s", (self.did,))
+        prompts = []
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            if len(prompts) == 1:
+                call = {'id':'evidence','type':'function','function':{'name':'search_documents',
+                    'arguments':json.dumps({'project_id':self.pid,'q':'private'})}}
+                msg={'role':'assistant','content':None,'tool_calls':[call]}
+            else:
+                msg={'role':'assistant','content':'Grounded response.'}
+            return httpx.Response(200,json={'choices':[{'message':msg}]})
+        original = httpx.AsyncClient
+        def create_client(**kwargs):
+            if 'transport' not in kwargs: kwargs['transport'] = httpx.MockTransport(provider)
+            return original(**kwargs)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}), patch('backend.agent.httpx.AsyncClient',side_effect=create_client):
+            result = await self.client.post('/api/agent/chat',json={'message':'Summarize','project_id':self.pid})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(result.json()['message'],'Grounded response.')
+        self.assertEqual(result.json()['sources'][0]['document_id'],self.did)
+        names={entry['function']['name'] for entry in prompts[0]['tools']}
+        self.assertIn('search_documents', names)
+        self.assertNotIn('read_project_wiki', names)
+
+    async def test_guest_mcp_honors_live_visibility_and_pinned_share(self):
+        with app.connect() as db:
+            owner = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','mcp-guest-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (owner,self.pid))
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.pid,self.uid))
+            db.execute("UPDATE project_documents SET access_level='everyone' WHERE id=%s", (self.did,))
+            db.execute('INSERT INTO api_tokens(user_id,token_hash) VALUES(%s,%s)', (self.uid,app.token_digest('guest-evidence-token')))
+        async def call(name, arguments):
+            response=await self.client.post('/api/mcp',headers={'Authorization':'Bearer guest-evidence-token'},json={
+                'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':name,'arguments':arguments}})
+            self.assertEqual(response.status_code,200,response.text)
+            payload=response.json()['result']
+            return payload.get('isError',False),json.loads(payload['content'][0]['text'])
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'true'}):
+            args={'project_id':self.pid,'document_id':self.did}
+            error, output=await call('read_document_passages',args)
+            self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
+            with app.connect() as db:
+                db.execute("UPDATE project_documents SET access_level='developer',shared_version_id=NULL WHERE id=%s", (self.did,))
+            error, output=await call('read_document_passages',args)
+            self.assertTrue(error);self.assertEqual(output['status'],404)
+            with app.connect() as db:
+                db.execute('UPDATE project_documents SET shared_version_id=current_version_id WHERE id=%s', (self.did,))
+            error, output=await call('read_document_passages',args)
+            self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
+            error, output=await call('read_project_wiki',{'project_id':self.pid,'page_id':self.pid})
+            self.assertTrue(error);self.assertEqual(output['status'],404)
+
+    async def test_downgrade_after_retrieval_blocks_sending_evidence_to_model(self):
+        with app.connect() as db:
+            owner = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','before-model-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (owner,self.pid))
+        prompts=[]
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            call={'id':'evidence','type':'function','function':{'name':'search_documents',
+                'arguments':json.dumps({'project_id':self.pid,'q':'private'})}}
+            return httpx.Response(200,json={'choices':[{'message':{'role':'assistant','content':None,'tool_calls':[call]}}]})
+        original=httpx.AsyncClient
+        def create_client(**kwargs):
+            if 'transport' not in kwargs: kwargs['transport']=httpx.MockTransport(provider)
+            return original(**kwargs)
+        from backend import agent
+        validate=agent.valid_sources
+        changed=False
+        def revoke_before_validation(db,user_id,project_id,sources):
+            nonlocal changed
+            if sources and not changed:
+                changed=True
+                with app.connect() as other:
+                    other.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.pid,self.uid))
+            return validate(db,user_id,project_id,sources)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}), patch('backend.agent.httpx.AsyncClient',side_effect=create_client), patch('backend.agent.valid_sources',side_effect=revoke_before_validation):
+            result=await self.client.post('/api/agent/chat',json={'message':'Summarize','project_id':self.pid})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(len(prompts),1)
+        self.assertNotIn('private evidence',json.dumps(prompts[0]))
+        self.assertNotIn('sources',result.json())
+        self.assertIn('no longer available',result.json()['message'])
+
+    async def test_downgrade_during_model_call_stops_followup_tool(self):
+        with app.connect() as db:
+            owner = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','downgrade-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s', (owner,self.pid))
+            task = db.execute("INSERT INTO tasks(project_id,title,sort_position) VALUES(%s,'Task',1) RETURNING id", (self.pid,)).fetchone()['id']
+        prompts=[]
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            if len(prompts)==1:
+                name,args='search_documents',{'project_id':self.pid,'q':'private'}
+            else:
+                self.assertIn('private evidence',prompts[-1]['messages'][-1]['content'])
+                with app.connect() as db:
+                    db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s', (self.pid,self.uid))
+                name,args='add_comment',{'project_id':self.pid,'task_id':task,'body':{'body':'Should not be posted'}}
+            call={'id':str(len(prompts)),'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
+            return httpx.Response(200,json={'choices':[{'message':{'role':'assistant','content':None,'tool_calls':[call]}}]})
+        original=httpx.AsyncClient
+        def create_client(**kwargs):
+            if 'transport' not in kwargs: kwargs['transport']=httpx.MockTransport(provider)
+            return original(**kwargs)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}), patch('backend.agent.httpx.AsyncClient',side_effect=create_client):
+            result=await self.client.post('/api/agent/chat',json={'message':'Summarize and comment','project_id':self.pid,'apply_changes':True})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertNotIn('sources',result.json())
+        self.assertIn('no longer available',result.json()['message'])
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM task_comments WHERE task_id=%s', (task,)).fetchone()['n'], 0)
 
     async def test_document_evidence_returns_verified_sources(self):
         prompts = []

@@ -89,6 +89,14 @@ Toggle a rectangular work schedule selection with `POST /api/projects/{project_i
 
 For an authenticated image preview, use `GET /api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview`. PNG, JPEG, GIF, and WebP images up to 20 million decoded pixels are re-encoded as PNG; animated images use the first frame. The original attachment remains available at the existing download endpoint.
 
+## Document access for API and agent clients
+
+Document access is scoped to the project first. The `access_level` values are `everyone` (project-accessible users), `developer` (project developers and administrators, the default), and `admin` (project administrators). The document author who is still a project member or an effective project administrator can set or change this level. `everyone` does not make a private project public. A public-intake guest is limited to the current version of an Everyone document. That level remains in effect for later versions; archiving hides the document. The earlier explicit guest share on a Developer document is limited to the selected current file version and disappears on replacement or archive.
+
+Document search, citations, wiki sources, and agent access must respect the caller's project and document permissions. Wiki editing and publishing require a project administrator. The server operator must separately enable document model and MCP access; see [installation](install.md#optional-project-documents). Always recheck permissions and current versions before using saved links or evidence.
+
+When project documents are enabled and the deployment has `TASKLINE_DOCUMENT_MODEL_ENABLED=true` and `OPENAI_MODEL` configured, the worker automatically recommends a scope for indexed current versions, including existing documents. It is advisory only and never changes the access level; the author who is still a project member or an effective administrator can apply a change. Guests can search accessible current passages, while wiki access is member-only.
+
 ## WBS and task relationship API
 
 Project administrators and developers can change parents and related links. These paths are under `/api/projects/{project_id}/tasks/{task_id}`:

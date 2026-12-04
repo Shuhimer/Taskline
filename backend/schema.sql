@@ -365,6 +365,12 @@ CREATE TABLE IF NOT EXISTS wiki_revisions (
     published_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(project_id, revision)
 );
+-- NULL means that an older publication predates dependency tracking and must
+-- not be treated as source-free. New manual pages explicitly record [].
+ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS draft_dependencies jsonb,
+    ADD COLUMN IF NOT EXISTS suggestion_dependencies jsonb,
+    ADD COLUMN IF NOT EXISTS published_dependencies jsonb;
+ALTER TABLE wiki_revisions ADD COLUMN IF NOT EXISTS dependencies jsonb;
 -- Preserve the current publication for deployments upgrading from the first wiki release.
 INSERT INTO wiki_revisions(project_id,revision,title,body,citations,published_at)
     SELECT project_id,published_revision,published_title,published_body,published_citations,published_at
@@ -401,6 +407,14 @@ CREATE TABLE IF NOT EXISTS document_object_cleanup (
 
 -- A sharing decision is scoped to exactly one reviewed file version.
 ALTER TABLE project_documents ADD COLUMN IF NOT EXISTS shared_version_id bigint;
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS recommend_after timestamptz;
+ALTER TABLE project_documents ADD COLUMN IF NOT EXISTS access_level text NOT NULL DEFAULT 'developer'
+    CHECK (access_level IN ('everyone','developer','admin'));
+ALTER TABLE project_documents ADD COLUMN IF NOT EXISTS recommended_access_level text
+    CHECK (recommended_access_level IN ('everyone','developer','admin'));
+CREATE INDEX IF NOT EXISTS project_documents_pending_recommendation
+    ON project_documents(current_version_id)
+    WHERE recommended_access_level IS NULL AND archived_at IS NULL;
 
 -- Deleting a project or expiring an intent must not orphan private objects.
 CREATE OR REPLACE FUNCTION taskline_queue_document_objects() RETURNS trigger LANGUAGE plpgsql AS $$

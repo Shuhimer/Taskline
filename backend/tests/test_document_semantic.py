@@ -20,9 +20,28 @@ class EmbeddingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 semantic._vectors(["first", "second"], "test", 3)
 
+    def test_visibility_is_applied_before_vector_limit(self):
+        from backend import document_access
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = []
+        context = Mock()
+        context.__enter__ = Mock(return_value=db)
+        context.__exit__ = Mock(return_value=False)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': 'true',
+                                     'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true',
+                                     'TASKLINE_DOCUMENT_EMBEDDINGS_MODEL': 'test',
+                                     'TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS': '2'}), \
+             patch.object(semantic, '_installed', return_value=True), \
+             patch.object(semantic, '_vectors', return_value=['[1,0]']), \
+             patch.object(document_access, 'visible_sql', return_value='d.shared_version_id=d.current_version_id'):
+            semantic.search_vector(1, 'query', 5, lambda: context, role='guest')
+        sql = db.execute.call_args.args[0]
+        self.assertLess(sql.index('d.shared_version_id=d.current_version_id'), sql.index('ORDER BY'))
+        self.assertIn("j.status='ready'", sql)
+
     def test_disabled_processing_makes_no_provider_call(self):
         with patch.dict(os.environ, {"TASKLINE_DOCUMENT_MODEL_ENABLED": "false"}):
-            self.assertEqual(semantic.search_vector(1, "private", 3, None), [])
+            self.assertEqual(semantic.search_vector(1, "private", 3, None, role="developer"), [])
             semantic.embed_passages(1, [{"ordinal": 0, "content": "private"}], None)
 
 
@@ -54,6 +73,7 @@ class VectorQueryTest(unittest.TestCase):
                     size_bytes,sha256,created_by) VALUES(%s,1,%s,'notes.txt','text/plain',5,%s,%s) RETURNING id""",
                                      (doc, f"test-{i}", "a"*64, uid)).fetchone()["id"]
                 db.execute("UPDATE project_documents SET current_version_id=%s WHERE id=%s", (version, doc))
+                db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
                 db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,1,'acceptance criteria')", (version,))
                 records.append(version)
         config = {"TASKLINE_DOCUMENTS_ENABLED": "true", "TASKLINE_DOCUMENT_MODEL_ENABLED": "true",
@@ -61,9 +81,20 @@ class VectorQueryTest(unittest.TestCase):
         with patch.dict(os.environ, config), patch.object(semantic, "_vectors", return_value=["[0.8,0.2]"]):
             for version in records:
                 semantic.embed_passages(version, [{"ordinal": 1, "content": "acceptance criteria"}], connect)
-            rows = semantic.search_vector(project_ids[0], "release conditions", 5, connect)
+            rows = semantic.search_vector(project_ids[0], "release conditions", 5, connect, role="developer")
             self.assertEqual([r["version_id"] for r in rows], records[:1])
-            self.assertEqual(semantic.search_vector(project_ids[0], "release conditions", 5, connect, task_id=999), [])
+            self.assertEqual(semantic.search_vector(project_ids[0], "release conditions", 5, connect, role="developer", task_id=999), [])
             with connect() as db:
-                db.execute("UPDATE project_documents SET archived_at=now() WHERE current_version_id=%s", (records[0],))
-            self.assertEqual(semantic.search_vector(project_ids[0], "release conditions", 5, connect), [])
+                db.execute("UPDATE project_documents SET access_level='admin' WHERE current_version_id=%s", (records[0],))
+                visible_doc = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Public',%s,'everyone') RETURNING id", (project_ids[0], uid)).fetchone()['id']
+                visible_version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                    VALUES(%s,1,'public-key','notes.txt','text/plain',5,%s,%s) RETURNING id""", (visible_doc, 'b'*64, uid)).fetchone()['id']
+                db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (visible_version, visible_doc))
+                db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (visible_version,))
+                db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,1,'acceptance criteria')", (visible_version,))
+            semantic.embed_passages(visible_version, [{'ordinal': 1, 'content': 'acceptance criteria'}], connect)
+            self.assertEqual([r['version_id'] for r in semantic.search_vector(project_ids[0], 'release conditions', 1, connect, role='guest')], [visible_version])
+            self.assertEqual([r['version_id'] for r in semantic.search_vector(project_ids[0], 'release conditions', 1, connect, role='developer')], [visible_version])
+            with connect() as db:
+                db.execute("UPDATE project_documents SET archived_at=now() WHERE current_version_id=ANY(%s)", ([records[0],visible_version],))
+            self.assertEqual(semantic.search_vector(project_ids[0], "release conditions", 5, connect, role="developer"), [])

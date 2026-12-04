@@ -28,11 +28,12 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import directory_provider, document_storage, identities, sso
+    from . import directory_provider, document_access, document_storage, identities, sso
     from .migrate import migrate
 else:
     import directory_provider
     import document_storage
+    import document_access
     import identities
     import sso
     from migrate import migrate
@@ -594,7 +595,7 @@ def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None 
                 "manage_settings_members_tags": manager,
                 "transfer_ownership": bool(owner or user["is_admin"]),
                 "view_roster": bool(project["roster_enabled"]),
-                "view_documents": bool(project.get("documents_enabled")),
+                "view_documents": bool(project.get("documents_enabled") or project.get("shared_documents_available")),
                 "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
                 "edit_other_members_roster": bool(project["roster_enabled"] and manager),
                 "comment_and_attach": True,
@@ -1141,20 +1142,23 @@ def preview_task_transfer(project_id: TaskId, destination_project_id: TaskId,
     data = TaskTransfer(destination_project_id=destination_project_id, task_ids=task_ids)
     with connect() as db:
         ids, old_parents = task_transfer_plan(db, project_id, data, user)
-        effects = db.execute("""SELECT
+        project = get_project(db, project_id, user)
+        visibility = document_access.visible_sql(project["role"])
+        effects = db.execute(f"""SELECT
             (SELECT count(*) FROM tasks t WHERE t.project_id=%s AND t.id=ANY(%s) AND t.status='doing'
                 AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=%s AND m.user_id=t.assignee_id)) AS requeued_count,
             (SELECT count(*) FROM task_relations r WHERE r.project_id=%s AND
                 ((r.first_id=ANY(%s)) <> (r.second_id=ANY(%s)))) AS removed_cross_project_links,
             (SELECT count(*) FROM task_comments WHERE task_id=ANY(%s)) AS comment_count,
             (SELECT count(*) FROM task_attachments WHERE task_id=ANY(%s)) AS attachment_count,
-            (SELECT count(*) FROM document_task_links WHERE project_id=%s AND task_id=ANY(%s)) AS removed_document_links,
+            (SELECT count(*) FROM document_task_links l JOIN project_documents d ON (d.project_id,d.id)=(l.project_id,l.document_id)
+                WHERE l.project_id=%s AND l.task_id=ANY(%s) AND d.archived_at IS NULL AND {visibility}) AS removed_document_links,
             (SELECT count(*) FROM task_history WHERE project_id=%s AND task_id=ANY(%s)) AS history_count,
             (SELECT count(DISTINCT pt.name) FROM task_tags tt JOIN project_tags pt
                 ON pt.id=tt.tag_id AND pt.project_id=tt.project_id WHERE tt.project_id=%s AND tt.task_id=ANY(%s)
                 AND NOT EXISTS (SELECT 1 FROM project_tags d WHERE d.project_id=%s AND d.name=pt.name)) AS new_tag_count""",
             (project_id, ids, destination_project_id, project_id, ids, ids, ids, ids, project_id, ids, project_id, ids, project_id, ids, destination_project_id)).fetchone()
-        if not get_project(db, project_id, user).get('documents_enabled'):
+        if not project.get('documents_enabled'):
             effects.pop('removed_document_links', None)
         return {"source_project_id": project_id, "destination_project_id": destination_project_id,
                 "task_ids": ids, "moved_count": len(ids), "old_parent_ids": old_parents, **effects}

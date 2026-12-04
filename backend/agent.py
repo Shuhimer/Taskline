@@ -100,7 +100,7 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
             continue
         for method, op in methods.items():
             # Only the published wiki text is eligible; management and drafts are never tools.
-            if "/wiki" in path and (not document_mode or method != "get" or not re.fullmatch(r"/api/projects/\{project_id\}/wiki/published/\{page_id\}", path)):
+            if "/wiki" in path and (not document_mode or role == "guest" or method != "get" or not re.fullmatch(r"/api/projects/\{project_id\}/wiki/published/\{page_id\}", path)):
                 continue
             # Documents are opt-in and only bounded, read-only text retrieval is a tool.
             if "/documents" in path and (not document_mode or method != "get" or not (re.fullmatch(r"/api/projects/\{project_id\}/documents/search", path) or re.fullmatch(r"/api/projects/\{project_id\}/documents/\{document_id\}/passages", path))):
@@ -175,7 +175,7 @@ async def run_chat(request: Request, data: Chat, user):
             except ImportError:
                 from app import connect
             with connect() as db:
-                verified = valid_sources(db, user['id'], data.project_id, sources)
+                verified = valid_sources(db, user['id'], data.project_id, sources) if os.getenv('TASKLINE_DOCUMENT_MODEL_ENABLED', '').lower() == 'true' else None
                 if verified:
                     db.execute('UPDATE users SET used_document_evidence=true WHERE id=%s AND NOT used_document_evidence', (user['id'],))
             if verified is None:
@@ -210,8 +210,8 @@ async def run_chat(request: Request, data: Chat, user):
                     if detail.is_error:
                         raise HTTPException(detail.status_code, "Task not found.")
                     focused_tasks[task_id] = detail.json()
-        document_mode = bool(data.project_id and role != "guest" and permissions
-                             and permissions.get("view_documents") and
+        document_mode = bool(data.project_id and permissions
+                             and (permissions.get("view_documents") or permissions.get("view_shared_documents")) and
                              os.getenv("TASKLINE_DOCUMENT_MODEL_ENABLED", "").lower() == "true")
         if any(turn.sources for turn in data.history):
             # Every answer derived from a grounded prior turn inherits its sources.
@@ -247,7 +247,22 @@ async def run_chat(request: Request, data: Chat, user):
             "description": "If tools cannot resolve a necessary choice, ask one question in the user's language. Call alone and wait for a reply. Optionally suggest up to three short answers.",
             "parameters": Clarification.model_json_schema(),
         }})
+        def sources_still_authorized():
+            if not sources:
+                return True
+            if os.getenv("TASKLINE_DOCUMENT_MODEL_ENABLED", "").lower() != "true":
+                return False
+            try:
+                from .app import connect
+            except ImportError:
+                from app import connect
+            with connect() as db:
+                return valid_sources(db, user['id'], data.project_id, sources) is not None
+
         for _ in range(8):
+            # Source visibility can change while a model call or another tool is running.
+            if not sources_still_authorized():
+                return reply("")
             try:
                 result = await llm.post(provider, headers={"Authorization": "Bearer " + key} if key else {},
                     json={"model": model, "messages": messages, "tools": definitions})
@@ -262,12 +277,16 @@ async def run_chat(request: Request, data: Chat, user):
                 if proposals or receipts:
                     break
                 raise HTTPException(502, "Check the shared LLM connection and response format.") from None
+            if not sources_still_authorized():
+                return reply("")
             if not calls:
                 return reply(msg.get("content") or translate("The request has been processed.", lang))
             messages.append({"role": "assistant", "content": msg.get("content"), "tool_calls": calls})
             asking = any((call.get("function") or {}).get("name") == "ask_user" for call in calls)
             viewing = any((call.get("function") or {}).get("name") == "set_wbs_view" for call in calls)
             for call in calls:
+                if not sources_still_authorized():
+                    return reply("")
                 try:
                     name = call["function"]["name"]
                     args = json.loads(call["function"]["arguments"])
@@ -287,7 +306,8 @@ async def run_chat(request: Request, data: Chat, user):
                             if scope.get("is_leaf", True):
                                 raise ValueError("Invalid WBS scope.")
                         result = reply({"en": "Updating the WBS view.", "ko": "WBS 화면을 변경합니다.", "ja": "WBS画面を変更します。"}[lang])
-                        result["screen_action"] = {"type": "set_wbs_view", **change.model_dump(exclude_unset=True)}
+                        if not sources or result.get("sources"):
+                            result["screen_action"] = {"type": "set_wbs_view", **change.model_dump(exclude_unset=True)}
                         return result
                     if asking:
                         if len(calls) != 1:

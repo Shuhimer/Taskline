@@ -92,7 +92,7 @@ def embed_passages(version_id, passages, connect):
                                       DO UPDATE SET embedding=excluded.embedding""", records)
 
 
-def search_vector(project_id, query, limit, connect, *, task_id=None):
+def search_vector(project_id, query, limit, connect, *, role, task_id=None):
     """Called after authorization; caller rechecks access before returning fused results."""
     try:
         config = _configuration()
@@ -103,14 +103,20 @@ def search_vector(project_id, query, limit, connect, *, task_id=None):
             if not _installed(db):
                 return []
         vector, = _vectors([query], model, dimensions)
+        if __package__:
+            from .document_access import visible_sql
+        else:
+            from document_access import visible_sql
+        visibility = visible_sql(role, d='d')
         with connect() as db:
-            return db.execute("""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,
+            return db.execute(f"""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,
                     c.ordinal,c.page,c.content FROM project_documents d
                     JOIN projects pr ON pr.id=d.project_id AND pr.documents_enabled
                     JOIN document_versions v ON v.id=d.current_version_id
+                    JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                     JOIN document_passages c ON c.version_id=v.id
                     JOIN document_embeddings e ON (e.version_id,e.ordinal)=(c.version_id,c.ordinal)
-                    WHERE d.project_id=%s AND d.archived_at IS NULL AND e.model=%s AND e.dimensions=%s
+                    WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility}) AND e.model=%s AND e.dimensions=%s
                     AND (%s::bigint IS NULL OR EXISTS(SELECT 1 FROM document_task_links l
                         WHERE l.document_id=d.id AND l.task_id=%s))
                     ORDER BY e.embedding <=> %s::vector, d.id,c.ordinal LIMIT %s""",

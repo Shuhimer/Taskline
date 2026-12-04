@@ -3,6 +3,7 @@ import os
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from fastapi import HTTPException
 
 
 class DocumentSource(BaseModel):
@@ -32,27 +33,36 @@ def valid_sources(db, user_id, project_id, sources):
         return None
     verified = []
     try:
+        try:
+            from .document_access import read_project, visible_sql
+        except ImportError:
+            from document_access import read_project, visible_sql
+        role = read_project(db, project_id, {'id': user_id})['role']
         for raw in sources:
             source = (WikiSource if raw.get('kind') == 'wiki' else DocumentSource).model_validate(raw)
             if source.project_id != project_id:
                 return None
             if isinstance(source, WikiSource):
-                row = db.execute('''SELECT w.published_title,w.published_citations FROM project_wiki w
+                if role == 'guest':
+                    return None
+                row = db.execute('''SELECT w.published_title,w.published_citations,w.published_dependencies FROM project_wiki w
                     JOIN projects project ON project.id=w.project_id AND project.documents_enabled
                     JOIN users actor ON actor.id=%s
                     LEFT JOIN project_members m ON m.project_id=w.project_id AND m.user_id=actor.id
                     WHERE w.project_id=%s AND w.project_id=%s AND w.published_revision=%s AND w.status='published'
                       AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
                     (user_id, source.project_id, source.page_id, source.revision)).fetchone()
-                if row is None:
+                if row is None or row['published_dependencies'] is None:
                     return None
                 citations = [{'project_id': project_id, 'document_id': item['document_id'],
-                              'revision': item['revision'], 'ordinal': item['ordinal']} for item in row['published_citations']]
+                              'revision': item['revision'], 'ordinal': item['ordinal']}
+                             for item in [*row['published_citations'], *row['published_dependencies']]]
                 if citations and valid_sources(db, user_id, project_id, citations) is None:
                     return None
                 verified.append({**source.model_dump(), 'title': row['published_title']})
                 continue
-            row = db.execute('''SELECT d.title,p.page FROM project_documents d
+            visibility = visible_sql(role, 'd')
+            row = db.execute(f'''SELECT d.title,p.page FROM project_documents d
                 JOIN projects project ON project.id=d.project_id AND project.documents_enabled
                 JOIN users actor ON actor.id=%s
                 LEFT JOIN project_members m ON m.project_id=d.project_id AND m.user_id=actor.id
@@ -60,11 +70,12 @@ def valid_sources(db, user_id, project_id, sources):
                 JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                 JOIN document_passages p ON p.version_id=v.id AND p.ordinal=%s
                 WHERE d.project_id=%s AND d.id=%s AND v.revision=%s AND d.archived_at IS NULL
-                  AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
+                  AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id OR project.public_intake)
+                  AND ({visibility})''',
                 (user_id, source.ordinal, source.project_id, source.document_id, source.revision)).fetchone()
             if row is None:
                 return None
             verified.append({**source.model_dump(), 'title': row['title'], 'page': row['page']})
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (HTTPException, ValueError, TypeError, KeyError, AttributeError):
         return None
     return verified

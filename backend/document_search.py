@@ -185,6 +185,16 @@ def worker(once=False):
                 pass
             except Exception:
                 log.exception('Wiki indexing failed')
+        try:
+            if __package__:
+                from . import document_recommendations
+            else:
+                import document_recommendations
+            processed = document_recommendations.process_one() or processed
+        except ImportError:
+            pass
+        except Exception:
+            log.exception('Document access recommendation failed')
         if once:
             return
         if not processed:
@@ -194,10 +204,10 @@ def worker(once=False):
 def install_document_search(app):
     if __package__:
         from .app import User
-        from .documents import require_document_access
+        from .document_access import read_project, visible_sql
     else:
         from app import User
-        from documents import require_document_access
+        from document_access import read_project, visible_sql
 
     @app.get('/api/projects/{project_id}/documents/search')
     def search_documents(project_id: int, user: User, q: Annotated[str, Query(min_length=1, max_length=200)],
@@ -206,13 +216,14 @@ def install_document_search(app):
         if not q:
             raise HTTPException(422, 'Enter a search query.')
         with connect() as db:
-            require_document_access(db, project_id, user)
-            rows = db.execute("""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
+            project = read_project(db, project_id, user)
+            visibility = visible_sql(project['role'], d='d')
+            rows = db.execute(f"""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
                  p.ordinal,p.page,p.content FROM project_documents d
                  JOIN document_versions v ON v.id=d.current_version_id
                  JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                  JOIN document_passages p ON p.version_id=v.id
-                 WHERE d.project_id=%s AND d.archived_at IS NULL
+                 WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
                    AND (%s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
                    AND (position(lower(%s) in lower(p.content))>0 OR position(lower(%s) in lower(d.title))>0
                         OR position(lower(%s) in lower(v.filename))>0
@@ -226,7 +237,7 @@ def install_document_search(app):
                 from . import document_semantic
             else:
                 import document_semantic
-            semantic = document_semantic.search_vector(project_id, q, limit, connect, task_id=task_id)
+            semantic = document_semantic.search_vector(project_id, q, limit, connect, role=project['role'], task_id=task_id)
         except ImportError:
             semantic = []
         except Exception:
@@ -244,14 +255,15 @@ def install_document_search(app):
             results = [item[1] for item in sorted(scored.values(), key=lambda item: -item[0])]
         # Recheck permission, version and content after external vector service I/O.
         with connect() as db:
-            require_document_access(db, project_id, user)
+            project = read_project(db, project_id, user)
+            visibility = visible_sql(project['role'], d='d')
             if results:
-                valid = db.execute("""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
+                valid = db.execute(f"""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
                     p.ordinal,p.page,p.content FROM project_documents d
                   JOIN document_versions v ON v.id=d.current_version_id
                   JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                   JOIN document_passages p ON p.version_id=v.id
-                  WHERE d.project_id=%s AND d.archived_at IS NULL
+                  WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
                     AND (v.id,p.ordinal) IN (SELECT * FROM unnest(%s::bigint[],%s::int[]))
                     AND (%s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))""",
                   (project_id, [r['version_id'] for r in results], [r['ordinal'] for r in results], task_id, task_id)).fetchall()
@@ -267,11 +279,13 @@ def install_document_search(app):
                                limit: Annotated[int, Query(ge=1, le=100)] = 25,
                                revision: Annotated[int | None, Query(gt=0)] = None):
         with connect() as db:
-            require_document_access(db, project_id, user)
-            document = db.execute("""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,j.status
+            project = read_project(db, project_id, user)
+            visibility = visible_sql(project['role'], d='d')
+            historical = "AND v.id=d.current_version_id" if project['role'] == 'guest' else ""
+            document = db.execute(f"""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,j.status
                 FROM project_documents d JOIN document_versions v ON v.document_id=d.id
                 LEFT JOIN document_jobs j ON j.version_id=v.id
-                WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL
+                WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND ({visibility}) {historical}
                   AND ((%s::int IS NULL AND v.id=d.current_version_id) OR v.revision=%s)""",
                 (project_id, document_id, revision, revision)).fetchone()
             if not document:
@@ -287,11 +301,12 @@ def install_document_search(app):
     @app.post('/api/projects/{project_id}/documents/{document_id}/versions/{version_id}/retry', status_code=202)
     def retry_document_index(project_id: int, document_id: int, version_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db, project_id, user)
+            project = read_project(db, project_id, user)
             if project['role'] not in ('admin', 'developer'):
                 raise HTTPException(403, 'Project developer access is required.')
-            version = db.execute("""SELECT v.id FROM document_versions v JOIN project_documents d ON d.id=v.document_id
-                WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND d.current_version_id=v.id AND v.id=%s""",
+            visibility = visible_sql(project['role'], d='d')
+            version = db.execute(f"""SELECT v.id FROM document_versions v JOIN project_documents d ON d.id=v.document_id
+                WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND ({visibility}) AND d.current_version_id=v.id AND v.id=%s""",
                 (project_id, document_id, version_id)).fetchone()
             if not version:
                 raise HTTPException(404, 'Document version not found.')

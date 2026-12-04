@@ -30,15 +30,40 @@ def enqueue_document(db, project_id, document_id, revision):
             status='queued', locked_at=NULL, claim_token=NULL, error=NULL, updated_at=now()""", (project_id,))
 
 
-def source_stale(db, project_id, citations):
+def source_stale(db, project_id, citations, role='admin'):
+    # NULL is a legacy record with unknown model inputs, never a public source-free page.
+    if not isinstance(citations, list):
+        return True
+    if __package__:
+        from . import document_access
+    else:
+        import document_access
     for citation in citations:
+        if not isinstance(citation, dict) or any(k not in citation for k in ('ordinal','document_id','version_id','revision')):
+            return True
         row = db.execute("""SELECT v.revision FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
             JOIN document_passages p ON p.version_id=v.id AND p.ordinal=%s
-            WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s""",
+            WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s AND """ + document_access.visible_sql(role, 'd'),
             (citation['ordinal'], project_id, citation['document_id'], citation['version_id'])).fetchone()
         if not row or row['revision'] != citation['revision']:
             return True
     return False
+
+
+def inaccessible(db, project_id, dependencies, citations, role):
+    return source_stale(db, project_id, dependencies, role) or source_stale(db, project_id, citations, role)
+
+
+def dependencies_contained(old, new):
+    """A retained title cannot outlive any dependency of the previous draft."""
+    def keys(items):
+        if not isinstance(items, list):
+            raise ValueError('Unknown dependencies')
+        return {(item['document_id'], item['version_id'], item['revision'], item['ordinal']) for item in items}
+    try:
+        return keys(old).issubset(keys(new))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 class WikiEdit(BaseModel):
@@ -77,16 +102,23 @@ def router_for(main):
             if not row or (project['role'] != 'admin' and row['status'] != 'published'):
                 return {'page': None}
             row['id'] = row['project_id']
-            row['stale'] = source_stale(db, project_id, row['citations'])
+            role = project['role']
+            row['stale'] = inaccessible(db, project_id, row['draft_dependencies'], row['citations'], role)
             if project['role'] != 'admin':
-                if source_stale(db, project_id, row['published_citations']):
+                if inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role):
                     return {'page': None}
                 return {'page': {'id': row['project_id'], 'title': row['published_title'],
                         'body': row['published_body'], 'status': 'published', 'citations': row['published_citations'],
                         'stale': False, 'updated_at': row['published_at']}}
             else:
-                row['suggestion_stale'] = source_stale(db, project_id, row['suggestion_citations'])
-                row['published_stale'] = source_stale(db, project_id, row['published_citations'])
+                row['suggestion_stale'] = inaccessible(db, project_id, row['suggestion_dependencies'], row['suggestion_citations'], role) if row['suggestion'] else False
+                row['published_stale'] = inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role) if row['status'] == 'published' else False
+                if row['stale']:
+                    row['title'], row['body'], row['citations'], row['draft_dependencies'] = None, None, [], None
+                if row['suggestion_stale']:
+                    row['suggestion'], row['suggestion_citations'], row['suggestion_dependencies'] = None, [], None
+                if row['published_stale']:
+                    row['published_title'], row['published_body'], row['published_citations'], row['published_dependencies'] = None, None, [], None
                 job = db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (project_id,)).fetchone()
                 row['generation_status'] = job['status'] if job else None
             return {'page': row}
@@ -94,10 +126,15 @@ def router_for(main):
     @router.patch('/api/projects/{project_id}/wiki', status_code=204)
     def edit_wiki(project_id: main.TaskId, data: WikiEdit, user: dict = User):
         with main.connect() as db:
-            authorize(db, project_id, user, True)
+            project = authorize(db, project_id, user, True)
             if data.expected_version == 0:
                 db.execute('INSERT INTO project_wiki(project_id) VALUES(%s) ON CONFLICT DO NOTHING', (project_id,))
-            changed = db.execute("""UPDATE project_wiki SET title=%s,body=%s,edit_version=edit_version+1,updated_at=now()
+            row = db.execute('SELECT body,citations,draft_dependencies,edit_version FROM project_wiki WHERE project_id=%s FOR UPDATE', (project_id,)).fetchone()
+            if row and not (row['edit_version'] == 0 and not row['body']) and inaccessible(db, project_id, row['draft_dependencies'], row['citations'], project['role']):
+                raise HTTPException(409, 'The draft sources are unavailable; regenerate the page.')
+            changed = db.execute("""UPDATE project_wiki SET title=%s,body=%s,
+                draft_dependencies=CASE WHEN edit_version=0 AND body='' THEN '[]'::jsonb ELSE draft_dependencies END,
+                edit_version=edit_version+1,updated_at=now()
                 WHERE project_id=%s AND edit_version=%s""", (data.title, data.body, project_id, data.expected_version))
             if not changed.rowcount:
                 raise HTTPException(409, 'The wiki changed; reload before editing.')
@@ -105,30 +142,30 @@ def router_for(main):
     @router.get('/api/projects/{project_id}/wiki/published/{page_id}')
     def read_project_wiki(project_id: main.TaskId, page_id: main.TaskId, user: dict = User):
         with main.connect() as db:
-            authorize(db, project_id, user)
+            project = authorize(db, project_id, user)
             if page_id != project_id:
                 raise HTTPException(404, 'Published wiki page not found.')
-            row = db.execute("""SELECT published_title,published_body,published_citations,published_revision
+            row = db.execute("""SELECT published_title,published_body,published_citations,published_dependencies,published_revision
                 FROM project_wiki WHERE project_id=%s AND status='published'""", (project_id,)).fetchone()
-            if not row or source_stale(db, project_id, row['published_citations']):
+            if not row or inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], project['role']):
                 raise HTTPException(404, 'Published wiki page not found.')
             return {'page_id': page_id, 'revision': row['published_revision'], 'title': row['published_title'],
                     'content': row['published_body'], 'sources': [
                         {'project_id': project_id, 'document_id': source['document_id'],
                          'revision': source['revision'], 'ordinal': source['ordinal']}
-                        for source in row['published_citations']]}
+                        for source in row['published_dependencies']]}
 
     @router.get('/api/projects/{project_id}/wiki/revisions')
     def list_wiki_revisions(project_id: main.TaskId, user: dict = User,
                             before: Annotated[int | None, Query(gt=0)] = None):
         with main.connect() as db:
-            authorize(db, project_id, user, True)
-            rows = db.execute("""SELECT revision,title,citations,published_by,published_at FROM wiki_revisions
+            project = authorize(db, project_id, user, True)
+            rows = db.execute("""SELECT revision,title,citations,dependencies,published_by,published_at FROM wiki_revisions
                 WHERE project_id=%s AND (%s::bigint IS NULL OR revision<%s)
                 ORDER BY revision DESC LIMIT 51""", (project_id, before, before)).fetchall()
             items = []
             for row in rows[:50]:
-                available = not source_stale(db, project_id, row['citations'])
+                available = not inaccessible(db, project_id, row['dependencies'], row['citations'], project['role'])
                 items.append({'revision': row['revision'], 'published_at': row['published_at'],
                               'available': available, 'title': row['title'] if available else None,
                               'published_by': row['published_by']})
@@ -137,10 +174,10 @@ def router_for(main):
     @router.get('/api/projects/{project_id}/wiki/revisions/{revision}')
     def read_wiki_revision(project_id: main.TaskId, revision: main.TaskId, user: dict = User):
         with main.connect() as db:
-            authorize(db, project_id, user, True)
-            row = db.execute("""SELECT revision,title,body,citations,published_by,published_at FROM wiki_revisions
+            project = authorize(db, project_id, user, True)
+            row = db.execute("""SELECT revision,title,body,citations,dependencies,published_by,published_at FROM wiki_revisions
                 WHERE project_id=%s AND revision=%s""", (project_id, revision)).fetchone()
-            if not row or source_stale(db, project_id, row['citations']):
+            if not row or inaccessible(db, project_id, row['dependencies'], row['citations'], project['role']):
                 raise HTTPException(404, 'Wiki revision not found or no longer available.')
             return row
 
@@ -156,37 +193,40 @@ def router_for(main):
     @router.post('/api/projects/{project_id}/wiki/apply-suggestion', status_code=204)
     def apply_suggestion(project_id: main.TaskId, data: WikiApply, user: dict = User):
         with main.connect() as db:
-            authorize(db, project_id, user, True)
-            row = db.execute('SELECT suggestion,suggestion_citations,edit_version,suggestion_version FROM project_wiki WHERE project_id=%s FOR UPDATE', (project_id,)).fetchone()
+            project = authorize(db, project_id, user, True)
+            row = db.execute('SELECT suggestion,suggestion_citations,suggestion_dependencies,citations,draft_dependencies,edit_version,suggestion_version FROM project_wiki WHERE project_id=%s FOR UPDATE', (project_id,)).fetchone()
             if not row or not row['suggestion']:
                 raise HTTPException(409, 'No generated suggestion is available.')
             if row['edit_version'] != data.expected_version:
                 raise HTTPException(409, 'The wiki changed; reload before editing.')
             if row['suggestion_version'] != data.expected_suggestion_version:
                 raise HTTPException(409, 'The suggestion changed; reload before applying it.')
-            if source_stale(db, project_id, row['suggestion_citations']):
+            if inaccessible(db, project_id, row['suggestion_dependencies'], row['suggestion_citations'], project['role']):
                 raise HTTPException(409, 'The source documents have changed; regenerate the suggestion.')
-            db.execute("""UPDATE project_wiki SET body=suggestion,citations=suggestion_citations,
-                suggestion=NULL,suggestion_citations='[]'::jsonb,edit_version=edit_version+1,updated_at=now() WHERE project_id=%s""", (project_id,))
+            reset_title = (inaccessible(db, project_id, row['draft_dependencies'], row['citations'], project['role'])
+                           or not dependencies_contained(row['draft_dependencies'], row['suggestion_dependencies']))
+            db.execute("""UPDATE project_wiki SET title=CASE WHEN %s THEN 'Project overview' ELSE title END,
+                body=suggestion,citations=suggestion_citations,draft_dependencies=suggestion_dependencies,
+                suggestion=NULL,suggestion_citations='[]'::jsonb,suggestion_dependencies=NULL,edit_version=edit_version+1,updated_at=now() WHERE project_id=%s""", (reset_title, project_id))
 
     @router.post('/api/projects/{project_id}/wiki/publish', status_code=204)
     def publish_wiki(project_id: main.TaskId, data: WikiVersion, user: dict = User):
         with main.connect() as db:
-            authorize(db, project_id, user, True)
-            row = db.execute('SELECT body,citations,edit_version FROM project_wiki WHERE project_id=%s FOR UPDATE', (project_id,)).fetchone()
+            project = authorize(db, project_id, user, True)
+            row = db.execute('SELECT body,citations,draft_dependencies,edit_version FROM project_wiki WHERE project_id=%s FOR UPDATE', (project_id,)).fetchone()
             if not row or not row['body'].strip():
                 raise HTTPException(409, 'Write or apply a suggestion before publishing.')
-            if source_stale(db, project_id, row['citations']):
+            if inaccessible(db, project_id, row['draft_dependencies'], row['citations'], project['role']):
                 raise HTTPException(409, 'The source documents have changed; review the page again.')
             if row['edit_version'] != data.expected_version:
                 raise HTTPException(409, 'The wiki changed; reload before publishing.')
             published = db.execute("""UPDATE project_wiki SET status='published',published_title=title,published_body=body,
-                published_citations=citations,published_at=now(),published_revision=published_revision+1,
+                published_citations=citations,published_dependencies=draft_dependencies,published_at=now(),published_revision=published_revision+1,
                 updated_at=now() WHERE project_id=%s RETURNING published_revision,published_title,published_body,
-                published_citations,published_at""", (project_id,)).fetchone()
-            db.execute("""INSERT INTO wiki_revisions(project_id,revision,title,body,citations,published_by,published_at)
-                VALUES(%s,%s,%s,%s,%s,%s,%s)""", (project_id, published['published_revision'], published['published_title'],
-                    published['published_body'], Jsonb(published['published_citations']), user['id'], published['published_at']))
+                published_citations,published_dependencies,published_at""", (project_id,)).fetchone()
+            db.execute("""INSERT INTO wiki_revisions(project_id,revision,title,body,citations,dependencies,published_by,published_at)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (project_id, published['published_revision'], published['published_title'],
+                    published['published_body'], Jsonb(published['published_citations']), Jsonb(published['published_dependencies']), user['id'], published['published_at']))
 
     return router
 
@@ -246,16 +286,18 @@ def process_one():
             raise ValueError('No indexed passages')
         for row in passages:
             row['content'] = row['content'][:4000]
+        dependencies = [{k: row[k] for k in ('document_id', 'version_id', 'revision', 'ordinal', 'page')} for row in passages]
         body, citations = _generate(passages)
         with main.connect() as db:
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s FOR SHARE', (job['project_id'],)).fetchone()
             current = db.execute("SELECT status,generation,claim_token FROM project_wiki_jobs WHERE project_id=%s FOR UPDATE", (job['project_id'],)).fetchone()
             ours = current and current['status'] == 'running' and current['generation'] == job['generation'] and current['claim_token'] == claim_token
-            if ours and enabled() and active and active['documents_enabled'] and not source_stale(db, job['project_id'], citations):
-                db.execute("""INSERT INTO project_wiki(project_id,suggestion,suggestion_citations) VALUES(%s,%s,%s)
+            if ours and enabled() and active and active['documents_enabled'] and not inaccessible(db, job['project_id'], dependencies, citations, 'admin'):
+                db.execute("""INSERT INTO project_wiki(project_id,suggestion,suggestion_citations,suggestion_dependencies) VALUES(%s,%s,%s,%s)
                     ON CONFLICT(project_id) DO UPDATE SET suggestion=excluded.suggestion,
-                    suggestion_citations=excluded.suggestion_citations,suggestion_version=project_wiki.suggestion_version+1,
-                    updated_at=now()""", (job['project_id'], body, Jsonb(citations)))
+                    suggestion_citations=excluded.suggestion_citations,suggestion_dependencies=excluded.suggestion_dependencies,
+                    suggestion_version=project_wiki.suggestion_version+1,
+                    updated_at=now()""", (job['project_id'], body, Jsonb(citations), Jsonb(dependencies)))
                 db.execute("UPDATE project_wiki_jobs SET status='done',locked_at=NULL,claim_token=NULL,updated_at=now() WHERE project_id=%s", (job['project_id'],))
             elif ours and (not enabled() or not active or not active['documents_enabled']):
                 db.execute("UPDATE project_wiki_jobs SET status='failed',locked_at=NULL,claim_token=NULL,error='Generation disabled',updated_at=now() WHERE project_id=%s", (job['project_id'],))

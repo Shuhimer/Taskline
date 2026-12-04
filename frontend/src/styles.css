@@ -992,3 +992,7 @@ table.roster-wide { min-width: calc(10rem + var(--days) * 1.45rem); }
 .task-documents { margin: 1rem 0; }
 .document-cited-passage { background: #fff6d7; border-left: 3px solid #a76504; padding: .5rem; }
 @media (max-width: 700px) { .document-layout { grid-template-columns: 1fr; } }
+.document-audience-badge { display: inline-block; padding: .15rem .45rem; border-radius: .35rem; background: #edf2f8; color: #34445d; font-size: .8rem; }
+.my-document-access { padding: .8rem 1rem; background: white; border: 1px solid var(--border); border-radius: .75rem; }
+.my-document-access > summary { cursor: pointer; font-weight: 600; }
+.my-document-access .form { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--border); }
