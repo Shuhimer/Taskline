@@ -1,5 +1,6 @@
 import { Description } from './description'
 import { t, locale } from './i18n'
+import { useWikiNavigation, WikiLeavePrompt } from './wiki-navigation'
 import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -15,7 +16,8 @@ import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, o
 import { Assistant } from './assistant'
 import { Roster } from './roster'
 import { WbsCalendar } from './calendar'
-import { AutoSaveForm, TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields, ScheduleForm } from './management'
+import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields } from './management'
+import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
 import './styles.css'
 
 const Documents = React.lazy(() => import('./documents').then(module => ({ default: module.Documents })))
@@ -528,6 +530,36 @@ function TaskListTags({ task, tagNames, selectedTags, setTagIds }) {
 
 function TaskList({ onScreenDetails, tasks, tags, selectedTags, setTagIds, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
   const [search, setSearch] = useState('')
+  const reopenControl = useRef(null)
+  const activeStatusFilter = useRef(null)
+  const reopenButtons = useRef(new Map())
+  const taskButtons = useRef(new Map())
+  useLayoutEffect(() => {
+    const prior = reopenControl.current
+    if (!prior || busyId !== null) return
+    const focus = document.activeElement
+    if (prior.hadFocus && !prior.userMoved && (focus === prior.button || focus === document.body || !focus?.isConnected)) {
+      const target = (prior.button.isConnected && !prior.button.disabled ? prior.button : null)
+        || taskButtons.current.get(prior.taskId)
+        || prior.nextIds.map(id => reopenButtons.current.get(id)).find(Boolean)
+        || activeStatusFilter.current
+      target?.focus()
+    }
+    reopenControl.current = null
+  }, [busyId, tasks, filter])
+  useEffect(() => {
+    const prior = reopenControl.current
+    if (!prior || busyId === null) return
+    function markMoved(event) {
+      if (event.target !== prior.button && !prior.button.contains(event.target)) prior.userMoved = true
+    }
+    document.addEventListener('pointerdown', markMoved, true)
+    document.addEventListener('focusin', markMoved, true)
+    return () => {
+      document.removeEventListener('pointerdown', markMoved, true)
+      document.removeEventListener('focusin', markMoved, true)
+    }
+  }, [busyId])
   useLayoutEffect(() => { onScreenDetails({ view: 'tasks', search }) }, [onScreenDetails, search])
   const [selected, setSelected] = useState([])
   useEffect(() => { setSelected([]) }, [transferRevision])
@@ -557,22 +589,28 @@ function TaskList({ onScreenDetails, tasks, tags, selectedTags, setTagIds, clear
       </span>}
       <div className="task-filters" aria-label={t("Task status")}>
         {[{ id: '', label: t("Open") }, { id: 'all', label: t("All") }, ...statuses].map(({ id, label }) => (
-          <button key={id} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+          <button key={id} ref={filter === id ? activeStatusFilter : undefined} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
       <div className="inline-filters"><span role="status" className="result-count">{matches.length}{t(" tasks", "개 태스크", "件のタスク")}</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />{t("Leaf tasks only")}</label></div>
     </div>
     {matches.length ? <div className="table-card task-list-card" role="region" aria-label={t("All tasks")} tabIndex={0}>
       <table className="task-list-table">
-        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Tags")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th></tr></thead>
+        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Tags")}</th></tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
-              <button className="card-title" title={task.title} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
+              <button className="card-title" title={task.title} ref={node => { if (node) taskButtons.current.set(task.id,node); else taskButtons.current.delete(task.id) }} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
+            <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" ref={node => { if (node) reopenButtons.current.set(task.id,node); else reopenButtons.current.delete(task.id) }} disabled={busyId !== null} onClick={event => {
+              const candidates = matches.filter(row => row.is_leaf && isClosed(row))
+              const index = candidates.findIndex(row => row.id === task.id)
+              reopenControl.current = {button:event.currentTarget, hadFocus:document.activeElement === event.currentTarget, taskId:task.id,
+                nextIds:[...candidates.slice(index + 1), ...candidates.slice(0,index).reverse()].map(row => row.id)}
+              onAction(task.id, 'reopen')
+            }}>{t("Return to queue")}</button>}</td>
+            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
             <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
             <td><TaskListTags task={task} tagNames={tagNames} selectedTags={selectedTags} setTagIds={setTagIds} /></td>
-            <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" disabled={busyId !== null} onClick={() => onAction(task.id, 'reopen')}>{t("Return to queue")}</button>}</td>
-            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -796,9 +834,9 @@ function Comments({ user, thread }) {
           <li key={comment.id}><Avatar name={comment.author_name} id={comment.author_id} /><div>
             <div className="comment-meta"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{commentDate.format(new Date(comment.created_at))}</time></div>
             <p>{comment.body}</p>
-            {comment.author_id === user.id && <details><summary>{t("Edit comment", "댓글 수정", "コメントを編集")}</summary><AutoSaveForm submit={async v=>{
+            {comment.author_id === user.id && <details><summary>{t("Edit comment", "댓글 수정", "コメントを編集")}</summary><TaskAutoSaveForm submit={async v=>{
               await api(path+'/comments/'+comment.id,{method:'PUT',body:{body:v.body}}); await load(); await refresh()
-            }}><textarea name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></AutoSaveForm></details>}
+            }}><textarea name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></TaskAutoSaveForm></details>}
           </div></li>
         ))}</ul>)}
       <form className="form comment-form" onSubmit={(event) => submit(event, 'comments')}>
@@ -810,6 +848,20 @@ function Comments({ user, thread }) {
 
 function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionError, agentOpen, openAgent }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
+  const saveRegistry = useRef(new Set())
+  const closing = useRef(false)
+  async function afterSaves(action) {
+    if (closing.current) return
+    closing.current = true
+    try {
+      for (const flush of [...saveRegistry.current]) {
+        if (!await flush()) return
+      }
+      action()
+    } finally { closing.current = false }
+  }
+  const closeSafely = () => { void afterSaves(close) }
+
   const [saving,setSaving] = useState(false)
   const [saveNote,setSaveNote] = useState(null)
   async function saveField(field, body) {
@@ -833,7 +885,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
   }
   const [fullHistory, setFullHistory] = useState(false)
   return (
-    <Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={close} agentAccessible={!!agentOpen}
+    <TaskSaveProvider registry={saveRegistry.current}><Dialog title={<span className={task.overdue ? 'overdue-title' : undefined}>{task.title}</span>} close={closeSafely} agentAccessible={!!agentOpen}
       headerAction={<><AgentButton expanded={agentOpen} openAgent={openAgent} /><button className="icon-button task-share" title={t("Copy task link")} aria-label={t("Copy task link")} onClick={copyLink}><Link2 size={18}/></button></>}>
       <div className="task-detail-body">
       <div className="detail-labels">
@@ -854,7 +906,10 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
         <div><dt>{t("Due date")}</dt><dd>{task.due_date || t("Not set")}{task.overdue && t(' · Overdue')}</dd></div></>}
       </dl>
       {!user.guest && <div className="detail-schedule">
-        <ScheduleForm task={task} path={path + '/tasks/' + task.id} refresh={refresh} />
+        <TaskAutoSaveForm submit={async values => {
+          await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body: { planned_start: values.planned_start || null, due_date: values.due_date || null } })
+          await refresh()
+        }}><ScheduleFields task={task} /></TaskAutoSaveForm>
         {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
       </div>}
       </div>
@@ -862,16 +917,16 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
         <Description className="detail-description">{task.description || t("No description provided.")}</Description>
-        {!user.guest && <details><summary>{t("Edit title and description")}</summary><AutoSaveForm submit={async v=>{
+        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm submit={async v=>{
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
-        <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></AutoSaveForm></details>}
+        <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></TaskAutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
         {data.project.documents_enabled && !user.guest && <React.Suspense fallback={null}><TaskDocuments path={path} task={task} /></React.Suspense>}
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
         {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}
-        <TaskRelations task={task} tasks={tasks} info={info} openTask={openTask} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
+        <TaskRelations task={task} tasks={tasks} info={info} openTask={id => { void afterSaves(() => openTask(id)) }} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
         </section>
         <section className="details detail-conversation" aria-label={t("Comments and history")} tabIndex={0}>
           <Comments user={user} thread={thread} />
@@ -886,7 +941,7 @@ function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, 
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}
-    </Dialog>
+    </Dialog></TaskSaveProvider>
   )
 }
 
@@ -933,7 +988,7 @@ function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complet
   </Dialog>
 }
 
-function Workspace({ screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
@@ -943,6 +998,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
   const [includeClosed, setIncludeClosed] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [leafOnly, setLeafOnly] = useState(false)
+  const settingsCloseGuard = useRef(null)
   const [dialog, setDialog] = useState(() => {
     const id = deadline?.id || Number(new URLSearchParams(location.search).get('task'))
     return Number.isSafeInteger(id) && id > 0 ? { kind: 'detail', id } : null
@@ -1019,9 +1075,11 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
   const newTask = (parentId) => setDialog({ kind: 'new', parentId })
   const openTask = (id) => { setNotice(null); setDialog({ kind: 'detail', id }) }
   function openTasks(status = '') {
-    setTaskFilter(status)
-    setLeafOnly(!!status)
-    setTab('tasks')
+    wikiNavigation.requestLeave(() => {
+      setTaskFilter(status)
+      setLeafOnly(!!status)
+      setTab('tasks')
+    })
   }
   const tab = (selectedTab === 'roster' && !data?.project.roster_enabled) || (selectedTab === 'documents' && data && !data.project.documents_enabled && !data.project.shared_documents_available) ? 'board' : selectedTab
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
@@ -1084,7 +1142,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
           {!deadline && dialog?.kind === 'detail' && !current && <Dialog title={t("View tasks")} close={closeDialog}><p>{t("Task not found.")}</p></Dialog>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={closeDialog}><MemberSettings close={closeDialog} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} closeGuardRef={settingsCloseGuard} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
@@ -1111,14 +1169,15 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
 
           <div className="workspace-navigation"><nav className="view-tabs" aria-label={t("Project views")}>
             {[...tabItems, ...((data.project.documents_enabled || (guest && data.project.shared_documents_available)) ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(data.project.roster_enabled ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
-              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === 'tasks' ? openTasks() : setTab(id)}><Icon size={18} />{label}</button>
+              <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
           {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
-          <div id="workspace-summary" hidden={!summaryOpen}>{data.project.description && <Description>{data.project.description}</Description>}{t("Total: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}</div></>}
+          <div id="workspace-summary" hidden={!summaryOpen}>{data.project.description && <Description>{data.project.description}</Description>}{t("Leaf tasks: ", "최하위 태스크: ", "末端タスク: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}
+            <div>{t("Progress averages each task’s non-rejected children equally, then averages the top-level tasks.", "진행률은 반려되지 않은 각 하위 태스크를 동일하게 평균한 후 최상위 태스크의 평균을 계산합니다.", "進捗率は却下されていない各子タスクを均等に平均し、その後、最上位タスクを平均します。")}</div></div></>}
           </div>
 
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
@@ -1129,7 +1188,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
-            <Documents path={path} tasks={data.tasks} userId={user.id} isGuest={guest} isManager={data.project.role === 'admin'}
+            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} isGuest={guest} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
               initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
@@ -1236,17 +1295,6 @@ function TokenDialog({ close, onExpired }) {
   return <Dialog title={t("API token")} close={() => { if (!busy) close() }}>
     <div className="form">
       <p className="muted">{t("Use this token as a Bearer token in an external tool's Authorization header. Tokens are valid for 90 days.")}</p>
-      <details className="agent-connect-guide" open><summary>{t("External agent connection guide")}</summary>
-        <ol>
-          <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{locale === "en-US" && " "}{t("in the agent's environment.")}</li>
-          <li>{t("Select ")}<strong>Streamable HTTP</strong>{locale === "en-US" && " "}{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
-        </ol>
-        <label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
-        <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
-        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
-        <p>{t("Reload the configuration, then run the ")}<code>projects</code>{t(" tool. A list of accessible projects confirms the connection.")}</p>
-        <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
-      </details>
       {details?.expires_at && <p className="muted">{t("Expires: ")}{commentDate.format(new Date(details.expires_at))}{t(". Issuing a new token immediately revokes the old one.")}</p>}
       {token && <div className="token-result">
         <label>{t("Issued token")}<input value={token} readOnly onFocus={(event) => event.target.select()} /></label>
@@ -1259,6 +1307,17 @@ function TokenDialog({ close, onExpired }) {
         {details?.expires_at && <button className="button secondary" disabled={busy} onClick={() => changeToken('DELETE')}>{t("Revoke token")}</button>}
         {details && <button className="button primary" disabled={busy} onClick={() => changeToken('POST')}>{details.expires_at ? t("Reissue token") : t("Issue token")}</button>}
       </div>
+      <details className="agent-connect-guide" open><summary>{t("External agent connection guide")}</summary>
+        <ol>
+          <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{locale === "en-US" && " "}{t("in the agent's environment.")}</li>
+          <li>{t("Select ")}<strong>Streamable HTTP</strong>{locale === "en-US" && " "}{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
+        </ol>
+        <label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
+        <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
+        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
+        <p>{t("Reload the configuration, then run the ")}<code>projects</code>{t(" tool. A list of accessible projects confirms the connection.")}</p>
+        <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
+      </details>
     </div>
   </Dialog>
 }
@@ -1269,6 +1328,10 @@ function projectFromLocation() {
 }
 
 function SignedIn({ user, onExpired }) {
+  const wikiNavigation = useWikiNavigation()
+  const { requestLeave, saveDraft } = wikiNavigation
+  const historyIndex = useRef(history.state?.tasklineIndex ?? 0)
+  const replayHistory = useRef(false)
   const [projects, setProjects] = useState(null)
   const [active, setActive] = useState(projectFromLocation)
   const [dashboard, setDashboard] = useState(() => location.pathname === '/dashboard')
@@ -1306,7 +1369,28 @@ function SignedIn({ user, onExpired }) {
   useEffect(() => { load() }, [load])
 
   useEffect(() => {
-    function onHistory() {
+    if (history.state?.tasklineIndex == null) history.replaceState({ ...history.state, tasklineIndex: historyIndex.current }, '')
+    let afterRestore = null
+    function onHistory(event) {
+      const index = event.state?.tasklineIndex ?? 0
+      if (afterRestore && index === historyIndex.current) {
+        const ask = afterRestore
+        afterRestore = null
+        ask()
+        return
+      }
+      const delta = index - historyIndex.current
+      if (delta && saveDraft.current && !replayHistory.current) {
+        // Restore the current entry before asking so Cancel also preserves Forward history.
+        afterRestore = () => requestLeave(() => {
+          replayHistory.current = true
+          history.go(delta)
+        })
+        history.go(-delta)
+        return
+      }
+      replayHistory.current = false
+      historyIndex.current = index
       setDeadline(null)
       setDashboard(location.pathname === '/dashboard')
       load()
@@ -1315,7 +1399,7 @@ function SignedIn({ user, onExpired }) {
     }
     window.addEventListener('popstate', onHistory)
     return () => window.removeEventListener('popstate', onHistory)
-  }, [load])
+  }, [load, requestLeave, saveDraft])
 
   const project = projects?.find(({ id }) => id === active)
   const agentProject = project || deadline?.project
@@ -1343,12 +1427,16 @@ function SignedIn({ user, onExpired }) {
     dashboard_developers: t("Developer workload"),
   })[screen.view]
   function selectProject(id, showDashboard = false) {
-    setDeadline(null)
-    setDashboard(showDashboard)
     const path = showDashboard ? '/dashboard' : id === null ? '/' : '/projects/' + id
-    if (window.location.pathname !== path) window.history.pushState(null, '', path)
-    setActive(id)
-    setMobileOpen(false)
+    if (location.pathname === path) { setMobileOpen(false); return }
+    requestLeave(() => {
+      setDeadline(null)
+      setDashboard(showDashboard)
+      historyIndex.current += 1
+      history.pushState({ tasklineIndex: historyIndex.current }, '', path)
+      setActive(id)
+      setMobileOpen(false)
+    })
   }
   function openHome() {
     selectProject(null)
@@ -1386,16 +1474,16 @@ function SignedIn({ user, onExpired }) {
         document.getElementById('workspace-content')?.focus()
       }}>{t("Skip to content")}</a>
       <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
-        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={logout}
+        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={() => requestLeave(logout)}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
-      {project ? <Workspace screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
           <div className="workspace"><Dashboard view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
-            {deadline && <Workspace reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
+            {deadline && <Workspace wikiNavigation={wikiNavigation} reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
@@ -1403,7 +1491,8 @@ function SignedIn({ user, onExpired }) {
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
       {agentOpen !== null && <Assistant key={'agent-' + (agentProject?.id ?? 'global')} applyScreenAction={applyScreenAction} sessionSignal={sessionRequests.current?.signal} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
-        logout={logout} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
+        logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
+      <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )

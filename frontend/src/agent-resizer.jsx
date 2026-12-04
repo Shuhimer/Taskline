@@ -1,3 +1,4 @@
+import './agent-layout.css'
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import { t } from './i18n'
 

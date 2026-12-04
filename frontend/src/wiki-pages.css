@@ -25,3 +25,8 @@
 .wiki-pages-lightbox img { width: 100%; height: 100%; object-fit: contain; }
 .wiki-pages-lightbox-close { position: absolute; top: .5rem; right: .7rem; border: 0; border-radius: .3rem; padding: .3rem .7rem; font-size: 1.5rem; cursor: pointer; }
 @media (max-width: 700px) { .wiki-pages-layout { grid-template-columns: 1fr; } }
+.wiki-pages-conflict { display: grid; gap: .7rem; padding: 1rem; background: #fff8e8; border: 1px solid #d0a64a; border-radius: .6rem; }
+.wiki-pages-conflict > div:first-of-type { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.wiki-pages-conflict section { min-width: 0; padding: .7rem; background: white; border: 1px solid var(--border); border-radius: .4rem; }
+.wiki-pages-conflict pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+@media (max-width: 700px) { .wiki-pages-conflict > div:first-of-type { grid-template-columns: 1fr; } }

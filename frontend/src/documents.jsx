@@ -24,12 +24,19 @@ const processingError = code => ({
   processing_interrupted: msg('Processing was interrupted; retry.', '처리가 중단되었습니다. 다시 시도하세요.', '処理が中断されました。再試行してください。'),
 })[code] || msg('Processing could not be completed.', '처리를 완료하지 못했습니다.', '処理を完了できませんでした。')
 
-export function Documents({ path, tasks, initialDocumentId, initialRevision, initialPassage, wikiRevision, openTask, isManager, userId, publicIntake, onScreenDetails, isGuest, initialPageId, initialPageRevision }) {
+const noDirtyChange = () => {}
+const allowLeave = proceed => proceed()
+
+export function Documents({ path, tasks, initialDocumentId, initialRevision, initialPassage, wikiRevision, openTask, isManager, userId, publicIntake, onScreenDetails, isGuest, initialPageId, initialPageRevision, onDirtyChange = noDirtyChange, requestLeave = allowLeave }) {
   const [documents, setDocuments] = useState([])
   const [moreDocuments, setMoreDocuments] = useState(false)
   const [selected, setSelected] = useState(initialDocumentId || null)
   const [citation, setCitation] = useState({ revision: initialRevision, passage: initialPassage })
   const [view, setView] = useState(initialPageId != null ? 'wiki' : wikiRevision != null && !isGuest ? 'overview' : 'library')
+  function changeView(next) {
+    if (next === view) return
+    requestLeave(() => setView(next))
+  }
   const [citedWikiRevision, setCitedWikiRevision] = useState(wikiRevision)
   const [documentRevision, setDocumentRevision] = useState(null)
   const [error, setError] = useState('')
@@ -61,10 +68,10 @@ export function Documents({ path, tasks, initialDocumentId, initialRevision, ini
   }
   return <section className="documents-view">
     <div className="view-heading"><h2>{msg('Documents', '문서', '文書')}</h2></div>
-    <nav className="view-tabs" aria-label={msg('Documents views', '문서 보기', '文書の表示')}><button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}>{msg('Library', '문서함', '文書ライブラリ')}</button><button type="button" aria-current={view === 'wiki' ? 'page' : undefined} onClick={() => setView('wiki')}>{msg('Wiki', '위키', 'Wiki')}</button>{!isGuest && <button type="button" aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</button>}</nav>
+    <nav className="view-tabs" aria-label={msg('Documents views', '문서 보기', '文書の表示')}><button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => changeView('library')}>{msg('Library', '문서함', '文書ライブラリ')}</button><button type="button" aria-current={view === 'wiki' ? 'page' : undefined} onClick={() => changeView('wiki')}>{msg('Wiki', '위키', 'Wiki')}</button>{!isGuest && <button type="button" aria-current={view === 'overview' ? 'page' : undefined} onClick={() => changeView('overview')}>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</button>}</nav>
     {error && <p className="error" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view === 'wiki' && <WikiPages path={path} isManager={isManager} userId={userId} isGuest={isGuest}
-      initialPageId={initialPageId} initialRevision={initialPageRevision} onScreenDetails={onScreenDetails} />}
+      initialPageId={initialPageId} initialRevision={initialPageRevision} onScreenDetails={onScreenDetails} onDirtyChange={onDirtyChange} requestLeave={requestLeave} />}
     {view === 'library' && isGuest && <SharedDocuments path={path} initialDocumentId={initialDocumentId}
       initialRevision={initialRevision} initialPassage={initialPassage} onScreenDetails={onScreenDetails} />}
     {view === 'library' && !isGuest && <>

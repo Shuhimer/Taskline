@@ -1,0 +1,8 @@
+/* A resized assistant narrows the workspace even on desktop. */
+@media (min-width: 1100px) {
+  .with-agent .topbar .project-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+}

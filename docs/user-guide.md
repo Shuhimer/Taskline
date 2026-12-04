@@ -126,6 +126,8 @@ In the tree and WBS, drag a row above or below a sibling to save its order. With
 
 Owners and administrators can save a project's name, description, and visibility, and add or rename project tags in **Project settings**. Deleting a tag also removes it from existing tasks. Developers can select multiple project tags in task details and when creating a task below priority. Select multiple tags in the filter to find tasks matching any of them. The tree also shows matching tasks' ancestor paths and children. Enable the relevant option to include done and rejected items.
 
+If you change the general settings or feature switches and then close settings or switch sections, choose whether to save, keep editing, or discard your changes.
+
 In WBS **View mode**, Annual displays year and month headings and task progress for the selected months. Auto fits the date axis from the earliest to the latest schedule among visible rows; changing scope or collapsed groups changes the range. Tasks with just one date appear on that date. Enable **Apply colors** at the upper right for pastel group backgrounds, lighter at deeper levels.
 
 ## Status and change history
@@ -142,7 +144,7 @@ The **Dashboard** on the left aggregates projects in the same access scope as Ho
 
 Review overall unclaimed, in-progress, and overdue counts at the top, then identify the projects in the table below.
 
-Task details show the latest 10 changes; select **Show full history** for older entries. An assignee can change progress on in-progress work at the top, and project owners and administrators can change its assignee there. Selections save immediately. Task name and description save when you leave the edited field. Comment authors can edit comments and uploaders can replace attachments. History records creation and deletion, status, progress, assignee, order, hierarchy and related links, schedule, tags, comments, and attachments. For existing data, completed tasks with an end time appear in the trend. Comment and attachment badges total the current task and all descendants.
+Task details show the latest 10 changes; select **Show full history** for older entries. An assignee can change progress on in-progress work at the top, and project owners and administrators can change its assignee there. Selections save immediately. Task name and description save when you leave the field or close the detail dialog. If saving fails, the dialog keeps your input so you can retry. Comment authors can edit comments and uploaders can replace attachments. History records creation and deletion, status, progress, assignee, order, hierarchy and related links, schedule, tags, comments, and attachments. For existing data, completed tasks with an end time appear in the trend. Comment and attachment badges total the current task and all descendants.
 
 ## Working across projects
 
@@ -225,6 +227,8 @@ Search finds authorized document passages and published wiki pages together. The
 ![Published Markdown page with an inline release workflow diagram](images/wiki-pages.png)
 
 In **Documents → Wiki**, project members can create multiple pages. Select **New page**, enter a title and Markdown content, and create a draft. The author or an effective project administrator can edit the draft; save it before publishing. Choose the published audience: project members, project administrators, or everyone with project access. Only a project administrator can publish to everyone, which includes signed-in public-intake guests; confirm the audience when prompted. Page visibility never grants access to a private project. Administrators can archive or restore pages.
+
+When you leave a wiki editor with unsaved changes, you can save the draft, keep editing, or discard the changes. If another editor has saved a newer draft, compare it with your text before saving again. Saving a draft leaves the published page unchanged.
 
 While creating or editing a draft, use **Insert image**, paste or drop an image into the editor, or select an image version from a document you can access. Images must be PNG, JPEG, GIF, or WebP, at most 10 MiB and 20 million decoded pixels. The inserted Markdown points to an authorized project image; images from arbitrary external addresses are not displayed. Readers can enlarge an image, and access is checked when it is requested. Select **Published history** to open an accessible earlier revision. Page links use `?wiki_page=<id>` and revision links add `&wiki_page_revision=<revision>`; a reader must still have access to the project and the relevant published revision. An archived or no-longer-accessible page or revision may no longer open.
 

@@ -78,7 +78,8 @@ export function TagFilters({ tags, selected, setSelected }) {
 
 export function orderProps(task,tasks,move) {
   if(!move) return {}
-  return {draggable:true,tabIndex:0,'aria-keyshortcuts':'Alt+ArrowUp Alt+ArrowDown',title:tr("Drag or use Alt + up/down arrows to reorder within the same parent"),
+  return {draggable:true,tabIndex:0,role:'group','aria-label':tr("Reorder task: ","태스크 순서 변경: ","タスクの並べ替え: ")+task.title,
+    'aria-keyshortcuts':'Alt+ArrowUp Alt+ArrowDown',title:tr("Drag or use Alt + up/down arrows to reorder within the same parent"),
     onDragStart:e=>{e.dataTransfer.setData('application/x-taskline-order',String(task.id));e.dataTransfer.effectAllowed='move'},
     onDragOver:e=>{if(e.dataTransfer.types.includes('application/x-taskline-order')) e.preventDefault()},
     onDrop:e=>{

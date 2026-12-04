@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { t as tr } from './i18n'
 
@@ -172,12 +172,70 @@ function DirectoryPicker({ path, refresh }) {
   </div>
 }
 
-export function MemberSettings({ close, tags, user, path, project, members, refresh }) {
+function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const element = ref.current
+    const trigger = document.activeElement
+    element.showModal()
+    return () => { if (element.open) element.close(); if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true }) }
+  }, [])
+  return <dialog ref={ref} aria-labelledby="settings-unsaved-title" onCancel={event => { event.preventDefault(); if (!saving) onContinue() }}>
+    <div className="dialog-heading"><h2 id="settings-unsaved-title">{tr('Unsaved settings', '저장하지 않은 설정', '保存されていない設定')}</h2></div>
+    <p>{tr('Save your changes before leaving?', '이동하기 전에 변경 사항을 저장할까요?', '移動する前に変更を保存しますか？')}</p>
+    <div className="form-actions">
+      <button type="button" className="button secondary" disabled={saving} onClick={onContinue} autoFocus>{tr('Continue editing', '계속 편집', '編集を続ける')}</button>
+      <button type="button" className="button secondary" disabled={saving} onClick={onDiscard}>{tr('Discard changes', '변경 버리기', '変更を破棄')}</button>
+      <button type="button" className="button primary" disabled={saving} onClick={onSave}>{saving ? tr('Saving…') : tr('Save and continue', '저장하고 계속', '保存して続行')}</button>
+    </div>
+  </dialog>
+}
+
+export function MemberSettings({ close, closeGuardRef, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const [directoryOpen, setDirectoryOpen] = useState(false)
+  const [pending, setPending] = useState(null)
+  const generalForm = useRef(null)
+  const [accessKey, setAccessKey] = useState(0)
+  const [rosterOverride, setRoster] = useState(null)
+  const [documentsOverride, setDocuments] = useState(null)
+  const roster = rosterOverride ?? !!project.roster_enabled
+  const documents = documentsOverride ?? !!project.documents_enabled
+  const featureDirty = roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
+  function navigate(target) {
+    if (saving || target === section) return
+    if (dirty || featureDirty) setPending(target)
+    else if (target === 'close') close()
+    else setSection(target)
+  }
+  useEffect(() => {
+    if (!closeGuardRef) return
+    closeGuardRef.current = () => navigate('close')
+    return () => { closeGuardRef.current = null }
+  }, [closeGuardRef, dirty, featureDirty, saving, close])
+  function discard() {
+    generalForm.current?.reset()
+    setAccessKey(value => value + 1)
+    setDirty(false)
+    setRoster(null)
+    setDocuments(null)
+    const target = pending
+    setPending(null)
+    if (target === 'close') close()
+    else setSection(target)
+  }
+  async function saveAndContinue() {
+    if (saving) return
+    const ok = dirty ? await saveGeneral() : featureDirty ? await saveFeatures() : true
+    if (!ok) { setPending(null); return }
+    const target = pending
+    setPending(null)
+    if (target === 'close') close()
+    else setSection(target)
+  }
   function updateDirty(event) {
     const values = new FormData(event.currentTarget)
     setDirty(values.get('name') !== project.name || values.get('description') !== project.description ||
@@ -185,9 +243,10 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     setNotice(null)
   }
   async function saveGeneral(event) {
-    event.preventDefault()
-    if (!dirty || saving) return
-    const form = event.currentTarget
+    event?.preventDefault()
+    if (!dirty || saving) return false
+    const form = generalForm.current
+    if (!form.reportValidity()) return false
     const values = Object.fromEntries(new FormData(form))
     setSaving(true)
     try {
@@ -196,25 +255,40 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
       form.elements.description.value = values.description.trim()
       setDirty(false)
       setNotice({text:tr("General settings saved.")})
+      return true
     } catch (error) {
       setNotice({text:error.message, error:true})
-    } finally {
-      setSaving(false)
-    }
+      return false
+    } finally { setSaving(false) }
+  }
+  async function saveFeatures(event) {
+    event?.preventDefault()
+    if (!featureDirty || saving) return false
+    setSaving(true)
+    try {
+      await request('/features', 'PUT', {roster_enabled: roster, ...(project.documents_available ? {documents_enabled: documents} : {})})
+      setRoster(null)
+      setDocuments(null)
+      setNotice({text:tr('Feature settings saved.', '기능 설정을 저장했습니다.', '機能設定を保存しました。')})
+      return true
+    } catch (error) {
+      setNotice({text:error.message, error:true})
+      return false
+    } finally { setSaving(false) }
   }
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label={tr("Project settings sections")} className="settings-navigation">
       {[['general',tr("General")],['members',tr("Members and permissions")],['features',tr("Features")]].map(([id,label]) =>
-        <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>{label}</button>)}
+        <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
       <div className="general-settings-grid">
-    <form id="project-general-settings" className="form" onChange={updateDirty} onSubmit={saveGeneral}>
+    <form id="project-general-settings" ref={generalForm} className="form" onChange={updateDirty} onSubmit={saveGeneral}>
       <fieldset disabled={saving} className="general-fields">
       <label>{tr("Project name")}<input name="name" required maxLength={120} defaultValue={project.name}/></label>
       <label>{tr("Description")}<textarea aria-label={tr("Description")} placeholder={tr("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={project.description}/></label>
-      <AccessSelect value={project.public_intake} />
+      <AccessSelect key={accessKey} value={project.public_intake} />
       </fieldset>
     </form>
     <section className="general-tags" aria-label={tr("Project tags")}>
@@ -254,19 +328,21 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     </section>
     <section hidden={section !== 'features'} className="roster-feature">
       <h3>{tr("Project features")}</h3>
-      <SaveForm button={tr("Save feature settings")} submit={v => request('/features', 'PUT', {roster_enabled: v.roster === 'on', ...(project.documents_available ? {documents_enabled: v.documents === 'on'} : {})})}>
-        <label><input type="checkbox" name="roster" defaultChecked={project.roster_enabled}/> {tr("Enable roster")}</label>
-        {project.documents_available && <label><input type="checkbox" name="documents" defaultChecked={project.documents_enabled}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>}
+      <form className="form settings-form" onSubmit={saveFeatures}>
+        <label><input type="checkbox" name="roster" checked={roster} disabled={saving} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
+        {project.documents_available && <label><input type="checkbox" name="documents" checked={documents} disabled={saving} onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>}
         <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
-      </SaveForm>
+        <button className="button secondary" disabled={!featureDirty || saving}>{tr("Save feature settings")}</button>
+      </form>
     </section>
     <footer className="project-settings-footer">
+      {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
       {section === 'general' && <>
-        {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
         <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? tr("Saving…") : tr("Save")}</button>
       </>}
-      <button type="button" className="button secondary" onClick={close}>{tr("Close")}</button>
+      <button type="button" className="button secondary" disabled={saving} onClick={() => navigate('close')}>{tr("Close")}</button>
     </footer>
+    {pending && <UnsavedSettingsDialog saving={saving} onSave={saveAndContinue} onContinue={() => setPending(null)} onDiscard={discard} />}
   </div>
 }
 
@@ -281,48 +357,7 @@ export function ScheduleFields({ task }) {
   </div>
 }
 
-export function AutoSaveForm({ children, submit }) {
-  const queue = useRef(Promise.resolve())
-  const dirty = useRef(false)
-  const revision = useRef(0)
-  const [note,setNote] = useState(null)
-  function save(form) {
-    if (!dirty.current) return
-    if (!form.reportValidity()) return
-    const values = Object.fromEntries(new FormData(form))
-    if (values.planned_start && values.due_date && values.planned_start > values.due_date) {
-      setNote({error:true,text:tr("The due date cannot be before the start date.")})
-      return
-    }
-    dirty.current = false
-    const version = ++revision.current
-    setNote({text:tr("Saving…")})
-    queue.current = queue.current.then(async () => {
-      try {
-        await submit(values)
-        if (revision.current===version) setNote({text:tr("Saved.")})
-      } catch (failure) {
-        if (revision.current===version) {
-          dirty.current = true
-          setNote({error:true,text:failure.message})
-        }
-      }
-    })
-  }
-  return <form className="form settings-form" onChange={e=>{
-    dirty.current=true
-    if (e.target.type==='date') save(e.currentTarget)
-  }} onBlur={e=>save(e.currentTarget)} onSubmit={e=>{e.preventDefault();save(e.currentTarget)}}>
-    {children}{note && <small role={note.error?'alert':'status'}>{note.text}{note.error && <button type="submit" className="date-link">{tr("Retry","다시 시도","再試行")}</button>}</small>}
-  </form>
-}
 
-export function ScheduleForm({ task, path, refresh }) {
-  return <AutoSaveForm submit={async v => {
-    await api(path + '/schedule', { method: 'PUT', body: { planned_start: v.planned_start || null, due_date: v.due_date || null } })
-    await refresh()
-  }}><ScheduleFields task={task} /></AutoSaveForm>
-}
 
 export function TaskRelations({ task, tasks, info, base, editable, refresh, openTask }) {
   const related = new Set(task.related_ids)
