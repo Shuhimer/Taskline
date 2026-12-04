@@ -36,3 +36,5 @@ docker compose up --build -d
 React/Vite フロントエンドは同じホストの `/api` にリクエストを送り、FastAPI バックエンドはタスク、添付ファイル、変更履歴を PostgreSQL に保存します。標準のデプロイ構成は [compose.yaml](compose.yaml)、設定例は [.env.example](.env.example) にあります。
 
 開発用依存関係をインストール後、リポジトリのルートで `./scripts/check` を実行すると、バックエンドとフロントエンドのテストおよび本番用ビルドを確認できます。
+
+[社内ログインとディレクトリ連携](docs/internal-directory.ja.md) — SSO 設定と実行可能なディレクトリ例。

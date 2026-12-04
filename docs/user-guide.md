@@ -227,3 +227,5 @@ Issue a token under **API tokens** at the lower left to connect external tools. 
 The **MCP server URL** reflects the service address in the current browser. Open Taskline at a deployment address accessible to the external agent before copying the configuration.
 
 For REST API, MCP, and Codex connection instructions, see the [integrations guide](integrations.md).
+
+For administrators configuring company sign-in or a member directory, see [Internal sign-in and directory integration](internal-directory.md).

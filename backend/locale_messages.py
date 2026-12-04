@@ -2,6 +2,17 @@
 import re
 
 KOREAN = {
+    "The identity provider returned an invalid identifier.": "인증 제공자가 반환한 사용자 식별자가 올바르지 않습니다.",
+    "The identity provider returned an invalid name or email.": "인증 제공자가 반환한 이름이나 이메일이 올바르지 않습니다.",
+    "This email is already in use. Ask an administrator to verify the account mapping.": "이미 사용 중인 이메일입니다. 관리자에게 계정 연결 확인을 요청하세요.",
+    "Local sign-in is unavailable.": "로컬 로그인을 사용할 수 없습니다.",
+    "SSO is unavailable.": "SSO를 사용할 수 없습니다.",
+    "SSO authorization failed.": "SSO 인증 요청에 실패했습니다.",
+    "SSO sign-in failed.": "SSO 로그인에 실패했습니다.",
+    "Invalid directory cursor.": "유효하지 않은 디렉터리 페이지 위치입니다.",
+    "Provide exactly one email or directory key.": "이메일 또는 디렉터리 키 중 하나만 입력하세요.",
+    "The directory entry was not found.": "디렉터리 항목을 찾을 수 없습니다.",
+    "The directory provider returned invalid data.": "디렉터리 공급자가 유효하지 않은 데이터를 반환했습니다.",
     "Invalid creation request key.": "등록 요청 식별자가 올바르지 않습니다.",
     "Choose between 1 and 10 attachments.": "첨부파일은 1~10개를 선택하세요.",
     "Please check the task details.": "태스크 입력 내용을 확인하세요.",
@@ -92,6 +103,17 @@ KOREAN = {
 }
 
 JAPANESE = {
+    "The identity provider returned an invalid identifier.": "認証プロバイダーが返した識別子が無効です。",
+    "The identity provider returned an invalid name or email.": "認証プロバイダーが返した名前またはメールアドレスが無効です。",
+    "This email is already in use. Ask an administrator to verify the account mapping.": "このメールアドレスは使用中です。管理者にアカウントの対応関係の確認を依頼してください。",
+    "Local sign-in is unavailable.": "ローカルログインは利用できません。",
+    "SSO is unavailable.": "SSO は利用できません。",
+    "SSO authorization failed.": "SSO の認証要求に失敗しました。",
+    "SSO sign-in failed.": "SSO ログインに失敗しました。",
+    "Invalid directory cursor.": "ディレクトリのページ位置が無効です。",
+    "Provide exactly one email or directory key.": "メールアドレスまたはディレクトリキーのいずれか一方を指定してください。",
+    "The directory entry was not found.": "ディレクトリの項目が見つかりません。",
+    "The directory provider returned invalid data.": "ディレクトリプロバイダーが無効なデータを返しました。",
     "Invalid creation request key.": "登録リクエストの識別子が無効です。",
     "Choose between 1 and 10 attachments.": "添付ファイルを1～10件選択してください。",
     "Please check the task details.": "タスクの入力内容を確認してください。",

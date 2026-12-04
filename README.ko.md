@@ -36,3 +36,5 @@ docker compose up --build -d
 React·Vite 프런트엔드는 같은 호스트의 `/api`로 요청하고, FastAPI 백엔드는 PostgreSQL에 태스크·첨부파일·변경 이력을 저장합니다. 기본 배포 구성은 [compose.yaml](compose.yaml), 설정 예시는 [.env.example](.env.example)에 있습니다.
 
 개발 의존성을 설치한 뒤 저장소 루트에서 `./scripts/check`를 실행하면 백엔드 테스트, 프런트엔드 테스트와 프로덕션 빌드를 확인합니다.
+
+[사내 로그인 및 디렉터리 연동](docs/internal-directory.ko.md) — SSO 설정과 실행 가능한 디렉터리 예제.

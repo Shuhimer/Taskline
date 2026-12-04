@@ -628,6 +628,13 @@ dialog:has(.project-settings) {width:min(52rem,calc(100% - 2rem));padding:1.5rem
 .project-settings h3 {font-size:1rem;margin:.65rem 0}
 .project-settings h3 small,.settings-members th small {font-weight:400;color:#526078}
 .member-invite .form {background:#f5f7fa;padding:1rem;border:1px solid var(--border);border-radius:.65rem;margin:.75rem 0 1.5rem}
+.directory-picker { margin: .75rem 0 1rem; padding: 1rem; background: #f5f7fa; border: 1px solid var(--border); border-radius: .65rem; }
+.directory-picker .directory-search, .directory-picker .directory-results { display: grid; gap: .65rem; }
+.directory-results { margin-top: .75rem; }
+.directory-results fieldset { display: grid; gap: .4rem; max-height: 14rem; overflow-y: auto; border: 1px solid var(--border); padding: .65rem; }
+.directory-results fieldset label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.directory-results input[type=radio] { width: auto; }
+.directory-results > button, .directory-search > button { justify-self: start; }
 .settings-members {width:100%;min-width:0;border-collapse:collapse;font-size:.88rem}
 .settings-members th,.settings-members td {text-align:left;padding:.7rem .55rem;border-bottom:1px solid var(--border)}
 .settings-members thead {background:#f5f7fa}

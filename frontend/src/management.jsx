@@ -96,11 +96,88 @@ export function CreationSettings({ close, user }) {
   </div>
 }
 
+function DirectoryPicker({ path, refresh }) {
+  const [query, setQuery] = useState('')
+  const [departmentPath, setDepartmentPath] = useState([])
+  const [filters, setFilters] = useState({ q: '', department: '' })
+  const [people, setPeople] = useState([])
+  const [departments, setDepartments] = useState([])
+  const [cursor, setCursor] = useState(null)
+  const [selected, setSelected] = useState('')
+  const [role, setRole] = useState('developer')
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const revision = useRef(0)
+
+  function navigateDepartment(nextPath) {
+    setDepartmentPath(nextPath)
+    setNotice('')
+    setFilters({ q: query.trim(), department: nextPath.at(-1)?.key || '' })
+  }
+
+  async function load(next, activeFilters) {
+    const request = ++revision.current
+    setLoading(true)
+    setError('')
+    const params = new URLSearchParams()
+    if (activeFilters.q) params.set('q', activeFilters.q)
+    if (activeFilters.department) params.set('department', activeFilters.department)
+    if (next) params.set('cursor', next)
+    try {
+      const result = await api(path + '/directory' + (params.size ? '?' + params : ''))
+      if (request !== revision.current) return
+      setPeople(previous => next ? [...previous, ...result.people.filter(person => !previous.some(item => item.key === person.key))] : result.people)
+      if (!next) setDepartments(result.departments)
+      setCursor(result.next_cursor)
+    } catch (failure) { if (request === revision.current) setError(failure.message) }
+    finally { if (request === revision.current) setLoading(false) }
+  }
+  useEffect(() => { setPeople([]); setDepartments([]); setCursor(null); setSelected(''); load(null, filters); return () => { revision.current++ } }, [path, filters])
+
+  async function add(event) {
+    event.preventDefault()
+    if (!selected || saving) return
+    setSaving(true); setError(''); setNotice('')
+    try {
+      await api(path + '/members', { method: 'POST', body: { directory_key: selected, role } })
+      await refresh()
+      setNotice(tr('Member added.', '멤버를 추가했습니다.', 'メンバーを追加しました。'))
+      setSelected('')
+    } catch (failure) { setError(failure.message) }
+    finally { setSaving(false) }
+  }
+
+  return <div className="directory-picker">
+    <form className="form directory-search" onSubmit={event => { event.preventDefault(); setNotice(''); setFilters({ q: query.trim(), department: departmentPath.at(-1)?.key || '' }) }}>
+      <label>{tr('Search directory', '디렉터리 검색', 'ディレクトリを検索')}<input value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <div aria-label={tr('Current department', '현재 부서', '現在の部署')}>
+        <button type="button" className="date-link" disabled={loading || !departmentPath.length} onClick={() => navigateDepartment([])}>{tr('All departments', '전체 부서', 'すべての部署')}</button>
+        {departmentPath.map((item, index) => <React.Fragment key={item.key}> / <button type="button" className="date-link" disabled={loading || index === departmentPath.length - 1} onClick={() => navigateDepartment(departmentPath.slice(0, index + 1))}>{item.name}</button></React.Fragment>)}
+      </div>
+      {!!departments.length && <label>{tr('Browse subdepartments', '하위 부서 보기', '下位部署を表示')}<select value="" disabled={loading} onChange={event => { const child = departments.find(item => item.key === event.target.value); if (child) navigateDepartment([...departmentPath, child]) }}><option value="">{tr('Choose a department', '부서 선택', '部署を選択')}</option>{departments.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}</select></label>}
+      <button className="button secondary" disabled={loading}>{tr('Search', '검색', '検索')}</button>
+    </form>
+    {loading && <p role="status">{tr('Loading directory…', '디렉터리를 불러오는 중입니다…', 'ディレクトリを読み込み中…')}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="muted" role="status">{notice}</p>}
+    {!loading && !error && !people.length && !cursor && <p className="muted">{tr('No directory results.', '검색 결과가 없습니다.', '検索結果がありません。')}</p>}
+    {!!people.length && <form className="form directory-results" onSubmit={add}>
+      <fieldset><legend>{tr('Select a person', '사용자 선택', 'ユーザーを選択')}</legend>{people.map(person => <label key={person.key}><input type="radio" name="directory-person" value={person.key} checked={selected === person.key} onChange={() => setSelected(person.key)} /> {person.name} {person.email && <span className="muted">({person.email})</span>}</label>)}</fieldset>
+      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr('Developer')}</option><option value="admin">{tr('Project administrator')}</option></select></label>
+      <button className="button secondary" disabled={!selected || saving}>{tr('Add member')}</button>
+    </form>}
+    {cursor && <button type="button" className="button secondary" disabled={loading} onClick={() => load(cursor, filters)}>{tr('Load more', '더 보기', 'さらに表示')}</button>}
+  </div>
+}
+
 export function MemberSettings({ close, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
+  const [directoryOpen, setDirectoryOpen] = useState(false)
   function updateDirty(event) {
     const values = new FormData(event.currentTarget)
     setDirty(values.get('name') !== project.name || values.get('description') !== project.description ||
@@ -152,6 +229,8 @@ export function MemberSettings({ close, tags, user, path, project, members, refr
     </section>
     <section hidden={section !== 'members'}>
     <h3>{tr("Add member")}</h3>
+    <button type="button" className="button secondary" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen(value => !value)}>{directoryOpen ? tr('Close directory', '디렉터리 닫기', 'ディレクトリを閉じる') : tr('Choose from directory', '디렉터리에서 선택', 'ディレクトリから選択')}</button>
+    {directoryOpen && <DirectoryPicker path={path} refresh={refresh} />}
     <div className="member-invite"><SaveForm button={tr("Add member")} submit={v => request('/members', 'POST', v)}>
       <label>{tr("Registered account email")}<input type="email" name="email" required /></label>
       <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer")}</option><option value="admin">{tr("Project administrator")}</option></select></label>

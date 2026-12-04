@@ -116,3 +116,7 @@ The right-hand chat panel opens alongside the project screen. The model can ask 
 Responses contain `message`, `proposals` (method, path, body), and `receipts` (executed changes and HTTP results). Omitting the project ID uses the home scope. Pass user/assistant messages in `history` for follow-up conversations. The default mode proposes changes. When an external agent explicitly sets `apply_changes: true`, it directly executes work API changes with the current user's permissions. Duplicate tool calls within the same request are reused. Each separate chat request is a new execution, so check POST results before retrying.
 
 The agent reads input contracts for project, permission, member, task, schedule, relationship, comment, and attachment tools from OpenAPI. File transfer, token issuance and revocation, and logout are delegated to the client to keep files and credentials out of model responses. Registration and login use the existing authentication API. External agents can use `/api/openapi.json` and the existing REST API directly when configuring their own tools.
+
+## Internal sign-in and member directory
+
+See [Internal sign-in and directory integration](internal-directory.md) for SSO, the directory provider contract and a runnable example.

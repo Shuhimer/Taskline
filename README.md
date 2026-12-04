@@ -61,4 +61,5 @@ Refresh the page to create your first project. The interface supports English, K
 - [Installation guide](docs/install.md) — deployment settings, first administrator, and development without containers.
 - [User guide](docs/user-guide.md) — desktop walkthroughs for planning, Kanban, permissions, CSV import, and reporting.
 - [Integration guide](docs/integrations.md) — personal API tokens, REST examples, and MCP client setup.
+- [Internal sign-in and directory](docs/internal-directory.md) — SSO setup and a runnable directory provider example.
 - [Development guide](AGENTS.md) — repository workflow and verification. With development dependencies installed, run `./scripts/check` to test the backend and frontend and build the web application.

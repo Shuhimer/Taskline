@@ -14,11 +14,15 @@ services:
       retries: 15
   api:
     build: ./backend
+    env_file:
+      - path: ${TASKLINE_ENV_FILE:-.env}
+        required: false
     environment:
       PGHOST: db
       PGDATABASE: taskline
       PGUSER: taskline
       PGPASSWORD: ${POSTGRES_PASSWORD:-taskline_dev}
+      TASKLINE_AUTO_MIGRATE: ${TASKLINE_AUTO_MIGRATE:-true}
       SIGNUP_CODE: ${SIGNUP_CODE:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}

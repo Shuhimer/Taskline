@@ -98,7 +98,7 @@ def catalog(app, user, project_id, role, permissions=None):
                 continue  # Binary I/O belongs to the client. Tools use partial project settings updates.
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
-            if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "assign_member", "remove_member", "member_role",
+            if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",
                                                         "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
                                                         "transfer_owner", "reassign_task", "delete_task"):
                 continue

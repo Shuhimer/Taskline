@@ -10,7 +10,6 @@ import secrets
 from datetime import date
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -19,12 +18,22 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
+
+if __package__:
+    from . import directory_provider, identities, sso
+    from .migrate import migrate
+else:
+    import directory_provider
+    import identities
+    import sso
+    from migrate import migrate
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
@@ -135,9 +144,11 @@ async def agent_history_cleanup():
 
 @asynccontextmanager
 async def lifespan(_app):
+    _app.state.sso_provider = sso.load_provider()
+    _app.state.directory_provider = directory_provider.load_provider()
     with connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(78516431)")
-        db.execute(Path(__file__).with_name("schema.sql").read_text())
+        if os.getenv("TASKLINE_AUTO_MIGRATE", "true").lower() == "true":
+            migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
     cleanup = asyncio.create_task(agent_history_cleanup())
     try:
@@ -151,6 +162,9 @@ async def lifespan(_app):
 
 
 app = FastAPI(lifespan=lifespan, title="Taskline API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app.add_middleware(SessionMiddleware, secret_key=os.getenv("TASKLINE_SSO_SESSION_SECRET") or secrets.token_urlsafe(32),
+                   session_cookie="taskline_sso", max_age=600, same_site="lax",
+                   https_only=os.getenv("COOKIE_SECURE", "").lower() == "true")
 
 
 try:
@@ -255,11 +269,13 @@ def health():
 
 @app.get("/api/auth/config")
 def auth_config():
-    return {"signup_code_required": bool(os.getenv("SIGNUP_CODE"))}
+    return {"auth_mode": sso.auth_mode(), "signup_code_required": bool(os.getenv("SIGNUP_CODE"))}
 
 
 @app.post("/api/auth/register", status_code=201)
 def register(data: Registration, response: Response):
+    if sso.auth_mode() != "local":
+        raise HTTPException(404, "Local sign-in is unavailable.")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", data.email):
         raise HTTPException(422, "Please check the email address.")
     signup_code = os.getenv("SIGNUP_CODE")
@@ -281,16 +297,48 @@ def register(data: Registration, response: Response):
 
 @app.post("/api/auth/login")
 def login(data: Credentials, response: Response):
+    if sso.auth_mode() != "local":
+        raise HTTPException(404, "Local sign-in is unavailable.")
     with connect() as db:
         user = db.execute(
             "SELECT id, name, email, password_hash, can_create, is_admin FROM users WHERE email = %s", (data.email,)
         ).fetchone()
-        salt, digest = user.pop("password_hash").split(":") if user else ("00" * 16, "0" * 128)
+        stored = user.pop("password_hash", None) if user else None
+        salt, digest = stored.split(":") if stored else ("00" * 16, "0" * 128)
         matches = secrets.compare_digest(password_digest(data.password, bytes.fromhex(salt)), digest)
-        if user is None or not matches:
+        if user is None or not stored or not matches:
             raise HTTPException(401, "Please check your email address or password.")
         start_session(db, response, user["id"])
     return user
+
+
+@app.get("/api/auth/sso/start")
+async def sso_start(request: Request):
+    provider = getattr(request.app.state, "sso_provider", None)
+    if sso.auth_mode() == "local" or provider is None:
+        raise HTTPException(404, "SSO is unavailable.")
+    try:
+        return await provider.start(request)
+    except Exception:
+        logging.getLogger(__name__).exception("SSO authorization failed")
+        raise HTTPException(502, "SSO authorization failed.") from None
+
+
+@app.get("/api/auth/sso/callback")
+async def sso_callback(request: Request):
+    provider = getattr(request.app.state, "sso_provider", None)
+    if sso.auth_mode() == "local" or provider is None:
+        raise HTTPException(404, "SSO is unavailable.")
+    try:
+        profile = await provider.callback(request)
+    except Exception:
+        logging.getLogger(__name__).warning("SSO callback rejected")
+        raise HTTPException(401, "SSO sign-in failed.") from None
+    response = RedirectResponse(url="/", status_code=303, headers={"Cache-Control": "no-store"})
+    with connect() as db:
+        user = identities.resolve_identity(db, profile["issuer"], profile["subject"], profile["name"], profile["email"])
+        start_session(db, response, user["id"])
+    return response
 
 
 @app.get("/api/auth/me")
@@ -344,8 +392,40 @@ class MemberInput(BaseModel):
     email: Email
 
 
-class MemberRole(MemberInput):
+class MemberRole(BaseModel):
+    email: Email | None = None
+    directory_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)] | None = None
     role: Literal["admin", "developer"] = "developer"
+
+    @model_validator(mode="after")
+    def exactly_one_identity(self):
+        if (self.email is None) == (self.directory_key is None):
+            raise ValueError("Provide exactly one email or directory key.")
+        return self
+
+
+class DirectoryPerson(BaseModel):
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+    name: Name
+    email: Email | None = None
+
+
+class DirectoryDepartment(BaseModel):
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+    name: Name
+
+
+class DirectoryPage(BaseModel):
+    people: list[DirectoryPerson] = Field(max_length=50)
+    departments: list[DirectoryDepartment] = Field(max_length=500)
+    next_cursor: Annotated[str, StringConstraints(min_length=1, max_length=512)] | None = None
+
+
+class DirectoryIdentity(BaseModel):
+    issuer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+    name: Name
+    email: Email
 
 
 class ProjectAccess(BaseModel):
@@ -573,8 +653,8 @@ def transfer_destinations(project_id: TaskId, user: User):
                                  for row in rows]}
 
 
-def require_manager(db, project_id, user):
-    project = get_project(db, project_id, user, lock=True)
+def require_manager(db, project_id, user, *, lock=True):
+    project = get_project(db, project_id, user, lock=lock)
     if project["role"] != "admin":
         raise HTTPException(403, "Project administrator access is required.")
     return project
@@ -588,11 +668,47 @@ def project_access(project_id: TaskId, data: ProjectAccess, user: User):
                           (data.public_intake, project_id)).fetchone()
 
 
+def configured_directory(request: Request):
+    provider = getattr(request.app.state, "directory_provider", None)
+    if provider is None:
+        provider = directory_provider.load_provider()
+        request.app.state.directory_provider = provider
+    return provider
+
+
+@app.get("/api/projects/{project_id}/directory", response_model=DirectoryPage)
+def search_directory(project_id: TaskId, request: Request, user: User,
+                     q: Annotated[str, Query(max_length=120)] = "",
+                     department: Annotated[str | None, Query(max_length=512)] = None,
+                     cursor: Annotated[str | None, Query(max_length=512)] = None):
+    with connect() as db:
+        require_manager(db, project_id, user, lock=False)
+        provider = configured_directory(request)
+        try:
+            return DirectoryPage.model_validate(provider.search(db, query=q.strip(), department=department, cursor=cursor))
+        except ValidationError:
+            raise HTTPException(502, "The directory provider returned invalid data.") from None
+
+
 @app.post("/api/projects/{project_id}/members")
-def assign_member(project_id: TaskId, data: MemberRole, user: User):
+def assign_member(project_id: TaskId, data: MemberRole, request: Request, user: User):
     with connect() as db:
         project = require_manager(db, project_id, user)
-        member = db.execute("SELECT id, name FROM users WHERE email=%s", (data.email,)).fetchone()
+        if data.email is not None:
+            member = db.execute("SELECT id, name FROM users WHERE email=%s", (data.email,)).fetchone()
+        else:
+            provider = configured_directory(request)
+            identity = provider.resolve(db, key=data.directory_key)
+            if identity is None:
+                raise HTTPException(404, "The directory entry was not found.")
+            if type(provider) is directory_provider.LocalDirectory:
+                member = db.execute("SELECT id,name FROM users WHERE id=%s", (identity["user_id"],)).fetchone()
+            else:
+                try:
+                    identity = DirectoryIdentity.model_validate(identity)
+                except ValidationError:
+                    raise HTTPException(502, "The directory provider returned invalid data.") from None
+                member = identities.resolve_identity(db, identity.issuer, identity.subject, identity.name, identity.email)
         if not member:
             raise HTTPException(404, "The registered account was not found.")
         if member["id"] == project["owner_id"] and data.role != "admin":
@@ -600,7 +716,7 @@ def assign_member(project_id: TaskId, data: MemberRole, user: User):
         db.execute("""INSERT INTO project_members (project_id,user_id,role) VALUES (%s,%s,%s)
                    ON CONFLICT (project_id,user_id) DO UPDATE SET role=excluded.role""",
                    (project_id, member["id"], data.role))
-        return member
+        return {"id": member["id"], "name": member["name"]}
 
 
 @app.delete("/api/projects/{project_id}/members/{member_id}", status_code=204)

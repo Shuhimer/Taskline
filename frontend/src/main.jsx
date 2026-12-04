@@ -87,9 +87,10 @@ function Dialog({ title, children, close, headerAction, agentAccessible = false 
 function AuthScreen({ onAuth }) {
   const [signup, setSignup] = useState(false)
   const [requiresCode, setRequiresCode] = useState(false)
+  const [authMode, setAuthMode] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => { api('/auth/config').then((config) => setRequiresCode(config.signup_code_required)).catch(() => {}) }, [])
+  useEffect(() => { api('/auth/config').then((config) => { setRequiresCode(config.signup_code_required); setAuthMode(config.auth_mode || 'local') }).catch(failure => setError(failure.message)) }, [])
 
   async function submit(event) {
     event.preventDefault()
@@ -124,6 +125,7 @@ function AuthScreen({ onAuth }) {
         <form className="auth-form form" onSubmit={submit}>
           <h2>{signup ? t("Create account") : t("Sign in")}</h2>
           <p className="muted">{signup ? t("Join your team's workspace.") : t("Sign in to your team's workspace.")}</p>
+          {authMode === 'local' && <>
           {signup && <label>{t("Name")}<input name="name" autoComplete="name" maxLength="120" required /></label>}
           <label>{t("Email")}<input type="email" name="email" autoComplete="username" placeholder="name@company.com" maxLength="254" required /></label>
           <label>{t("Password")}<input type="password" name="password" autoComplete={signup ? 'new-password' : 'current-password'} placeholder={t("At least 8 characters")} minLength="8" maxLength="128" required /></label>
@@ -133,6 +135,11 @@ function AuthScreen({ onAuth }) {
           <button type="button" className="text-button" disabled={busy} onClick={() => { setSignup(!signup); setError('') }}>
             {signup ? t("Already have an account? Sign in") : t("New here? Create an account")}
           </button>
+          </>}
+          {(authMode === 'oidc' || authMode === 'custom') && <a className="button primary" href="/api/auth/sso/start">{t('Sign in with SSO', 'SSO로 로그인', 'SSOでログイン')}</a>}
+          {!authMode && !error && <p role="status">{t('Loading sign-in options…', '로그인 설정을 불러오는 중입니다…', 'ログイン設定を読み込み中…')}</p>}
+          {error && authMode !== 'local' && <p className="error" role="alert">{error}</p>}
+          {!authMode && error && <button type="button" className="button secondary" onClick={() => window.location.reload()}>{t('Try again')}</button>}
         </form>
       </section>
     </main>

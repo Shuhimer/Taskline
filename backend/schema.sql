@@ -2,7 +2,18 @@ CREATE TABLE IF NOT EXISTS users (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
     email text UNIQUE NOT NULL,
-    password_hash text NOT NULL
+    password_hash text
+);
+
+-- External-only accounts authenticate through the configured identity provider.
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS external_identities (
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (issuer, subject),
+    UNIQUE (user_id, issuer)
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

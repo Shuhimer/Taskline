@@ -1,0 +1,20 @@
+[
+  {
+    "key": "employee-101",
+    "issuer": "https://identity.example.test",
+    "subject": "employee-101",
+    "name": "Avery Example",
+    "email": "avery@example.test",
+    "department_key": "engineering",
+    "department_name": "Engineering"
+  },
+  {
+    "key": "employee-102",
+    "issuer": "https://identity.example.test",
+    "subject": "employee-102",
+    "name": "Jordan Example",
+    "email": "jordan@example.test",
+    "department_key": "design",
+    "department_name": "Design"
+  }
+]

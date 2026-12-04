@@ -29,6 +29,8 @@ For external agents, deploy the web app at the root of a domain they can reach a
 | Variable | Default | Description |
 | --- | --- | --- |
 | `POSTGRES_PASSWORD` | `taskline_dev` | Compose PostgreSQL password |
+| `TASKLINE_AUTO_MIGRATE` | `true` (local), `false` (external) | Apply schema at API startup when `true` |
+| `TASKLINE_ENV_FILE` | `.env` | Optional API environment file path |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address on which the web service listens |
 | `PORT` | `8080` | Web service host port |
 | `SIGNUP_CODE` | empty | Team code required for registration when set |
@@ -91,3 +93,21 @@ Replace the example email with the registered account. Refresh the page as that 
 For Compose, check service status with `docker compose ps` and confirm that the [health check](http://localhost:8080/api/health) returns `{"status":"ok"}`. Inspect logs with `docker compose logs api`. The local development health check is [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health). API documentation is available at `/api/docs` on either address.
 
 Run `docker compose down` to stop Compose services. PostgreSQL data and attachments remain in the named `taskline-data` volume for the next run. `docker compose down -v` deletes that volume and its data. Stop local development servers with Ctrl+C in each terminal; data remains in local PostgreSQL.
+
+## External PostgreSQL deployment
+
+Use `compose.external.yaml` as a standalone Compose file when PostgreSQL is managed separately; it starts only the API and web services. Provision a PostgreSQL database and a migration account with permission to create and alter objects in its schema. Provide a URI accessible from the API container through `DATABASE_URL` in a protected `.env` or the environment. Configure TLS and certificates appropriate to the database; for example, `sslmode=verify-full` requires a trusted CA in the API container. Do not commit credentials.
+
+The external configuration defaults to `TASKLINE_AUTO_MIGRATE=false`. Before starting a new release, run its migration once with the migration account, then configure the API with its runtime credentials:
+
+```sh
+docker compose -f compose.external.yaml build api
+docker compose -f compose.external.yaml run --rm --no-deps api python migrate.py
+docker compose -f compose.external.yaml up --build -d
+```
+
+The migration command uses `DATABASE_URL` (or standard PostgreSQL `PG*` variables when run directly) and applies `backend/schema.sql` in a transaction under an advisory lock. It exits with an error if migration fails. Back up the database before upgrading and run the migration for each release before starting API instances. Grant the runtime account the required access to the migrated tables and sequences. The API still needs database access for its normal queries and history cleanup; disabling startup migration does not make the database read-only. External database storage and backups are managed outside Compose, and `down` does not remove them.
+
+For a non-container installation, use the same database connection settings with `.venv/bin/python backend/migrate.py`, then set `TASKLINE_AUTO_MIGRATE=false` for the API process. Local Compose and direct API startup default to `true` to preserve automatic schema setup. Set `TASKLINE_AUTO_MIGRATE=true` only when startup-time schema changes are intended. The external Compose file defaults to `false`; if `.env` defines the variable, its value overrides that default.
+
+Both Compose files load optional API environment variables from `.env`, or from the file named by `TASKLINE_ENV_FILE`. Compose interpolation values such as `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, and port settings must still be supplied through the shell or Compose’s `.env`; `TASKLINE_ENV_FILE` alone does not provide interpolation values. Explicit Compose environment entries take precedence over the API environment file.

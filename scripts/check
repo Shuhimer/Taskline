@@ -7,6 +7,7 @@ if [[ -x .venv/bin/python ]]; then
   python_bin=.venv/bin/python
 fi
 "$python_bin" -m unittest discover -s backend/tests -v
+"$python_bin" examples/internal-directory/test_sample_directory.py -v
 
 cd frontend
 node --test tests/*.test.js

@@ -91,3 +91,21 @@ docker compose exec api python grant_admin.py admin@example.com
 Compose では `docker compose ps` でサービスの状態を確認し、[ヘルスチェック](http://localhost:8080/api/health)が `{"status":"ok"}` を返すことを確認します。ログは `docker compose logs api` で確認できます。ローカル開発のヘルスチェックは [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health) です。API ドキュメントは各アドレスの `/api/docs` で参照できます。
 
 Compose サービスは `docker compose down` で停止します。PostgreSQL のデータと添付ファイルは名前付きボリューム `taskline-data` に残り、次回も使用できます。`docker compose down -v` はボリュームとデータを削除します。ローカル開発サーバーは各ターミナルで Ctrl+C を押して停止し、データはローカル PostgreSQL に残ります。
+
+## 外部 PostgreSQL へのデプロイ
+
+別管理の PostgreSQL を使用する場合は `compose.external.yaml` を単独で使用します。API と Web のみを起動し、DB は作成しません。DB とスキーマ内のオブジェクトを作成・変更できるマイグレーション用アカウントを用意し、コンテナから到達できる PostgreSQL URI を保護された `.env` または環境の `DATABASE_URL` に設定します。DB に適した TLS と証明書を構成してください。`sslmode=verify-full` には API コンテナが信頼する CA が必要です。認証情報をコミットしないでください。
+
+外部構成の `TASKLINE_AUTO_MIGRATE` の既定値は `false` です。新しいリリースの起動前にマイグレーション用アカウントで実行し、その後 API に実行用アカウントを設定します。
+
+```sh
+docker compose -f compose.external.yaml build api
+docker compose -f compose.external.yaml run --rm --no-deps api python migrate.py
+docker compose -f compose.external.yaml up --build -d
+```
+
+マイグレーションは `DATABASE_URL`（直接実行時は標準の PostgreSQL `PG*` 変数も使用可能）を使い、アドバイザリロックとトランザクション内で `backend/schema.sql` を適用し、失敗時はエラーで終了します。アップグレード前に DB をバックアップし、各リリースで API を起動する前に実行してください。実行用アカウントには移行済みテーブルとシーケンスへの必要な権限を付与します。起動時のマイグレーションを無効にしても通常の操作と履歴の整理には DB アクセスが必要です。外部 DB のデータとバックアップは Compose の外で管理され、`down` では削除されません。
+
+コンテナを使わない場合は同じ DB 接続設定で `.venv/bin/python backend/migrate.py` を実行し、API プロセスに `TASKLINE_AUTO_MIGRATE=false` を設定します。ローカル Compose と直接 API 起動の既定値は従来どおり `true` です。`.env` で変数を指定すると外部 Compose の既定値も上書きされます。
+
+両 Compose 構成は API の環境変数を任意の `.env` または `TASKLINE_ENV_FILE` で指定したファイルから読み込みます。`DATABASE_URL`、`TASKLINE_AUTO_MIGRATE`、ポートなど Compose の補間に使う値はシェル環境または Compose の `.env` に指定してください。`TASKLINE_ENV_FILE` だけでは補間されません。Compose の明示的な環境設定は API 環境ファイルより優先されます。
