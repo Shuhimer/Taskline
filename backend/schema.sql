@@ -436,3 +436,105 @@ CREATE OR REPLACE TRIGGER queue_document_intent_object BEFORE DELETE ON document
 
 -- Preserve stateless history for installations and accounts that never used document evidence.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS used_document_evidence boolean NOT NULL DEFAULT false;
+
+-- User-authored wiki pages are independent of the generated project overview.
+CREATE TABLE IF NOT EXISTS wiki_pages (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    author_id bigint REFERENCES users(id) ON DELETE SET NULL,
+    draft_title text NOT NULL,
+    draft_body text NOT NULL,
+    edit_version bigint NOT NULL DEFAULT 1,
+    published_revision bigint NOT NULL DEFAULT 0,
+    published_title text,
+    published_body text,
+    published_visibility text CHECK (published_visibility IN ('everyone','members','admin')),
+    published_at timestamptz,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE(project_id,id)
+);
+CREATE INDEX IF NOT EXISTS wiki_pages_project ON wiki_pages(project_id,id DESC);
+CREATE TABLE IF NOT EXISTS wiki_page_revisions (
+    page_id bigint NOT NULL REFERENCES wiki_pages(id) ON DELETE CASCADE,
+    revision bigint NOT NULL CHECK (revision > 0),
+    title text NOT NULL, body text NOT NULL,
+    visibility text NOT NULL CHECK (visibility IN ('everyone','members','admin')),
+    published_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    published_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(page_id,revision)
+);
+
+-- Inline wiki images use immutable private objects or a specific document revision.
+CREATE TABLE IF NOT EXISTS wiki_images (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    storage_key text UNIQUE,
+    source_document_id bigint, source_version_id bigint,
+    media_type text NOT NULL, size_bytes bigint NOT NULL CHECK(size_bytes > 0), sha256 text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((storage_key IS NOT NULL AND source_document_id IS NULL AND source_version_id IS NULL)
+        OR (storage_key IS NULL AND source_document_id IS NOT NULL AND source_version_id IS NOT NULL)),
+    UNIQUE(project_id,id),
+    FOREIGN KEY(project_id,source_document_id) REFERENCES project_documents(project_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(source_document_id,source_version_id) REFERENCES document_versions(document_id,id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS wiki_image_links (
+    project_id bigint NOT NULL, page_id bigint NOT NULL, image_id bigint NOT NULL,
+    revision bigint,
+    FOREIGN KEY(project_id,page_id) REFERENCES wiki_pages(project_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(project_id,image_id) REFERENCES wiki_images(project_id,id) ON DELETE CASCADE,
+    FOREIGN KEY(page_id,revision) REFERENCES wiki_page_revisions(page_id,revision) ON DELETE CASCADE,
+    UNIQUE NULLS NOT DISTINCT(page_id,revision,image_id)
+);
+CREATE INDEX IF NOT EXISTS wiki_image_links_image ON wiki_image_links(project_id,image_id);
+ALTER TABLE wiki_images ADD COLUMN IF NOT EXISTS bound_page_id bigint;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='wiki_images'::regclass AND conname='wiki_image_bound_page_fk') THEN
+        ALTER TABLE wiki_images ADD CONSTRAINT wiki_image_bound_page_fk
+            FOREIGN KEY(project_id,bound_page_id) REFERENCES wiki_pages(project_id,id) ON DELETE CASCADE;
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS wiki_image_intents (
+    id text PRIMARY KEY, project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    storage_key text NOT NULL UNIQUE, state text NOT NULL CHECK(state IN ('pending','complete','failed')),
+    image_id bigint REFERENCES wiki_images(id) ON DELETE SET NULL,
+    lease_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION taskline_queue_wiki_image_object() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_TABLE_NAME='wiki_images' THEN
+        IF OLD.storage_key IS NOT NULL THEN
+            INSERT INTO document_object_cleanup(storage_key) VALUES(OLD.storage_key) ON CONFLICT(storage_key) DO NOTHING;
+        END IF;
+    ELSIF TG_TABLE_NAME='wiki_image_intents' THEN
+        IF OLD.state <> 'complete' THEN
+            INSERT INTO document_object_cleanup(storage_key,available_at) VALUES(OLD.storage_key,now()+interval '1 hour') ON CONFLICT(storage_key) DO NOTHING;
+        END IF;
+    END IF;
+    RETURN OLD;
+END $$;
+CREATE OR REPLACE TRIGGER queue_wiki_image_object BEFORE DELETE ON wiki_images
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_wiki_image_object();
+CREATE OR REPLACE TRIGGER queue_wiki_intent_object BEFORE DELETE ON wiki_image_intents
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_wiki_image_object();
+
+-- Names and timestamps are captured with the relevant draft or publication;
+-- later draft activity must not change a published byline.
+ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS author_name text,
+    ADD COLUMN IF NOT EXISTS draft_editor_name text,
+    ADD COLUMN IF NOT EXISTS draft_edited_at timestamptz,
+    ADD COLUMN IF NOT EXISTS published_editor_name text,
+    ADD COLUMN IF NOT EXISTS published_edited_at timestamptz,
+    ADD COLUMN IF NOT EXISTS published_publisher_name text;
+ALTER TABLE wiki_page_revisions ADD COLUMN IF NOT EXISTS editor_name text,
+    ADD COLUMN IF NOT EXISTS edited_at timestamptz,
+    ADD COLUMN IF NOT EXISTS publisher_name text;
+UPDATE wiki_pages w SET author_name=u.name FROM users u WHERE w.author_name IS NULL AND w.author_id=u.id;
+UPDATE wiki_page_revisions r SET publisher_name=u.name FROM users u
+    WHERE r.publisher_name IS NULL AND r.published_by=u.id;
+UPDATE wiki_pages w SET published_publisher_name=r.publisher_name FROM wiki_page_revisions r
+    WHERE w.published_publisher_name IS NULL AND r.page_id=w.id AND r.revision=w.published_revision;

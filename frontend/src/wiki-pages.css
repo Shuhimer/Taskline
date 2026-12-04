@@ -1,0 +1,27 @@
+.wiki-pages { display: grid; gap: 1rem; }
+.wiki-pages-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.wiki-pages-publish label, .wiki-pages-editor details label { display: grid; gap: .3rem; }
+.wiki-pages-search { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
+.wiki-pages-search label { display: grid; gap: .3rem; flex: 0 1 32rem; }
+.wiki-pages-search button { width: auto; flex: 0 0 auto; }
+.wiki-pages-search input, .wiki-pages-publish select, .wiki-pages-editor details select { width: 100%; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; background: white; font: inherit; }
+.wiki-pages-archived { display: flex; align-items: center; gap: .4rem; }
+.wiki-pages-layout { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr); align-items: start; gap: 1rem; }
+.wiki-pages-layout > nav, .wiki-pages-content { min-width: 0; padding: 1rem; background: white; border: 1px solid var(--border); border-radius: .75rem; }
+.wiki-pages-layout > nav { max-height: min(60vh, 40rem); overflow-y: auto; }
+.wiki-pages-layout > nav ul { list-style: none; padding: 0; margin: 0; }
+.wiki-pages-layout > nav li { margin: .15rem 0; }
+.wiki-pages-layout > nav li button { display: block; width: 100%; padding: .5rem .6rem; border-radius: .4rem; text-align: left; overflow-wrap: anywhere; }
+.wiki-pages-layout > nav li button[aria-current="page"] { background: #fff0e9; color: #a7341b; font-weight: 700; text-decoration: none; }
+.wiki-pages-layout ul { padding-left: 1.25rem; }
+.wiki-pages-layout li { margin: .4rem 0; overflow-wrap: anywhere; }
+.wiki-pages-page, .wiki-pages-editor, .wiki-pages-publish { display: grid; gap: .8rem; min-width: 0; }
+.wiki-pages-publish { padding-top: .8rem; border-top: 1px solid var(--border); }
+.wiki-pages-markdown { overflow-wrap: anywhere; line-height: 1.6; }
+.wiki-pages-markdown pre { overflow: auto; }
+.wiki-pages-image { display: block; max-width: 100%; padding: 0; background: none; border: 0; cursor: zoom-in; }
+.wiki-pages-image img { display: block; max-width: 100%; max-height: 28rem; object-fit: contain; }
+.wiki-pages-lightbox[open] { position: fixed; z-index: 1000; width: min(96vw, 90rem); height: min(92vh, 60rem); max-height: 92vh; padding: 3rem 1rem 1rem; background: #181d26; }
+.wiki-pages-lightbox img { width: 100%; height: 100%; object-fit: contain; }
+.wiki-pages-lightbox-close { position: absolute; top: .5rem; right: .7rem; border: 0; border-radius: .3rem; padding: .3rem .7rem; font-size: 1.5rem; cursor: pointer; }
+@media (max-width: 700px) { .wiki-pages-layout { grid-template-columns: 1fr; } }

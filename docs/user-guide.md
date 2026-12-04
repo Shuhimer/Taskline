@@ -210,13 +210,25 @@ Each document has an access level, set by its author or an effective project adm
 
 The earlier per-version guest-sharing control remains available for a Developer-level document. It shares only the selected current file version; replacing or archiving the document hides that share. It does not change the document's access level or give guests member access.
 
-Guests can search permitted current passages, including passages of a pinned Developer share; the wiki is for project members only. When project documents are enabled and the server operator has configured a model and enabled document model access, the worker automatically recommends a scope for indexed current versions, including existing documents. Review it before changing the level: a recommendation never grants access. The document author must still be a project member; an effective administrator may also change it.
+Guests can search permitted current passages, including passages of a pinned Developer share; the AI-generated project overview remains for project members only. When project documents are enabled and the server operator has configured a model and enabled document model access, the worker automatically recommends a scope for indexed current versions, including existing documents. Review it before changing the level: a recommendation never grants access. The document author must still be a project member; an effective administrator may also change it.
 
 Taskline retains the latest three versions of each document, including the current version. Uploading a new version removes the oldest version beyond that limit. Removed versions and passages cannot be opened or downloaded; links and citations to them become unavailable.
 
+The library distinguishes searchable documents, files still processing, storage-only formats, and extraction failures. A successfully stored file can be downloaded in any of these states. Retry is available after a temporary storage failure or an interrupted job. A scanned PDF without extractable text may require OCR before upload. This release does not extract XLSX, PPTX, or HWPX content. Uploading a newer version changes which version is current; previous retained versions remain available to authorized members.
+
 ![Document library with a selected document and its versions](images/user-guide/en/documents.webp)
 
-Search uses extracted passages; select a result to open its document. The project wiki can be edited and published by project administrators. Where enabled, AI can suggest a wiki draft; review the suggestion before applying it and publishing. Source changes may mark a generated overview as stale. The server operator controls whether document content can be sent to the model and whether external MCP agents can use document tools; see [installation](install.md#optional-project-documents).
+Search finds authorized document passages and published wiki pages together. The AI-generated project overview can be edited and published by project administrators. Where enabled, AI can suggest a wiki draft; review the suggestion before applying it and publishing. Source changes may mark a generated overview as stale. The server operator controls whether document content can be sent to the model and whether external MCP agents can use document tools; see [installation](install.md#optional-project-documents).
+
+## Wiki pages
+
+![Published Markdown page with an inline release workflow diagram](images/wiki-pages.png)
+
+In **Documents → Wiki**, project members can create multiple pages. Select **New page**, enter a title and Markdown content, and create a draft. The author or an effective project administrator can edit the draft; save it before publishing. Choose the published audience: project members, project administrators, or everyone with project access. Only a project administrator can publish to everyone, which includes signed-in public-intake guests; confirm the audience when prompted. Page visibility never grants access to a private project. Administrators can archive or restore pages.
+
+While creating or editing a draft, use **Insert image**, paste or drop an image into the editor, or select an image version from a document you can access. Images must be PNG, JPEG, GIF, or WebP, at most 10 MiB and 20 million decoded pixels. The inserted Markdown points to an authorized project image; images from arbitrary external addresses are not displayed. Readers can enlarge an image, and access is checked when it is requested. Select **Published history** to open an accessible earlier revision. Page links use `?wiki_page=<id>` and revision links add `&wiki_page_revision=<revision>`; a reader must still have access to the project and the relevant published revision. An archived or no-longer-accessible page or revision may no longer open.
+
+When the assistant cites a wiki page, select the source to preview the authorized publication in the conversation. Use **Open full wiki page** for its permalink. An uploaded wiki image remains with the revisions that use it. An image linked from the document library also requires access to the original file version and becomes unavailable if that version is removed.
 
 ## AI agent
 

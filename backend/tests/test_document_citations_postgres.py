@@ -181,6 +181,106 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
             db.execute('UPDATE project_wiki SET published_revision=2,published_dependencies=%s::jsonb WHERE project_id=%s', (json.dumps(citations),self.pid))
         self.assertEqual((await self.client.get(self.path)).json(), [])
 
+    async def test_new_wiki_page_agent_discovery_and_screen_context(self):
+        with app.connect() as db:
+            page = db.execute("""INSERT INTO wiki_pages(project_id,author_id,draft_title,draft_body,published_revision,
+                published_title,published_body,published_visibility) VALUES(%s,%s,'Secret draft','Draft only secret',1,
+                'Published title','Published factual text','everyone') RETURNING id""", (self.pid,self.uid)).fetchone()['id']
+            db.execute("INSERT INTO wiki_pages(project_id,author_id,draft_title,draft_body) VALUES(%s,%s,'Unpublished','Hidden draft')", (self.pid,self.uid))
+        prompts=[]
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            if len(prompts) == 1:
+                name,args='list_published_wiki_pages',{'project_id':self.pid}
+            elif len(prompts) == 2:
+                contents=prompts[-1]['messages'][-1]['content']
+                self.assertIn('Published title',contents)
+                self.assertNotIn('Hidden draft',contents)
+                name,args='read_wiki_page',{'project_id':self.pid,'page_id':page}
+            elif len(prompts)==3:
+                self.assertIn('Published factual text',prompts[-1]['messages'][-1]['content'])
+                return httpx.Response(200,json={'choices':[{'message':{'role':'assistant','content':'Published summary.'}}]})
+            else:
+                raise AssertionError('unexpected provider call')
+            call={'id':str(len(prompts)),'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
+            return httpx.Response(200,json={'choices':[{'message':{'role':'assistant','content':None,'tool_calls':[call]}}]})
+        original=httpx.AsyncClient
+        def create_client(**kwargs):
+            if 'transport' not in kwargs: kwargs['transport']=httpx.MockTransport(provider)
+            return original(**kwargs)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}), patch('backend.agent.httpx.AsyncClient',side_effect=create_client):
+            response=await self.client.post('/api/agent/chat',json={'message':'Summarize page','project_id':self.pid,
+                'screen':{'view':'documents','wiki_page_id':page,'wiki_page_revision':1}})
+        self.assertEqual(response.status_code,200,response.text)
+        result=response.json()
+        self.assertEqual(result['message'],'Published summary.')
+        self.assertEqual([(source['kind'],source['page_id'],source['revision']) for source in result['sources']],[('wiki_page',page,1)])
+        self.assertNotIn('Secret draft',json.dumps(prompts))
+        self.assertNotIn('Draft only secret',json.dumps(prompts))
+        sources=[{k:v for k,v in x.items() if k not in ('title','page')} for x in result['sources']]
+        self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':result['message'],'sources':sources})).status_code,204)
+        with app.connect() as db:
+            db.execute('UPDATE wiki_pages SET published_revision=2 WHERE id=%s',(page,))
+        self.assertEqual((await self.client.get(self.path)).json(),[])
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}):
+            stale=await self.client.post('/api/agent/chat',json={'message':'Summarize page','project_id':self.pid,
+                'screen':{'view':'documents','wiki_page_id':page,'wiki_page_revision':1}})
+        self.assertEqual(stale.status_code,404)
+
+    async def test_new_wiki_mcp_discovery_enforces_visibility(self):
+        with app.connect() as db:
+            owner=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','wiki-discovery-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s',(owner,self.pid))
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s',(self.pid,self.uid))
+            public=db.execute("""INSERT INTO wiki_pages(project_id,author_id,draft_title,draft_body,published_revision,published_title,published_body,published_visibility)
+                VALUES(%s,%s,'Private draft','private draft body',1,'Everyone page','Visible published','everyone') RETURNING id""",(self.pid,owner)).fetchone()['id']
+            private=db.execute("""INSERT INTO wiki_pages(project_id,author_id,draft_title,draft_body,published_revision,published_title,published_body,published_visibility)
+                VALUES(%s,%s,'Draft','secret',1,'Members page','Members secret','members') RETURNING id""",(self.pid,owner)).fetchone()['id']
+            db.execute('INSERT INTO api_tokens(user_id,token_hash) VALUES(%s,%s)',(self.uid,app.token_digest('wiki-guest-token')))
+        async def rpc(method,params=None):
+            response=await self.client.post('/api/mcp',headers={'Authorization':'Bearer wiki-guest-token'},json={'jsonrpc':'2.0','id':1,'method':method,'params':params or {}})
+            self.assertEqual(response.status_code,200,response.text)
+            return response.json()
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'true'}):
+            names={x['name'] for x in (await rpc('tools/list'))['result']['tools']}
+            self.assertTrue({'list_published_wiki_pages','read_wiki_page'}.issubset(names))
+            self.assertNotIn('get_wiki_page',names)
+            listed=(await rpc('tools/call',{'name':'list_published_wiki_pages','arguments':{'project_id':self.pid}}))['result']
+            items=json.loads(listed['content'][0]['text'])['items']
+            self.assertEqual([row['id'] for row in items],[public])
+            detail=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':public}}))['result']
+            self.assertEqual(json.loads(detail['content'][0]['text'])['content'],'Visible published')
+            denied=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':private}}))['result']
+            self.assertTrue(denied['isError'])
+            self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
+
+    async def test_new_wiki_page_sources_revalidate_live_visibility_and_revision(self):
+        with app.connect() as db:
+            page = db.execute("""INSERT INTO wiki_pages(project_id,author_id,draft_title,draft_body,published_revision,
+                published_title,published_body,published_visibility) VALUES(%s,%s,'Draft','draft secret',1,
+                'Published title','Published text','admin') RETURNING id""", (self.pid,self.uid)).fetchone()['id']
+        source={'kind':'wiki_page','project_id':self.pid,'page_id':page,'revision':1}
+        response=await self.client.post(self.path,json={'role':'assistant','content':'Wiki-based answer.','sources':[source]})
+        self.assertEqual(response.status_code,204,response.text)
+        self.assertEqual((await self.client.get(self.path)).json()[0]['sources'][0]['title'],'Published title')
+        with app.connect() as db:
+            owner=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','wiki-page-owner@example.test','x') RETURNING id").fetchone()['id']
+            db.execute('UPDATE projects SET owner_id=%s WHERE id=%s',(owner,self.pid))
+        self.assertEqual((await self.client.get(self.path)).json(), [])  # admin -> developer
+        with app.connect() as db:
+            db.execute("UPDATE wiki_pages SET published_visibility='members' WHERE id=%s",(page,))
+        self.assertEqual(len((await self.client.get(self.path)).json()),1)
+        with app.connect() as db:
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s',(self.pid,self.uid))
+        self.assertEqual((await self.client.get(self.path)).json(), [])  # developer -> guest
+        with app.connect() as db:
+            db.execute("UPDATE wiki_pages SET published_visibility='everyone' WHERE id=%s",(page,))
+        self.assertEqual(len((await self.client.get(self.path)).json()),1)
+        with app.connect() as db:
+            db.execute('UPDATE wiki_pages SET published_revision=2 WHERE id=%s',(page,))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+        self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':'replay','sources':[source]})).status_code,422)
+
     async def test_guest_history_visibility_and_legacy_pinned_share(self):
         await self.save_answer()
         with app.connect() as db:

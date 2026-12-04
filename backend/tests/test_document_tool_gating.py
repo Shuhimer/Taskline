@@ -23,6 +23,12 @@ class DocumentToolGatingTest(unittest.TestCase):
         def get_wiki(project_id: int): return {}
         @self.app.get('/api/projects/{project_id}/wiki/published/{page_id}')
         def read_project_wiki(project_id: int, page_id: int): return {}
+        @self.app.get('/api/projects/{project_id}/wiki/published-pages')
+        def list_published_wiki_pages(project_id: int): return {}
+        @self.app.get('/api/projects/{project_id}/wiki/pages/{page_id}/published')
+        def read_wiki_page(project_id: int, page_id: int): return {}
+        @self.app.get('/api/projects/{project_id}/wiki/pages/{page_id}')
+        def get_wiki_page(project_id: int, page_id: int): return {}
         @self.app.post('/api/projects/{project_id}/wiki/publish')
         def publish_wiki(project_id: int): return {}
         self.user = {'is_admin': False, 'can_create': False}
@@ -32,10 +38,19 @@ class DocumentToolGatingTest(unittest.TestCase):
         self.assertNotIn('search_documents', default)
         self.assertNotIn('get_wiki', default)
         self.assertNotIn('read_project_wiki', default)
+        self.assertNotIn('read_wiki_page', default)
+        self.assertNotIn('list_published_wiki_pages', default)
         enabled = catalog(self.app, self.user, 1, 'developer', document_mode=True)
         self.assertIn('search_documents', enabled)
         self.assertIn('document_passages', enabled)
         self.assertIn('read_project_wiki', enabled)
+        self.assertIn('read_wiki_page', enabled)
+        self.assertIn('list_published_wiki_pages', enabled)
+        self.assertNotIn('get_wiki_page', enabled)
+        guest = catalog(self.app, self.user, 1, 'guest', document_mode=True)
+        self.assertIn('read_wiki_page', guest)
+        self.assertNotIn('read_project_wiki', guest)
+        self.assertNotIn('get_wiki_page', guest)
         self.assertNotIn('get_wiki', enabled)
         self.assertNotIn('publish_wiki', enabled)
         self.assertNotIn('download_document', enabled)
@@ -49,6 +64,9 @@ class DocumentToolGatingTest(unittest.TestCase):
             self.assertIn('search_documents', tools)
             self.assertIn('document_passages', tools)
             self.assertIn('read_project_wiki', tools)
+            self.assertIn('read_wiki_page', tools)
+            self.assertIn('list_published_wiki_pages', tools)
+            self.assertNotIn('get_wiki_page', tools)
             self.assertNotIn('get_wiki', tools)
             self.assertNotIn('publish_wiki', tools)
             self.assertNotIn('download_document', tools)

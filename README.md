@@ -17,7 +17,7 @@ Taskline is a self-hosted task manager for teams that plan projects as a hierarc
 | Discuss a task | [Task details](docs/images/user-guide/en/detail.webp) | Add comments and files, inspect the change history, and follow links to child or related tasks. |
 | Check delivery and workload | [Project overview](docs/images/user-guide/en/summary.webp) · [Developer workload](docs/images/user-guide/en/developers.webp) | Spot overdue work and upcoming deadlines, or see what each developer has in progress across the projects you can access. |
 
-Optional project documents let members upload, search, version, and link documents to tasks; administrators can review and publish a project wiki. The server operator enables the feature and indexing worker in the [installation guide](docs/install.md#optional-project-documents).
+With project documents enabled, team members can version files, link them to tasks, and publish Markdown wiki pages with inline screenshots. Search covers documents and published pages within the reader’s permissions. Administrators manage guest publication and the AI-assisted project overview. [Installation](docs/install.md#optional-project-documents) · [Wiki guide](docs/user-guide.md#wiki-pages)
 
 ## Work with AI agents
 

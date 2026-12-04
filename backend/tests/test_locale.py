@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 from backend.app import app
-from backend.locale_messages import language
+from backend.locale_messages import language, translate
 
 
 class LocaleTest(unittest.IsolatedAsyncioTestCase):
@@ -51,3 +51,8 @@ class LocaleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(language('ja-JP, en;q=0.8'), 'ja')
         self.assertEqual(language('ja;q=0, fr'), 'en')
         self.assertEqual(language('ko;q=0.4,ja;q=0.8'), 'ja')
+
+    def test_wiki_conflicts_are_localized(self):
+        message = 'The page changed; reload before editing.'
+        self.assertEqual(translate(message, 'ko'), '페이지가 변경되었습니다. 새로 고친 후 수정하세요.')
+        self.assertEqual(translate(message, 'ja'), 'ページが変更されました。再読み込みしてから編集してください。')

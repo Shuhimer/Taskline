@@ -1990,14 +1990,19 @@ def toggle_roster_batch(project_id: TaskId, data: RosterBatch, user: User):
 
 # Register static search routes before the dynamic document ID route.
 if __package__:
-    from . import document_search, document_sharing, document_wiki, documents
+    from . import document_search, document_sharing, document_wiki, documents, wiki_images, wiki_pages
 else:
     import document_search
     import document_sharing
     import document_wiki
+    import wiki_images
+    import wiki_pages
     import documents
 
 document_search.install_document_search(app)
 app.include_router(document_sharing.router_for(sys.modules[__name__]))
 documents.install_documents(app, connect, User)
 app.include_router(document_wiki.router_for(sys.modules[__name__]))
+
+app.include_router(wiki_images.router_for(sys.modules[__name__]))
+app.include_router(wiki_pages.router_for(sys.modules[__name__]))

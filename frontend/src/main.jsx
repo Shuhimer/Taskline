@@ -1,5 +1,4 @@
 import { Description } from './description'
-import { SharedDocuments } from './shared-documents'
 import { t, locale } from './i18n'
 import { LanguagePicker } from './language-picker'
 import { randomGroupHues, visibleGroupHues } from './wbs-colors'
@@ -936,7 +935,7 @@ function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complet
 
 function Workspace({ screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') ? 'documents' : 'board' })
+  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
   const [wbsDetails, setWbsDetails] = useState(null)
   const [tagIds,setTagIds] = useState([])
@@ -1037,6 +1036,7 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
   }
   useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const guest = data?.project.role === 'guest'
+  const locationParams = new URLSearchParams(location.search)
   const actor = { ...user, guest }
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
@@ -1128,7 +1128,13 @@ function Workspace({ screenCommand, reportScreen, dashboardView, deadline, close
           {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
-          {tab === 'documents' && (guest ? <SharedDocuments path={path} initialDocumentId={Number(new URLSearchParams(location.search).get('document')) || null} initialRevision={new URLSearchParams(location.search).get('revision')} initialPassage={new URLSearchParams(location.search).get('passage')} /> : <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}><Documents onScreenDetails={setScreenDetails} path={path} tasks={data.tasks} userId={user.id} isManager={data.project.role === 'admin'} publicIntake={data.project.public_intake} openTask={openTask} initialDocumentId={Number(new URLSearchParams(location.search).get('document')) || null} initialRevision={new URLSearchParams(location.search).get('revision')} initialPassage={new URLSearchParams(location.search).get('passage')} wikiRevision={new URLSearchParams(location.search).get('wiki_revision')} /></React.Suspense>)}
+          {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
+            <Documents path={path} tasks={data.tasks} userId={user.id} isGuest={guest} isManager={data.project.role === 'admin'}
+              publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
+              initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
+              initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
+              initialPageId={Number(locationParams.get('wiki_page')) || null} initialPageRevision={locationParams.get('wiki_page_revision')} />
+          </React.Suspense>}
           {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
           {taskDialogs}
         </>}

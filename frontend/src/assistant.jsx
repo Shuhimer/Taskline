@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageSquare, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -79,12 +79,48 @@ function Proposal({ action, changed, record, openToken, logout }) {
 }
 
 function citationHref(source) {
+  if (source.kind === 'wiki_page') return '/projects/' + source.project_id + '?wiki_page=' + source.page_id + '&wiki_page_revision=' + source.revision
   if (source.kind === 'wiki') return '/projects/' + source.project_id + '?wiki=1&wiki_revision=' + source.revision
   const query = new URLSearchParams({document: String(source.document_id), revision: String(source.revision), passage: String(source.ordinal)})
   return '/projects/' + source.project_id + '?' + query.toString()
 }
 
+const WikiMarkdown = lazy(() => import('./wiki-pages').then(module => ({ default: module.WikiMarkdown })))
+
+function WikiCitationDialog({ source, close, trigger }) {
+  const ref = useRef(null)
+  const [page, setPage] = useState(null)
+  const [error, setError] = useState('')
+  const path = '/projects/' + source.project_id
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => { if (dialog.open) dialog.close(); if (trigger?.isConnected) trigger.focus({preventScroll: true}) }
+  }, [trigger])
+  useEffect(() => {
+    let live = true
+    const controller = new AbortController()
+    const endpoint = source.kind === 'wiki_page' ? path + '/wiki/pages/' + source.page_id + '/published' : path + '/wiki/published/' + source.page_id
+    api(endpoint, {signal: controller.signal}).then(result => {
+      if (!live) return
+      if (result.revision !== source.revision) setError(tr('This source is no longer current.', '이 출처는 더 이상 최신 버전이 아닙니다.', 'この出典は最新ではありません。'))
+      else setPage(result)
+    }).catch(() => { if (live) setError(tr('This source is no longer available.', '이 출처를 더 이상 사용할 수 없습니다.', 'この出典は利用できません。')) })
+    return () => { live = false; controller.abort() }
+  }, [path, source])
+  return <dialog ref={ref} aria-labelledby="agent-wiki-citation-title" onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }} onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}>
+    <div className="dialog-heading"><h2 id="agent-wiki-citation-title">{tr('Wiki source', '위키 출처', 'Wiki の出典')}</h2>
+      <button type="button" className="icon-button" autoFocus onClick={close} aria-label={tr('Close', '닫기', '閉じる')}><X size={20}/></button></div>
+    {!page && !error && <p role="status">{tr('Loading source…', '출처를 불러오는 중입니다…', '出典を読み込み中…')}</p>}
+    {error && <p role="alert" className="error">{error}</p>}
+    {page && <><h3>{page.title}</h3>{source.kind === 'wiki_page' ? <Suspense fallback={<p role="status">{tr('Loading source…', '출처를 불러오는 중입니다…', '出典を読み込み中…')}</p>}><WikiMarkdown path={path} body={page.content} /></Suspense> :
+      <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.content}</Markdown></div>}
+      <p><a href={citationHref(source)}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
+  </dialog>
+}
+
 export function Assistant({ project, applyScreenAction, sessionSignal, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
+  const [citation, setCitation] = useState(null)
   const [config, setConfig] = useState(null)
   const [message, setMessage] = useState('')
   const [turns, setTurns] = useState([])
@@ -117,8 +153,14 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
     return () => { live = false }
   }, [historyPath, historyAttempt, sessionSignal])
 
+  function openCitation(event, source) {
+    if (!['wiki_page', 'wiki'].includes(source.kind) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return
+    event.preventDefault()
+    setCitation({source, trigger: event.currentTarget})
+  }
+
   function saveTurn(role, content, sources = []) {
-    const references = sources.map(source => source.kind === 'wiki' ? ({kind: 'wiki', project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal}))
+    const references = sources.map(source => ['wiki', 'wiki_page'].includes(source.kind) ? ({kind: source.kind, project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal}))
     const request = saveQueue.current.then(() => api(historyPath, { method: 'POST', signal: sessionSignal, body: { role, content: content.slice(0, 30000), sources: references } }))
     saveQueue.current = request.catch(() => {})
     return request
@@ -142,7 +184,7 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
     setMessage('')
     const history = turns.slice(-12).map(turn => ({
       role: turn.role, content: [turn.content, turn.question?.options?.join(' / '), turn.result].filter(Boolean).join('\n').slice(0, 6000),
-      sources: (turn.sources || []).map(source => source.kind === 'wiki' ? ({kind: 'wiki', project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal})),
+      sources: (turn.sources || []).map(source => ['wiki', 'wiki_page'].includes(source.kind) ? ({kind: source.kind, project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal})),
     }))
     try {
       await saveTurn('user', question)
@@ -192,11 +234,11 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
         <strong>{turn.role === 'user' ? tr("Me") : tr("AI agent")}</strong>
         {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,
           a: ({href, children}) => {
-            const allowed = (turn.sources || []).some(source => citationHref(source) === href)
-            return (href?.includes('document=') || href?.includes('wiki=')) && !allowed ? <span>{children}</span> : <a href={href}>{children}</a>
+            const source = (turn.sources || []).find(item => citationHref(item) === href)
+            return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : undefined}>{children}</a>
           }}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
         {!!turn.sources?.length && <div className="agent-sources"><strong>{tr('Sources consulted', '참고 문서', '参照した文書')}</strong><ol>
-          {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}</a></li>)}
+          {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)} onClick={event => openCitation(event, source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}</a></li>)}
         </ol></div>}
         {!!turn.tools?.length && <details><summary>{tr("Tools used")} {turn.tools.length}{tr("","건","件")}</summary>
           <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? tr("Succeeded") : tr("Failed: ") + tool.status}</li>)}</ul></details>}
@@ -206,6 +248,7 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}
       </section>)}
+      {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} close={() => setCitation(null)} />}
       {busy && <p role="status" className="muted">{tr("Processing your request…")}</p>}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>

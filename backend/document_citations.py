@@ -22,7 +22,15 @@ class WikiSource(BaseModel):
     revision: Annotated[int, Field(gt=0)]
 
 
-EvidenceSource = DocumentSource | WikiSource
+class WikiPageSource(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['wiki_page']
+    project_id: Annotated[int, Field(gt=0)]
+    page_id: Annotated[int, Field(gt=0)]
+    revision: Annotated[int, Field(gt=0)]
+
+
+EvidenceSource = DocumentSource | WikiSource | WikiPageSource
 
 
 def valid_sources(db, user_id, project_id, sources):
@@ -39,9 +47,20 @@ def valid_sources(db, user_id, project_id, sources):
             from document_access import read_project, visible_sql
         role = read_project(db, project_id, {'id': user_id})['role']
         for raw in sources:
-            source = (WikiSource if raw.get('kind') == 'wiki' else DocumentSource).model_validate(raw)
+            source_type = {'wiki': WikiSource, 'wiki_page': WikiPageSource}.get(raw.get('kind'), DocumentSource)
+            source = source_type.model_validate(raw)
             if source.project_id != project_id:
                 return None
+            if isinstance(source, WikiPageSource):
+                allowed = {'admin': ('everyone', 'members', 'admin'), 'developer': ('everyone', 'members'), 'guest': ('everyone',)}.get(role, ())
+                row = db.execute('''SELECT published_title,published_visibility FROM wiki_pages
+                    WHERE project_id=%s AND id=%s AND published_revision=%s
+                      AND published_revision>0 AND archived_at IS NULL''',
+                    (project_id, source.page_id, source.revision)).fetchone()
+                if row is None or row['published_visibility'] not in allowed:
+                    return None
+                verified.append({**source.model_dump(), 'title': row['published_title']})
+                continue
             if isinstance(source, WikiSource):
                 if role == 'guest':
                     return None

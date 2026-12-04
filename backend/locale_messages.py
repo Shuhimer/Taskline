@@ -2,6 +2,12 @@
 import re
 
 KOREAN = {
+    'Invalid wiki image reference.': '유효하지 않은 위키 이미지 참조입니다.',
+    'Wiki images must be between 1 byte and 10 MB.': '위키 이미지는 1바이트 이상 10MB 이하여야 합니다.',
+    'Unsupported or invalid wiki image.': '지원하지 않거나 유효하지 않은 위키 이미지입니다.',
+    'Wiki image not found.': '위키 이미지를 찾을 수 없습니다.',
+    'The wiki image upload was superseded.': '위키 이미지 업로드가 다른 요청으로 대체되었습니다.',
+    'Document image integrity check failed.': '문서 이미지 무결성 검사에 실패했습니다.',
     'Documents are not available in this project.': '이 프로젝트에서 문서를 사용할 수 없습니다.',
     'Document not found.': '문서를 찾을 수 없습니다.',
     'Document version not found.': '문서 버전을 찾을 수 없습니다.',
@@ -115,6 +121,12 @@ KOREAN = {
 }
 
 JAPANESE = {
+    'Invalid wiki image reference.': 'Wiki画像の参照が無効です。',
+    'Wiki images must be between 1 byte and 10 MB.': 'Wiki画像は1バイト以上10MB以下にしてください。',
+    'Unsupported or invalid wiki image.': 'サポートされていないか無効なWiki画像です。',
+    'Wiki image not found.': 'Wiki画像が見つかりません。',
+    'The wiki image upload was superseded.': 'Wiki画像のアップロードは別のリクエストに置き換えられました。',
+    'Document image integrity check failed.': '文書画像の整合性チェックに失敗しました。',
     'Documents are not available in this project.': 'このプロジェクトでは文書を利用できません。',
     'Document not found.': '文書が見つかりません。',
     'Document version not found.': '文書のバージョンが見つかりません。',
@@ -308,3 +320,59 @@ def translate(message, lang):
     if match:
         return f'상위 태스크 key를 찾을 수 없습니다. ({match[1]})' if lang == 'ko' else f'親タスクのキーが見つかりません。（{match[1]}）'
     return message
+
+# Wiki page and review messages.
+KOREAN.update({
+    'Title and body must not be blank.': '제목과 본문을 입력하세요.',
+    'Wiki is unavailable.': '위키를 사용할 수 없습니다.',
+    'Wiki page not found.': '위키 페이지를 찾을 수 없습니다.',
+    'Wiki revision not found.': '위키 이전 버전을 찾을 수 없습니다.',
+    'Only the author or a project administrator can edit this page.': '작성자 또는 프로젝트 관리자만 이 페이지를 수정할 수 있습니다.',
+    'Restore the page before editing.': '수정하기 전에 페이지를 복원하세요.',
+    'The page changed; reload before editing.': '페이지가 변경되었습니다. 새로 고친 후 수정하세요.',
+    'Restore the page before publishing.': '게시하기 전에 페이지를 복원하세요.',
+    'The page changed; reload before publishing.': '페이지가 변경되었습니다. 새로 고친 후 게시하세요.',
+    'Only project administrators can publish to everyone.': '프로젝트 관리자만 모든 사용자에게 게시할 수 있습니다.',
+    'The page changed; reload before updating.': '페이지가 변경되었습니다. 새로 고친 후 다시 시도하세요.',
+    'The page is already in that state.': '페이지가 이미 해당 상태입니다.',
+    'Documents are unavailable.': '문서를 사용할 수 없습니다.',
+    'The draft sources are unavailable; regenerate the page.': '초안의 원본을 사용할 수 없습니다. 페이지를 다시 생성하세요.',
+    'The wiki changed; reload before editing.': '위키가 변경되었습니다. 새로 고친 후 수정하세요.',
+    'Published wiki page not found.': '게시된 위키 페이지를 찾을 수 없습니다.',
+    'Wiki revision not found or no longer available.': '위키 이전 버전을 찾을 수 없거나 더 이상 사용할 수 없습니다.',
+    'Wiki generation is not enabled.': '위키 생성 기능이 활성화되어 있지 않습니다.',
+    'No generated suggestion is available.': '생성된 제안이 없습니다.',
+    'The suggestion changed; reload before applying it.': '제안이 변경되었습니다. 새로 고친 후 적용하세요.',
+    'The source documents have changed; regenerate the suggestion.': '원본 문서가 변경되었습니다. 제안을 다시 생성하세요.',
+    'Write or apply a suggestion before publishing.': '게시하기 전에 내용을 작성하거나 제안을 적용하세요.',
+    'The source documents have changed; review the page again.': '원본 문서가 변경되었습니다. 페이지를 다시 검토하세요.',
+    'The wiki changed; reload before publishing.': '위키가 변경되었습니다. 새로 고친 후 게시하세요.',
+})
+JAPANESE.update({
+    'Title and body must not be blank.': 'タイトルと本文を入力してください。',
+    'Wiki is unavailable.': 'ウィキを利用できません。',
+    'Wiki page not found.': 'ウィキページが見つかりません。',
+    'Wiki revision not found.': 'ウィキの過去の版が見つかりません。',
+    'Only the author or a project administrator can edit this page.': 'このページを編集できるのは作成者またはプロジェクト管理者のみです。',
+    'Restore the page before editing.': '編集する前にページを復元してください。',
+    'The page changed; reload before editing.': 'ページが変更されました。再読み込みしてから編集してください。',
+    'Restore the page before publishing.': '公開する前にページを復元してください。',
+    'The page changed; reload before publishing.': 'ページが変更されました。再読み込みしてから公開してください。',
+    'Only project administrators can publish to everyone.': '全員への公開はプロジェクト管理者のみ行えます。',
+    'The page changed; reload before updating.': 'ページが変更されました。再読み込みしてからやり直してください。',
+    'The page is already in that state.': 'ページは既にその状態です。',
+    'Documents are unavailable.': 'ドキュメントを利用できません。',
+    'The draft sources are unavailable; regenerate the page.': '下書きの参照元を利用できません。ページを再生成してください。',
+    'The wiki changed; reload before editing.': 'ウィキが変更されました。再読み込みしてから編集してください。',
+    'Published wiki page not found.': '公開済みのウィキページが見つかりません。',
+    'Wiki revision not found or no longer available.': 'ウィキの過去の版が見つからないか、利用できなくなっています。',
+    'Wiki generation is not enabled.': 'ウィキ生成は有効になっていません。',
+    'No generated suggestion is available.': '生成された提案はありません。',
+    'The suggestion changed; reload before applying it.': '提案が変更されました。再読み込みしてから適用してください。',
+    'The source documents have changed; regenerate the suggestion.': '参照元のドキュメントが変更されました。提案を再生成してください。',
+    'Write or apply a suggestion before publishing.': '公開する前に内容を記入するか提案を適用してください。',
+    'The source documents have changed; review the page again.': '参照元のドキュメントが変更されました。ページをもう一度確認してください。',
+    'The wiki changed; reload before publishing.': 'ウィキが変更されました。再読み込みしてから公開してください。',
+})
+KOREAN['Project member access is required.'] = '프로젝트 멤버 권한이 필요합니다.'
+JAPANESE['Project member access is required.'] = 'プロジェクトメンバー権限が必要です。'

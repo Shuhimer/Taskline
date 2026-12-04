@@ -166,9 +166,12 @@ def worker(once=False):
         if time.monotonic() - last_cleanup >= 60:
             try:
                 if __package__:
+                    from .wiki_images import cleanup_wiki_images
                     from .documents import cleanup_document_storage
                 else:
+                    from wiki_images import cleanup_wiki_images
                     from documents import cleanup_document_storage
+                cleanup_wiki_images()
                 cleanup_document_storage()
             except Exception:
                 log.exception('Document storage cleanup failed')
