@@ -242,7 +242,7 @@ function Wiki({ path, isManager, openCitation }) {
     setError('')
     try {
       const result = await api(path + '/wiki')
-      setPage(previous => previous && result.page ? { ...previous, generation_status: result.page.generation_status, suggestion: result.page.suggestion, suggestion_citations: result.page.suggestion_citations, suggestion_stale: result.page.suggestion_stale, suggestion_version: result.page.suggestion_version, published_stale: result.page.published_stale } : previous)
+      setPage(previous => previous && result.page ? { ...previous, generation_status: result.page.generation_status, suggestion: result.page.suggestion, suggestion_citations: result.page.suggestion_citations, suggestion_stale: result.page.suggestion_stale, suggestion_version: result.page.suggestion_version, published_stale: result.page.published_stale, audience_warning: result.page.audience_warning } : previous)
     } catch (failure) { setError(failure.message) }
   }
   async function act(endpoint, method, data) {
@@ -252,6 +252,7 @@ function Wiki({ path, isManager, openCitation }) {
     finally { setBusy(false) }
   }
   return <section className="document-wiki"><h3>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</h3>
+    {isManager && page?.audience_warning && <p role="alert" className="error">{msg('The draft or published overview uses sources that project members cannot read. Review source access or regenerate and review the draft using sources members can access; then publish the reviewed draft.', '초안 또는 게시된 개요에 프로젝트 멤버가 읽을 수 없는 원본이 있습니다. 원본의 접근 권한을 확인하거나 멤버가 접근할 수 있는 원본으로 초안을 다시 생성·검토한 뒤 게시하세요.', '下書きまたは公開済みの概要にプロジェクトメンバーが読めない出典が含まれています。出典のアクセス権を確認するか、メンバーがアクセスできる出典で下書きを再生成・レビューしてから公開してください。')}</p>}
     {(page?.stale || page?.published_stale) && <p role="status">{msg('Sources have changed since this overview was generated.', '개요 생성 후 원본 문서가 변경되었습니다.', '概要の生成後に元文書が変更されました。')}</p>}
     {page?.generation_status && <p role="status">{msg('Suggestion status:', '제안 상태:', '提案の状態:')} {statusLabel(page.generation_status)} <button type="button" className="date-link" onClick={refreshStatus}>{msg('Refresh status', '상태 새로고침', '状態を更新')}</button></p>}
     {!loaded && !error && <p role="status">{msg('Loading wiki…', '위키를 불러오는 중입니다…', 'Wiki を読み込み中…')}</p>}

@@ -34,20 +34,31 @@ def source_stale(db, project_id, citations, role='admin'):
     # NULL is a legacy record with unknown model inputs, never a public source-free page.
     if not isinstance(citations, list):
         return True
+    if not citations:
+        return False
+    fields = ('document_id', 'version_id', 'revision', 'ordinal')
+    limits = (9223372036854775807, 9223372036854775807, 2147483647, 2147483647)
+    for citation in citations:
+        if not isinstance(citation, dict):
+            return True
+        for index, (field, maximum) in enumerate(zip(fields, limits)):
+            value = citation.get(field)
+            minimum = 0 if index == 3 else 1
+            if type(value) is not int or not minimum <= value <= maximum:
+                return True
     if __package__:
         from . import document_access
     else:
         import document_access
-    for citation in citations:
-        if not isinstance(citation, dict) or any(k not in citation for k in ('ordinal','document_id','version_id','revision')):
-            return True
-        row = db.execute("""SELECT v.revision FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
-            JOIN document_passages p ON p.version_id=v.id AND p.ordinal=%s
-            WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s AND """ + document_access.visible_sql(role, 'd'),
-            (citation['ordinal'], project_id, citation['document_id'], citation['version_id'])).fetchone()
-        if not row or row['revision'] != citation['revision']:
-            return True
-    return False
+    arrays = [[citation[field] for citation in citations] for field in fields]
+    row = db.execute("""SELECT count(*) AS matched
+        FROM unnest(%s::bigint[],%s::bigint[],%s::integer[],%s::integer[])
+            AS requested(document_id,version_id,revision,ordinal)
+        JOIN project_documents d ON d.id=requested.document_id AND d.project_id=%s AND d.archived_at IS NULL
+        JOIN document_versions v ON v.id=d.current_version_id AND v.id=requested.version_id AND v.revision=requested.revision
+        JOIN document_passages p ON p.version_id=v.id AND p.ordinal=requested.ordinal
+        WHERE """ + document_access.visible_sql(role, 'd'), (*arrays, project_id)).fetchone()
+    return row['matched'] != len(citations)
 
 
 def inaccessible(db, project_id, dependencies, citations, role):
@@ -113,6 +124,9 @@ def router_for(main):
             else:
                 row['suggestion_stale'] = inaccessible(db, project_id, row['suggestion_dependencies'], row['suggestion_citations'], role) if row['suggestion'] else False
                 row['published_stale'] = inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role) if row['status'] == 'published' else False
+                row['audience_warning'] = bool(
+                    (row['body'] and inaccessible(db, project_id, row['draft_dependencies'], row['citations'], 'developer'))
+                    or (row['status'] == 'published' and inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], 'developer')))
                 if row['stale']:
                     row['title'], row['body'], row['citations'], row['draft_dependencies'] = None, None, [], None
                 if row['suggestion_stale']:
@@ -218,6 +232,8 @@ def router_for(main):
                 raise HTTPException(409, 'Write or apply a suggestion before publishing.')
             if inaccessible(db, project_id, row['draft_dependencies'], row['citations'], project['role']):
                 raise HTTPException(409, 'The source documents have changed; review the page again.')
+            if inaccessible(db, project_id, row['draft_dependencies'], row['citations'], 'developer'):
+                raise HTTPException(409, 'The overview depends on administrator-only documents.')
             if row['edit_version'] != data.expected_version:
                 raise HTTPException(409, 'The wiki changed; reload before publishing.')
             published = db.execute("""UPDATE project_wiki SET status='published',published_title=title,published_body=body,
@@ -262,8 +278,10 @@ def process_one():
         return False
     if __package__:
         from . import app as main
+        from . import document_access
     else:
         import app as main
+        import document_access
     with main.connect() as db:
         job = db.execute("""SELECT project_id,generation FROM project_wiki_jobs
             WHERE status='queued' OR (status='running' AND locked_at < now()-interval '15 minutes')
@@ -277,11 +295,15 @@ def process_one():
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
             if not enabled() or not active or not active['documents_enabled']:
                 raise ValueError('Document generation disabled')
-            passages = db.execute("""SELECT d.id AS document_id,d.title,v.id AS version_id,v.revision,p.ordinal,p.page,p.content
+            passages = db.execute("""WITH ranked AS (
+                SELECT d.id AS document_id,d.title,v.id AS version_id,v.revision,p.ordinal,p.page,p.content,
+                    d.updated_at,row_number() OVER (PARTITION BY d.id ORDER BY p.ordinal) AS passage_rank
                 FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
                 JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                 JOIN document_passages p ON p.version_id=v.id
-                WHERE d.project_id=%s AND d.archived_at IS NULL ORDER BY p.ordinal,d.id LIMIT 25""", (job['project_id'],)).fetchall()
+                WHERE d.project_id=%s AND d.archived_at IS NULL AND (""" + document_access.visible_sql('developer', 'd') + """ )
+            ) SELECT document_id,title,version_id,revision,ordinal,page,content FROM ranked
+              WHERE passage_rank<=2 ORDER BY passage_rank,updated_at DESC,document_id DESC LIMIT 36""", (job['project_id'],)).fetchall()
         if not passages:
             raise ValueError('No indexed passages')
         for row in passages:
@@ -291,12 +313,17 @@ def process_one():
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
             if not enabled() or not active or not active['documents_enabled']:
                 raise ValueError('Document generation disabled')
+            if inaccessible(db, job['project_id'], dependencies, [], 'developer'):
+                db.execute("""UPDATE project_wiki_jobs SET status='queued',locked_at=NULL,claim_token=NULL,updated_at=now()
+                    WHERE project_id=%s AND status='running' AND generation=%s AND claim_token=%s""",
+                    (job['project_id'], job['generation'], claim_token))
+                return True
         body, citations = _generate(passages)
         with main.connect() as db:
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s FOR SHARE', (job['project_id'],)).fetchone()
             current = db.execute("SELECT status,generation,claim_token FROM project_wiki_jobs WHERE project_id=%s FOR UPDATE", (job['project_id'],)).fetchone()
             ours = current and current['status'] == 'running' and current['generation'] == job['generation'] and current['claim_token'] == claim_token
-            if ours and enabled() and active and active['documents_enabled'] and not inaccessible(db, job['project_id'], dependencies, citations, 'admin'):
+            if ours and enabled() and active and active['documents_enabled'] and not inaccessible(db, job['project_id'], dependencies, citations, 'developer'):
                 db.execute("""INSERT INTO project_wiki(project_id,suggestion,suggestion_citations,suggestion_dependencies) VALUES(%s,%s,%s,%s)
                     ON CONFLICT(project_id) DO UPDATE SET suggestion=excluded.suggestion,
                     suggestion_citations=excluded.suggestion_citations,suggestion_dependencies=excluded.suggestion_dependencies,

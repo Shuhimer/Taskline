@@ -349,6 +349,7 @@ KOREAN.update({
     'The source documents have changed; regenerate the suggestion.': '원본 문서가 변경되었습니다. 제안을 다시 생성하세요.',
     'Write or apply a suggestion before publishing.': '게시하기 전에 내용을 작성하거나 제안을 적용하세요.',
     'The source documents have changed; review the page again.': '원본 문서가 변경되었습니다. 페이지를 다시 검토하세요.',
+    'The overview depends on administrator-only documents.': '개요가 관리자 전용 문서를 참조하고 있습니다.',
     'The wiki changed; reload before publishing.': '위키가 변경되었습니다. 새로 고친 후 게시하세요.',
 })
 JAPANESE.update({
@@ -378,6 +379,7 @@ JAPANESE.update({
     'The source documents have changed; regenerate the suggestion.': '参照元のドキュメントが変更されました。提案を再生成してください。',
     'Write or apply a suggestion before publishing.': '公開する前に内容を記入するか提案を適用してください。',
     'The source documents have changed; review the page again.': '参照元のドキュメントが変更されました。ページをもう一度確認してください。',
+    'The overview depends on administrator-only documents.': '概要が管理者限定の文書を参照しています。',
     'The wiki changed; reload before publishing.': 'ウィキが変更されました。再読み込みしてから公開してください。',
 })
 KOREAN['Project member access is required.'] = '프로젝트 멤버 권한이 필요합니다.'

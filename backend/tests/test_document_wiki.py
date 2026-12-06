@@ -114,24 +114,39 @@ class WikiTest(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s', (self.project,)).fetchone()['suggestion'])
             self.assertEqual(db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()['status'], 'failed')
 
-    def test_sources_sampled_across_documents(self):
+    def test_sources_sampled_fairly_in_recent_document_order(self):
+        # Thirty documents with three passages each: first take one per document,
+        # then only the six most recently updated may contribute a second.
         with app.connect() as db:
-            for n in range(1, 31):
-                db.execute('INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,%s)', (self.version,n,'Passage'))
-            other = db.execute("INSERT INTO project_documents(project_id,title,created_by) VALUES(%s,'Other',%s) RETURNING id", (self.project,self.ids[0])).fetchone()['id']
-            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
-                VALUES(%s,1,'other-key','other.txt','text/plain',4,'hash',%s) RETURNING id""", (other,self.ids[0])).fetchone()['id']
-            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,other))
-            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
-            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Other source')", (version,))
-            wiki.enqueue_document(db,self.project,other,1)
+            db.execute("UPDATE project_documents SET updated_at=now()-interval '30 minutes' WHERE id=%s", (self.doc,))
+            document_ids = [self.doc]
+            for n in range(1, 30):
+                doc = db.execute("""INSERT INTO project_documents(project_id,title,created_by,updated_at)
+                    VALUES(%s,%s,%s,now()-(%s * interval '1 minute')) RETURNING id""",
+                    (self.project, f'Document {n}', self.ids[0], 30-n)).fetchone()['id']
+                version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                    VALUES(%s,1,%s,'other.txt','text/plain',4,'hash',%s) RETURNING id""", (doc,f'key-{n}',self.ids[0])).fetchone()['id']
+                db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,doc))
+                db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+                for ordinal in range(3):
+                    db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,'Passage')", (version,ordinal))
+                document_ids.append(doc)
+            for ordinal in (1,2):
+                db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,'Passage')", (self.version,ordinal))
+            wiki.enqueue_document(db,self.project,self.doc,1)
         seen = []
         def generate(passages):
             seen.extend(passages)
-            return ('Overview [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
-        with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
-        self.assertIn(other, {row['document_id'] for row in seen})
-        self.assertEqual(len(seen), 25)
+            source = passages[0]
+            citation = {'label':1, **{k:source[k] for k in ('document_id','version_id','revision','ordinal','page')}}
+            return ('Overview [1]', [citation])
+        with patch.object(wiki,'_generate',side_effect=generate):
+            self.assertTrue(wiki.process_one())
+        self.assertEqual(len(seen),36)
+        self.assertEqual([p['document_id'] for p in seen[:30]], list(reversed(document_ids)))
+        self.assertEqual([p['document_id'] for p in seen[30:]], list(reversed(document_ids))[:6])
+        from collections import Counter
+        self.assertTrue(all(count <= 2 for count in Counter(p['document_id'] for p in seen).values()))
 
     def test_revision_history_is_immutable_manager_only_and_source_checked(self):
         admin, member, _ = self.users
@@ -167,10 +182,66 @@ class WikiTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT status,published_revision FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone(), {'status':'draft','published_revision':0})
             self.assertEqual(db.execute('SELECT count(*) AS n FROM wiki_revisions').fetchone()['n'],0)
 
-    def test_uncited_restricted_input_protects_generated_wiki_everywhere(self):
+    def test_generation_excludes_admin_sources_and_publishes_for_developers(self):
         admin, member, _ = self.users
         with app.connect() as db:
             secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'admin') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
+            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,1,'secret-key','secret.txt','text/plain',4,'hash',%s) RETURNING id""", (secret,self.ids[0])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,secret))
+            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Secret input')", (version,))
+            wiki.enqueue_document(db,self.project,secret,1)
+        citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with patch.object(wiki,'_generate',return_value=('Generated [1]',[citation])) as generate:
+            self.assertTrue(wiki.process_one())
+        self.assertEqual({row['document_id'] for row in generate.call_args.args[0]}, {self.doc})
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual({d['document_id'] for d in page['suggestion_dependencies']}, {self.doc})
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Generated [1]')
+        self.assertEqual(self.call('/published/{page_id}','GET',page_id=self.project,user=member)['content'], 'Generated [1]')
+
+    def test_legacy_restricted_dependencies_warn_and_prevent_publication(self):
+        from psycopg.types.json import Jsonb
+        admin, member, _ = self.users
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
+            dep = [{'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}]
+            db.execute("""INSERT INTO project_wiki(project_id,title,body,edit_version,draft_dependencies,citations)
+                VALUES(%s,'Legacy','Sensitive content',1,%s,'[]')""", (self.project,Jsonb(dep)))
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertTrue(page['audience_warning'])
+        with self.assertRaises(HTTPException) as error:
+            self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertEqual(error.exception.status_code,409)
+        self.assertEqual(error.exception.detail,'The overview depends on administrator-only documents.')
+        # A safe new draft must still warn about a previously published copy.
+        with app.connect() as db:
+            db.execute("""UPDATE project_wiki SET status='published',published_title='Legacy',published_body='Sensitive content',
+                published_revision=1,published_dependencies=%s,published_citations='[]',title='Replacement',body='Safe replacement',draft_dependencies='[]',citations='[]'
+                WHERE project_id=%s""", (Jsonb(dep),self.project))
+        self.assertTrue(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertFalse(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Safe replacement')
+
+    def test_malformed_source_ids_fail_closed_and_empty_sources_are_safe(self):
+        source = {'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with app.connect() as db:
+            self.assertFalse(wiki.source_stale(db,self.project,[],'developer'))
+            self.assertFalse(wiki.source_stale(db,self.project,[source],'developer'))
+            for field in ('document_id','version_id','revision','ordinal'):
+                for value in ('1', True, -1, 2**63):
+                    with self.subTest(field=field,value=value):
+                        self.assertTrue(wiki.source_stale(db,self.project,[dict(source, **{field:value})],'developer'))
+
+    def test_uncited_restricted_input_protects_generated_wiki_everywhere(self):
+        admin, member, _ = self.users
+        with app.connect() as db:
+            secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'developer') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
             version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
                 VALUES(%s,1,'secret-key','secret.txt','text/plain',4,'hash',%s) RETURNING id""", (secret,self.ids[0])).fetchone()['id']
             db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,secret))
@@ -184,6 +255,8 @@ class WikiTest(unittest.TestCase):
         self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
         self.call('', 'PATCH',data=wiki.WikiEdit(title='Edited',body='Reviewed derived content [1]',expected_version=1),user=admin)
         self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
         self.assertIsNone(self.call('', 'GET',user=member)['page'])
         with self.assertRaises(HTTPException): self.call('/published/{page_id}','GET',page_id=self.project,user=member)
         with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=1,user=member)
