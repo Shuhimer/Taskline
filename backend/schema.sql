@@ -353,6 +353,7 @@ ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_title text,
     ADD COLUMN IF NOT EXISTS published_at timestamptz,
     ADD COLUMN IF NOT EXISTS edit_version bigint NOT NULL DEFAULT 0;
 ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS claim_token text;
+ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 0;
 ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS suggestion_version bigint NOT NULL DEFAULT 0;
 ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_revision bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS wiki_revisions (

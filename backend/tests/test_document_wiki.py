@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psycopg
+import httpx
 from fastapi import HTTPException
 from backend import app, document_wiki as wiki
 
@@ -13,6 +14,7 @@ from backend import app, document_wiki as wiki
 class WikiModelTest(unittest.TestCase):
     def test_inline_citations_must_match_returned_sources(self):
         class Response:
+            status_code = 200
             def __init__(self, content): self.content = content
             def raise_for_status(self): pass
             def json(self): return {'choices': [{'message': {'content': self.content}}]}
@@ -28,6 +30,38 @@ class WikiModelTest(unittest.TestCase):
                 self.assertEqual((body, sources[0]['label']), ('Text [1]', 1))
             with patch.object(wiki.httpx, 'Client', return_value=Client('{"content":"Text [2]","citations":[1]}')):
                 with self.assertRaises(ValueError): wiki._generate([passage])
+
+    def test_json_code_fence_is_parsed_and_citations_validated(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        response = httpx.Response(200, request=httpx.Request('POST','https://example.test/chat/completions'), json={'choices':[{'message':{'content':'```json\n{"content":"Text [1]","citations":[1]}\n```'}}]})
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx, 'Client') as client:
+            client.return_value.__enter__.return_value.post.return_value=response
+            body, sources=wiki._generate([passage])
+        self.assertEqual((body,sources[0]['document_id']),('Text [1]',1))
+
+    def test_unsupported_response_format_retries_once_without_it(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        request = httpx.Request('POST','https://example.test/chat/completions')
+        failure = httpx.Response(400,request=request,json={'error':{'message':'response_format is not supported'}})
+        success = httpx.Response(200,request=request,json={'choices':[{'message':{'content':'{"content":"Text [1]","citations":[1]}'}}]})
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx, 'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.side_effect=[failure,success]
+            body,sources=wiki._generate([passage])
+        self.assertEqual((body,sources[0]['document_id']),('Text [1]',1))
+        self.assertEqual(post.call_count,2)
+        self.assertEqual(post.call_args_list[0].kwargs['json']['response_format'],{'type':'json_object'})
+        self.assertNotIn('response_format',post.call_args_list[1].kwargs['json'])
+
+    def test_server_failure_does_not_trigger_format_fallback(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        response=httpx.Response(503,request=httpx.Request('POST','https://example.test/chat/completions'))
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx,'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.return_value=response
+            with self.assertRaises(httpx.HTTPStatusError):
+                wiki._generate([passage])
+            self.assertEqual(post.call_count,1)
 
 
 @unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
@@ -113,6 +147,62 @@ class WikiTest(unittest.TestCase):
         with app.connect() as db:
             self.assertIsNone(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s', (self.project,)).fetchone()['suggestion'])
             self.assertEqual(db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()['status'], 'failed')
+
+    def test_transient_provider_failures_are_durably_delayed_and_bounded(self):
+        with app.connect() as db:
+            wiki.enqueue_document(db,self.project,self.doc,1)
+        with patch.object(wiki.httpx, 'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.side_effect=httpx.ConnectError('temporarily unavailable')
+            for attempt in (1,2,3):
+                self.assertTrue(wiki.process_one())
+                with app.connect() as db:
+                    job=db.execute("""SELECT status,attempt,claim_token,locked_at,
+                        extract(epoch from (updated_at-now())) AS remaining FROM project_wiki_jobs WHERE project_id=%s""", (self.project,)).fetchone()
+                self.assertEqual(job['attempt'],attempt)
+                self.assertEqual(job['status'],'failed' if attempt==3 else 'queued')
+                self.assertIsNone(job['claim_token'])
+                self.assertIsNone(job['locked_at'])
+                if attempt<3:
+                    self.assertGreater(float(job['remaining']), 2**attempt-1)
+                    self.assertLessEqual(float(job['remaining']), 2**attempt)
+                    self.assertFalse(wiki.process_one())
+                    with app.connect() as db:
+                        db.execute("UPDATE project_wiki_jobs SET updated_at=now()-interval '1 second' WHERE project_id=%s",(self.project,))
+            self.assertFalse(wiki.process_one())
+            self.assertEqual(post.call_count,3)
+
+    def test_expired_third_claim_is_failed_without_provider_call(self):
+        with app.connect() as db:
+            wiki.enqueue_document(db,self.project,self.doc,1)
+            db.execute("""UPDATE project_wiki_jobs SET status='running',attempt=3,claim_token='expired',
+                locked_at=now()-interval '16 minutes' WHERE project_id=%s""",(self.project,))
+        with patch.object(wiki.httpx,'Client') as client:
+            wiki.process_one()
+            client.assert_not_called()
+        with app.connect() as db:
+            job=db.execute('SELECT status,attempt,claim_token FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+        self.assertEqual(job['status'],'failed')
+        self.assertEqual(job['attempt'],3)
+        self.assertIsNone(job['claim_token'])
+
+    def test_successful_retry_and_new_enqueue_resets_attempts(self):
+        citation={'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with app.connect() as db:
+            wiki.enqueue_document(db,self.project,self.doc,1)
+        with patch.object(wiki,'_generate',side_effect=[httpx.ConnectError('offline'),('Recovered [1]',[citation])]):
+            self.assertTrue(wiki.process_one())
+            self.assertFalse(wiki.process_one())
+            with app.connect() as db:
+                db.execute("UPDATE project_wiki_jobs SET updated_at=now()-interval '1 second' WHERE project_id=%s",(self.project,))
+            self.assertTrue(wiki.process_one())
+        with app.connect() as db:
+            job=db.execute('SELECT status,attempt FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+            self.assertEqual((job['status'],job['attempt']),('done',2))
+            self.assertEqual(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone()['suggestion'],'Recovered [1]')
+            wiki.enqueue_document(db,self.project,self.doc,1)
+            job=db.execute('SELECT status,attempt FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+            self.assertEqual((job['status'],job['attempt']),('queued',0))
 
     def test_sources_sampled_fairly_in_recent_document_order(self):
         # Thirty documents with three passages each: first take one per document,
