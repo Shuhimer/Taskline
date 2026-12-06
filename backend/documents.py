@@ -29,6 +29,16 @@ def require_document_access(db, project_id, user):
     return project
 
 
+def require_document_mutation_access(db, project_id, user):
+    # Lock project first, matching other project writes, then refresh the actor
+    # for upload and metadata mutations, including after storage I/O.
+    db.execute('SELECT id FROM projects WHERE id=%s FOR UPDATE', (project_id,))
+    actor = db.execute('SELECT id,is_admin FROM users WHERE id=%s FOR SHARE', (user['id'],)).fetchone()
+    if not actor:
+        raise HTTPException(404, 'Documents are not available in this project.')
+    return require_document_access(db, project_id, actor)
+
+
 def document_access_module():
     try:
         from . import document_access
@@ -64,6 +74,26 @@ def document_row(db, project_id, document_id, *, role, lock=False):
     if row is None:
         raise HTTPException(404, 'Document not found.')
     return row
+
+
+def require_audience_change(role, target, current=None):
+    if role == 'admin':
+        return
+    if target == 'everyone':
+        raise HTTPException(403, 'Only project administrators can make a document visible to everyone.')
+    rank = {'admin': 0, 'developer': 1, 'everyone': 2}
+    if current is not None and rank[target] > rank[current]:
+        raise HTTPException(403, 'Only project administrators can widen a document audience.')
+
+
+def require_upload_policy(db, project_id, document_id, access_level, project, *, lock=False):
+    if document_id is None:
+        require_audience_change(project['role'], access_level or 'developer')
+        return None
+    doc = document_row(db, project_id, document_id, role=project['role'], lock=lock)
+    if doc['access_level'] == 'everyone' and project['role'] != 'admin':
+        raise HTTPException(403, 'Only project administrators can upload a new version of a document visible to everyone.')
+    return doc
 
 
 def document_info(db, project_id, document_id, *, role, user_id, include_versions=True):
@@ -139,9 +169,8 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
         raise HTTPException(422, 'Invalid document request key.')
     # Authorize before consuming or storing the uploaded content.
     with connect() as db:
-        project = require_document_access(db, project_id, user)
-        if document_id is not None:
-            document_row(db, project_id, document_id, role=project['role'])
+        project = require_document_mutation_access(db, project_id, user)
+        require_upload_policy(db, project_id, document_id, access_level, project)
         if task_id is not None and not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
             raise HTTPException(404, 'Task not found.')
     filename, content_type, data = upload_bytes(file)
@@ -160,7 +189,8 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
     key = 'documents/' + secrets.token_urlsafe(32)
     # Reserve an idempotency intent; release the transaction before storage I/O.
     with connect() as db:
-        project = require_document_access(db, project_id, user)
+        project = require_document_mutation_access(db, project_id, user)
+        require_upload_policy(db, project_id, document_id, access_level, project, lock=True)
         inserted = db.execute('''INSERT INTO document_upload_intents(project_id,user_id,request_key,fingerprint,state,claim_token,lease_until,storage_key)
             VALUES(%s,%s,%s,%s,'pending',%s,now()+interval '10 minutes',%s) ON CONFLICT DO NOTHING''',
             (project_id,user['id'],request_key,fingerprint,token,key)).rowcount
@@ -181,7 +211,8 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
     try:
         storage_module().put(key, data)
         with connect() as db:
-            project = require_document_access(db, project_id, user)
+            project = require_document_mutation_access(db, project_id, user)
+            doc = require_upload_policy(db, project_id, document_id, access_level, project, lock=True)
             intent = db.execute('''SELECT * FROM document_upload_intents WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''',
                                 (project_id,user['id'],request_key)).fetchone()
             if not intent or intent['state'] != 'pending' or intent['claim_token'] != token:
@@ -196,7 +227,6 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
                     db.execute('INSERT INTO document_task_links(project_id,document_id,task_id,created_by) VALUES(%s,%s,%s,%s)',
                                (project_id,document_id,task_id,user['id']))
             else:
-                doc = document_row(db, project_id, document_id, role=project['role'], lock=True)
                 if doc['current_version_id'] != expected_current_version:
                     raise HTTPException(409, 'The document has changed. Refresh and try again.')
                 revision = db.execute('SELECT coalesce(max(revision),0)+1 AS revision FROM document_versions WHERE document_id=%s',
@@ -216,11 +246,15 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
         # queue deletion after a fresh transaction proves this key was not accepted.
         try:
             with connect() as db:
+                # Keep the same project-before-intent lock order as reservation
+                # and commit, even if the actor's permission was revoked.
+                db.execute('SELECT id FROM projects WHERE id=%s FOR UPDATE', (project_id,))
                 intent = db.execute('''SELECT * FROM document_upload_intents
                     WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''',
                     (project_id,user['id'],request_key)).fetchone()
                 if intent and intent['state'] == 'complete' and intent['storage_key'] == key:
-                    project = require_document_access(db, project_id, user)
+                    project = require_document_mutation_access(db, project_id, user)
+                    require_upload_policy(db, project_id, document_id, access_level, project, lock=True)
                     return upload_response(db,project_id,intent['document_id'],project,user)
                 db.execute("""INSERT INTO document_object_cleanup(storage_key,available_at)
                     VALUES(%s,now()+interval '1 hour') ON CONFLICT(storage_key) DO NOTHING""", (key,))
@@ -362,13 +396,20 @@ def install_documents(app, connect, User):
     @app.patch('/api/projects/{project_id}/documents/{document_id}')
     def update_document(project_id: int, document_id: int, data: DocumentPatch, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
-            allowed = db.execute('''SELECT id FROM project_documents WHERE project_id=%s AND id=%s
+            project = require_document_mutation_access(db,project_id,user)
+            allowed = db.execute('''SELECT id,access_level FROM project_documents WHERE project_id=%s AND id=%s
                 AND archived_at IS NULL AND (created_by=%s OR %s) FOR UPDATE''',
                 (project_id,document_id,user['id'],project['role']=='admin')).fetchone()
             if not allowed:
+                if project['role'] != 'admin' and data.access_level == 'everyone':
+                    # Preserve 404 for hidden/missing records, but give a clear
+                    # policy denial for a document the caller can already see.
+                    document_row(db, project_id, document_id, role=project['role'])
+                    require_audience_change(project['role'], data.access_level)
                 raise HTTPException(404, 'Document not found.')
             changes = data.model_dump(exclude_unset=True)
+            if 'access_level' in changes:
+                require_audience_change(project['role'], changes['access_level'], allowed['access_level'])
             if project['role'] != 'admin' and set(changes) != {'access_level'}:
                 raise HTTPException(403, 'Project administrator access is required.')
             clear_share = ',shared_version_id=NULL' if 'access_level' in changes else ''
