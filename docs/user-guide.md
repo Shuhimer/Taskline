@@ -240,6 +240,24 @@ While creating or editing a draft, use **Insert image**, paste or drop an image 
 
 When the assistant cites a wiki page, select the source to preview the authorized publication in the conversation. Use **Open full wiki page** for its permalink. An uploaded wiki image remains with the revisions that use it. An image linked from the document library also requires access to the original file version and becomes unavailable if that version is removed.
 
+## Notifications and My requests
+
+Select **Notifications** in the sidebar to see what needs your attention: tasks assigned to you, new comments on tasks you created or work on, status changes on your requests, new requests in projects you work on, deadline reminders (overdue or due within a day, once per task per day), and long AI answers that finished while you were elsewhere. Select an item to open the task, or **Mark all as read**. Notifications are kept for 90 days, and you only receive those for projects you can still access.
+
+Requesters open **My requests** first. It lists the requests they created and their subtasks with status (Received, In progress, Done, Rejected), assignee, due date, and progress, and starts a new request from the same screen.
+
+## Archiving, deleting, and exporting projects
+
+A project owner, project administrator, or system administrator can archive a project from **Project settings → Features**. An archived project is read-only for everyone, is marked as archived in lists, and leaves the dashboards. Open it to see the banner and **Restore project**. **Delete permanently** is available only for archived projects, only to the owner or a system administrator, and requires typing the project name; it removes all tasks, files, and documents.
+
+Select **Export CSV** in the project header to download the tasks you can see (requesters get only their own) in the same column layout as import, plus status, assignee, and progress. Text that begins with `=`, `+`, `-`, or `@` is prefixed with an apostrophe so spreadsheets do not run it as a formula.
+
+## Sign-in protection and account recovery
+
+After five failed sign-ins for an email address within 15 minutes, or 30 from one network address, further attempts return "Too many sign-in attempts" until the window passes. A successful sign-in clears the email address's count. Sign-up is limited to ten attempts per hour per network address.
+
+With local sign-in, a system administrator can create a password reset link under **Global permissions → Password reset link**. The link works once for one hour; share it with the account owner directly. Using it signs the account out everywhere. **Permission change history** in the same dialog lists who granted or changed administrator, integrated viewer, project creator, owner, and member access.
+
 ## AI agent
 
 Drag the left edge of the AI panel to resize it. With the divider focused, use the left arrow to widen the panel and the right arrow to narrow it. Taskline remembers your preferred width in this browser.

@@ -1,0 +1,87 @@
+"""In-app notifications: assignments, comments, request status changes and deadline reminders."""
+import asyncio
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
+
+STATUS_LABEL = {"todo": "To do", "doing": "In progress", "done": "Done", "rejected": "Rejected"}
+REMINDER_INTERVAL_SECONDS = 3600
+
+
+def notify(db, user_id, kind, *, actor_id=None, project_id=None, task_id=None, title="", body="", dedupe_key=None):
+    """Queue one notification; never notifies the person who caused the event."""
+    if user_id is None or user_id == actor_id:
+        return
+    db.execute("""INSERT INTO notifications(user_id,kind,project_id,task_id,actor_id,title,body,dedupe_key)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+        (user_id, kind, project_id, task_id, actor_id, title[:300], body[:500], dedupe_key))
+
+
+def task_people(db, task_id):
+    return db.execute("SELECT title, created_by, assignee_id FROM tasks WHERE id=%s", (task_id,)).fetchone()
+
+
+def notify_project_managers(db, project_id, kind, *, actor_id, task_id, title, body=""):
+    for row in db.execute("SELECT user_id FROM project_members WHERE project_id=%s AND role IN ('admin','developer')", (project_id,)).fetchall():
+        notify(db, row["user_id"], kind, actor_id=actor_id, project_id=project_id, task_id=task_id, title=title, body=body)
+
+
+def send_deadline_reminders(db):
+    """One reminder per task and day for assignees whose active task is overdue or due within a day."""
+    db.execute("""INSERT INTO notifications(user_id,kind,project_id,task_id,title,body,dedupe_key)
+        SELECT t.assignee_id, CASE WHEN t.due_date < current_date THEN 'overdue' ELSE 'due_soon' END, t.project_id, t.id, t.title,
+               to_char(t.due_date,'YYYY-MM-DD'),
+               CASE WHEN t.due_date < current_date THEN 'overdue' ELSE 'due_soon' END || ':' || t.id || ':' || current_date
+        FROM tasks t JOIN projects p ON p.id=t.project_id AND p.archived_at IS NULL
+        WHERE t.status='doing' AND t.assignee_id IS NOT NULL AND t.due_date IS NOT NULL AND t.due_date <= current_date + 1
+          AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
+        ON CONFLICT DO NOTHING""")
+
+
+async def reminder_loop(connect):
+    # Wait before the first pass so startup stays quick and several instances do not all run at once.
+    await asyncio.sleep(60)
+    while True:
+        try:
+            def run():
+                with connect() as db:
+                    if db.execute("SELECT pg_try_advisory_xact_lock(78516433) AS ok").fetchone()["ok"]:
+                        send_deadline_reminders(db)
+            await asyncio.to_thread(run)
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to send deadline reminders")
+        await asyncio.sleep(REMINDER_INTERVAL_SECONDS)
+
+
+class ReadRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    ids: list[int] | None = Field(default=None, max_length=200)
+
+
+def router_for(main):
+    router = APIRouter(tags=["Notifications"])
+    User = main.User
+
+    @router.get("/api/notifications")
+    def list_notifications(user: User, unread: bool = False, before: Annotated[int | None, Query(gt=0)] = None,
+                           limit: Annotated[int, Query(ge=1, le=100)] = 30):
+        with main.connect() as db:
+            rows = db.execute("""SELECT n.id,n.kind,n.project_id,n.task_id,n.title,n.body,n.created_at,n.read_at,
+                    p.name AS project_name, a.name AS actor_name
+                FROM notifications n LEFT JOIN projects p ON p.id=n.project_id LEFT JOIN users a ON a.id=n.actor_id
+                WHERE n.user_id=%s AND (NOT %s OR n.read_at IS NULL) AND (%s::bigint IS NULL OR n.id < %s)
+                    AND (n.project_id IS NULL OR taskline_project_role(n.project_id,%s) IS NOT NULL)
+                ORDER BY n.id DESC LIMIT %s""", (user["id"], unread, before, before, user["id"], limit)).fetchall()
+            unread_count = db.execute("""SELECT count(*) AS n FROM notifications n WHERE n.user_id=%s AND n.read_at IS NULL
+                AND (n.project_id IS NULL OR taskline_project_role(n.project_id,%s) IS NOT NULL)""", (user["id"], user["id"])).fetchone()["n"]
+        return {"items": rows, "unread": unread_count}
+
+    @router.post("/api/notifications/read", status_code=204)
+    def mark_read(data: ReadRequest, user: User):
+        with main.connect() as db:
+            db.execute("""UPDATE notifications SET read_at=now() WHERE user_id=%s AND read_at IS NULL AND (%s::bigint[] IS NULL OR id=ANY(%s))""",
+                       (user["id"], data.ids, data.ids))
+
+    return router

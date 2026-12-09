@@ -998,3 +998,25 @@ table.roster-wide { min-width: calc(10rem + var(--days) * 1.45rem); }
 .my-document-access { padding: .8rem 1rem; background: white; border: 1px solid var(--border); border-radius: .75rem; }
 .my-document-access > summary { cursor: pointer; font-weight: 600; }
 .my-document-access .form { margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+
+/* Notifications, requests and project lifecycle */
+.notification-link { display: flex; align-items: center; gap: .5rem; }
+.notification-count { margin-left: auto; min-width: 1.35rem; padding: 0 .4rem; border-radius: 999px; background: #e5484d; color: #fff; font-size: .75rem; line-height: 1.35rem; text-align: center; }
+.notification-panel { min-width: min(34rem, 85vw); }
+.notification-actions { display: flex; justify-content: flex-end; margin-bottom: .75rem; }
+.notification-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; max-height: 60vh; overflow: auto; }
+.notification-list button { width: 100%; text-align: left; display: grid; gap: .15rem; padding: .6rem .75rem; border: 1px solid #d9dee8; border-radius: 8px; background: #fff; cursor: pointer; }
+.notification-list .unread button { border-left: 4px solid #3b6cf6; background: #f4f7ff; font-weight: 600; }
+.notification-list small { color: #5b6577; font-weight: 400; }
+.my-requests { padding: 1rem 0; }
+.my-requests-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
+.my-requests-table { width: 100%; border-collapse: collapse; }
+.my-requests-table th, .my-requests-table td { padding: .6rem .5rem; border-bottom: 1px solid #e3e7ef; text-align: left; vertical-align: middle; }
+.status-pill { display: inline-block; padding: .1rem .6rem; border-radius: 999px; background: #eef1f7; font-size: .85rem; }
+.status-pill.status-doing { background: #e5efff; }
+.status-pill.status-done { background: #e2f6e9; }
+.status-pill.status-rejected { background: #fdeaea; }
+.archive-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .6rem 1rem; background: #fff7e0; border-bottom: 1px solid #f0d98a; }
+.danger-zone { margin-top: 1.5rem; padding: 1rem; border: 1px solid #f1c0c0; border-radius: 8px; }
+.audit-table { width: 100%; font-size: .9rem; }
+.reset-link { word-break: break-all; padding: .5rem; background: #f4f6fa; border-radius: 6px; }

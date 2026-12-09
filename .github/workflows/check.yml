@@ -24,3 +24,18 @@ jobs:
       - run: python -m pip install -r backend/requirements.txt
       - run: npm ci --prefix frontend
       - run: ./scripts/check
+
+  audit:
+    runs-on: ubuntu-latest
+    # Reported on every run; a finding does not block merging until the team chooses a policy.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install pip-audit && pip-audit -r backend/requirements.txt
+      - run: npm audit --audit-level=high --prefix frontend

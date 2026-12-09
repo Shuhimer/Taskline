@@ -8,6 +8,8 @@ import os
 import re
 import secrets
 import sys
+import threading
+import time
 from datetime import date
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -28,13 +30,17 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import directory_provider, document_access, document_storage, identities, permissions, sso
+    from . import account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
+    import account_recovery
     import directory_provider
     import document_storage
     import document_access
     import identities
+    import lifecycle
+    import notifications
+    import ops
     import permissions
     import sso
     from migrate import migrate
@@ -128,13 +134,28 @@ class TokenRequest(BaseModel):
     pass
 
 
+_pool = None
+_pool_lock = threading.Lock()
+
+
 def connect():
-    return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row)
+    """A database connection; pooled when TASKLINE_DB_POOL_SIZE is set to a positive number."""
+    size = int(os.getenv("TASKLINE_DB_POOL_SIZE", "0") or 0)
+    if size <= 0:
+        return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row)
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            from psycopg_pool import ConnectionPool
+            _pool = ConnectionPool(os.getenv("DATABASE_URL", ""), min_size=1, max_size=size, kwargs={"row_factory": dict_row},
+                                   timeout=float(os.getenv("TASKLINE_DB_POOL_TIMEOUT", "15")), open=True)
+    return _pool.connection()
 
 
 def purge_agent_history():
     with connect() as db:
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
+        ops.purge(db)
 
 
 async def agent_history_cleanup():
@@ -155,17 +176,22 @@ async def lifespan(_app):
             migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
     cleanup = asyncio.create_task(agent_history_cleanup())
+    reminders = asyncio.create_task(notifications.reminder_loop(connect))
     try:
         yield
     finally:
-        cleanup.cancel()
-        try:
-            await cleanup
-        except asyncio.CancelledError:
-            pass
+        for background in (cleanup, reminders):
+            background.cancel()
+            try:
+                await background
+            except asyncio.CancelledError:
+                pass
+        if _pool is not None:
+            _pool.close()
 
 
 app = FastAPI(lifespan=lifespan, title="Taskline API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app.middleware("http")(ops.observe_requests)
 app.add_middleware(SessionMiddleware, secret_key=os.getenv("TASKLINE_SSO_SESSION_SECRET") or secrets.token_urlsafe(32),
                    session_cookie="taskline_sso", max_age=600, same_site="lax",
                    https_only=os.getenv("COOKIE_SECURE", "").lower() == "true")
@@ -277,7 +303,7 @@ def auth_config():
 
 
 @app.post("/api/auth/register", status_code=201)
-def register(data: Registration, response: Response):
+def register(data: Registration, response: Response, request: Request):
     if sso.auth_mode() != "local":
         raise HTTPException(404, "Local sign-in is unavailable.")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", data.email):
@@ -287,6 +313,8 @@ def register(data: Registration, response: Response):
         raise HTTPException(403, "The signup code is invalid.")
     salt = secrets.token_bytes(16)
     stored = salt.hex() + ":" + password_digest(data.password, salt)
+    with connect() as db:
+        ops.check_register_allowed(db, ops.client_ip(request))
     try:
         with connect() as db:
             user = db.execute(
@@ -300,9 +328,12 @@ def register(data: Registration, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(data: Credentials, response: Response):
+def login(data: Credentials, response: Response, request: Request):
     if sso.auth_mode() != "local":
         raise HTTPException(404, "Local sign-in is unavailable.")
+    ip = ops.client_ip(request)
+    with connect() as db:
+        ops.check_login_allowed(db, data.email, ip)
     with connect() as db:
         user = db.execute(
             "SELECT id, name, email, password_hash, can_create, is_admin, is_viewer FROM users WHERE email = %s", (data.email,)
@@ -311,7 +342,10 @@ def login(data: Credentials, response: Response):
         salt, digest = stored.split(":") if stored else ("00" * 16, "0" * 128)
         matches = secrets.compare_digest(password_digest(data.password, bytes.fromhex(salt)), digest)
         if user is None or not stored or not matches:
+            ops.record_login(db, data.email, ip, False)
+            db.commit()
             raise HTTPException(401, "Please check your email address or password.")
+        ops.record_login(db, data.email, ip, True)
         start_session(db, response, user["id"])
     return user
 
@@ -463,6 +497,7 @@ def administrator_permission(data: CreationPermission, user: User):
             "SELECT 1 FROM users WHERE is_admin AND id<>%s LIMIT 1", (target["id"],)
         ).fetchone():
             raise HTTPException(409, "The last system administrator cannot be removed.")
+        ops.audit(db, user["id"], "system_admin_granted" if data.allowed else "system_admin_revoked", target_user_id=target["id"])
         return db.execute("UPDATE users SET is_admin=%s WHERE id=%s RETURNING id, name, is_admin",
                           (data.allowed, target["id"])).fetchone()
 
@@ -477,6 +512,7 @@ def viewer_permission(data: CreationPermission, user: User):
                              (data.allowed, data.email)).fetchone()
         if not account:
             raise HTTPException(404, "The registered account was not found.")
+        ops.audit(db, user["id"], "integrated_viewer_granted" if data.allowed else "integrated_viewer_revoked", target_user_id=account["id"])
         return account
 
 
@@ -491,13 +527,14 @@ def creation_permission(data: CreationPermission, user: User):
                              (data.allowed, data.email)).fetchone()
         if not account:
             raise HTTPException(404, "The registered account was not found.")
+        ops.audit(db, user["id"], "project_creator_granted" if data.allowed else "project_creator_revoked", target_user_id=account["id"])
         return account
 
 
 @app.get("/api/projects")
 def projects(user: User):
     with connect() as db:
-        return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake,
+        return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
             r.role, counts.leaf_count, counts.todo, counts.doing
             FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
             CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
@@ -571,12 +608,17 @@ def create_project(data: ProjectInput, user: User):
 
 def get_project(db, project_id, user, *, lock=False):
     db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
-    query = "SELECT id, name, description, owner_id, public_intake, roster_enabled, documents_enabled FROM projects WHERE id=%s"
+    query = "SELECT id, name, description, owner_id, public_intake, roster_enabled, documents_enabled, archived_at FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
     role = db.execute("SELECT taskline_project_role(%s,%s) AS role", (project_id, user["id"])).fetchone()["role"] if project else None
     if not project or role is None:
         raise HTTPException(404, "Project not found.")
     project["role"] = role
+    project["archived"] = project.pop("archived_at") is not None
+    # An archived project is read-only for every role; only its owner or administrators may restore it.
+    project["can_manage_lifecycle"] = role == "admin" if not project["archived"] else bool(
+        user.get("is_admin") or project["owner_id"] == user["id"] or db.execute(
+            "SELECT 1 FROM project_members WHERE project_id=%s AND user_id=%s AND role='admin'", (project_id, user["id"])).fetchone())
     # Requesters are limited to their own tasks; get_task and listings read this setting.
     db.execute("SELECT set_config('taskline.task_scope',%s,true)", ("own" if role == "requester" else "",))
     project["documents_available"] = document_storage.enabled()
@@ -685,6 +727,7 @@ def require_manager(db, project_id, user, *, lock=True):
 def project_access(project_id: TaskId, data: ProjectAccess, user: User):
     with connect() as db:
         require_manager(db, project_id, user)
+        ops.audit(db, user["id"], "public_intake_changed", project_id=project_id, public_intake=data.public_intake)
         return db.execute("UPDATE projects SET public_intake=%s WHERE id=%s RETURNING public_intake",
                           (data.public_intake, project_id)).fetchone()
 
@@ -737,6 +780,7 @@ def assign_member(project_id: TaskId, data: MemberRole, request: Request, user: 
         db.execute("""INSERT INTO project_members (project_id,user_id,role) VALUES (%s,%s,%s)
                    ON CONFLICT (project_id,user_id) DO UPDATE SET role=excluded.role""",
                    (project_id, member["id"], data.role))
+        ops.audit(db, user["id"], "member_set", project_id=project_id, target_user_id=member["id"], role=data.role)
         return {"id": member["id"], "name": member["name"]}
 
 
@@ -750,12 +794,13 @@ def remove_member(project_id: TaskId, member_id: TaskId, user: User):
                       (project_id, member_id)).fetchone():
             raise HTTPException(409, "Complete or release the active task first.")
         db.execute("DELETE FROM project_members WHERE project_id=%s AND user_id=%s", (project_id, member_id))
+        ops.audit(db, user["id"], "member_removed", project_id=project_id, target_user_id=member_id)
 
 
 def scope_sql(project="t.project_id", task="t.id"):
     """Row filter for tasks the current actor may see; a no-op unless get_project marked a requester."""
-    return (" AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR taskline_requester_can_see("
-            + project + "," + task + ",nullif(current_setting('taskline.actor',true),'')::bigint))")
+    return (" AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR (" + project + "," + task
+            + ") IN (SELECT project_id,id FROM taskline_own_tasks(nullif(current_setting('taskline.actor',true),'')::bigint)))")
 
 
 def get_task(db, project_id, task_id):
@@ -1034,6 +1079,8 @@ def create_task_in_db(db, project_id, data, project, user_id=None):
     require_task_creator(project, data.parent_id)
     prepare_parent(db, project_id, data.parent_id)
     task = insert_task(db, project_id, data.parent_id, data, user_id)
+    if project["role"] == "requester":
+        notifications.notify_project_managers(db, project_id, "request_created", actor_id=user_id, task_id=task["id"], title=data.title)
     refresh_due_dates(db, project_id)
     if data.tag_ids:
         tag_ids = set(data.tag_ids)
@@ -1362,6 +1409,8 @@ def change_task(project_id: TaskId, task_id: TaskId, data: TaskAction, user: Use
 
         if status == task["status"]:
             return task
+        notifications.notify(db, notifications.task_people(db, task_id)["created_by"], "status_changed", actor_id=user["id"], project_id=project_id,
+                             task_id=task_id, title=notifications.task_people(db, task_id)["title"], body=status)
         return db.execute(
             """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
                 WHEN %s = 'todo' THEN NULL ELSE started_at END,
@@ -1400,11 +1449,16 @@ def add_comment(project_id: TaskId, task_id: TaskId, comment: CommentInput, user
     with connect() as db:
         require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
-        return db.execute(
+        created = db.execute(
             """INSERT INTO task_comments (task_id, author_id, body)
             VALUES (%s, %s, %s) RETURNING id""",
             (task_id, user["id"], comment.body),
         ).fetchone()
+        people = notifications.task_people(db, task_id)
+        for target in {people["created_by"], people["assignee_id"]}:
+            notifications.notify(db, target, "comment", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                                 title=people["title"], body=comment.body)
+        return created
 
 
 @app.put("/api/projects/{project_id}/tasks/{task_id}/comments/{comment_id}", status_code=204)
@@ -1707,6 +1761,7 @@ async def run_stored_chat(request: Request, data: agent.Chat, user):
             heartbeat.cancel()
 
     async def work_inner():
+        started = time.monotonic()
         try:
             result = await agent.run_chat(request, data, user)
         except HTTPException as failure:
@@ -1718,6 +1773,11 @@ async def run_stored_chat(request: Request, data: agent.Chat, user):
             raise
         payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts")}
         await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])
+        if time.monotonic() - started > 20:
+            def tell():
+                with connect() as db:
+                    notifications.notify(db, user["id"], "agent_reply", project_id=data.project_id, title=data.message[:120], body=(result.get("message") or "")[:200])
+            await asyncio.to_thread(tell)
         return {**result, "history_id": entry_id, "status": "done"}
 
     # The model call runs as its own task: a dropped connection must not cancel it or lose the stored answer.
@@ -1847,6 +1907,8 @@ def reassign_task(project_id: TaskId, task_id: TaskId, data: MemberTarget, user:
         if task["status"]!="doing" or has_children(db,project_id,task_id):
             raise HTTPException(409,"Only active leaf tasks can be reassigned.")
         db.execute("UPDATE tasks SET assignee_id=%s WHERE id=%s",(data.user_id,task_id))
+        notifications.notify(db, data.user_id, "assigned", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                             title=notifications.task_people(db, task_id)["title"])
 
 
 @app.delete("/api/projects/{project_id}/tasks/{task_id}", status_code=204)
@@ -1884,6 +1946,7 @@ def transfer_owner(project_id: TaskId, data: MemberTarget, user: User):
         check_owner_transfer(db, project_id, data.user_id, user)
         db.execute("UPDATE project_members SET role='admin' WHERE project_id=%s AND user_id=%s",(project_id,data.user_id))
         db.execute("UPDATE projects SET owner_id=%s WHERE id=%s",(data.user_id,project_id))
+        ops.audit(db, user["id"], "owner_transferred", project_id=project_id, target_user_id=data.user_id)
 
 
 @app.put("/api/projects/{project_id}/members/{member_id}/role", status_code=204)
@@ -1894,6 +1957,7 @@ def member_role(project_id: TaskId, member_id: TaskId, data: RoleInput, user: Us
         if project["owner_id"]==member_id and data.role!="admin":
             raise HTTPException(409,"The owner must be an administrator.")
         db.execute("UPDATE project_members SET role=%s WHERE project_id=%s AND user_id=%s",(data.role,project_id,member_id))
+        ops.audit(db, user["id"], "member_role_changed", project_id=project_id, target_user_id=member_id, role=data.role)
 
 
 @app.get("/api/projects/{project_id}/history")
@@ -1924,7 +1988,7 @@ DASHBOARD_PROJECTS_SQL = """
     SELECT p.id, p.name, p.description, u.name AS owner_name, r.role
     FROM projects p LEFT JOIN users u ON u.id=p.owner_id
     CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
-    WHERE r.role IS NOT NULL
+    WHERE r.role IS NOT NULL AND p.archived_at IS NULL
 """
 
 
@@ -2193,3 +2257,6 @@ app.include_router(document_wiki.router_for(sys.modules[__name__]))
 
 app.include_router(wiki_images.router_for(sys.modules[__name__]))
 app.include_router(wiki_pages.router_for(sys.modules[__name__]))
+app.include_router(notifications.router_for(sys.modules[__name__]))
+app.include_router(lifecycle.router_for(sys.modules[__name__]))
+app.include_router(account_recovery.router_for(sys.modules[__name__]))

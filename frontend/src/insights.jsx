@@ -1,8 +1,9 @@
-import { Description } from './description'
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun, X } from 'lucide-react'
 import { api } from './api'
 import { t as tr, locale } from './i18n'
+const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
+function Description(props) { return <React.Suspense fallback={null}><DescriptionView {...props} /></React.Suspense> }
 
 const actionLabels = {transfer:tr("Project transfer","프로젝트 이동","プロジェクト間の移動"),create:tr("Created"),delete:tr("Deleted"),status:tr("Status"),assignee:tr("Assignee"),progress:tr("Progress"),reorder:tr("Order"),parent:tr("Parent changed"),schedule:tr("Schedule","일정","日程"),tag:tr("Tags"),relation:tr("Relationship"),comment:tr("Comments"),attachment:tr("Attachments","첨부파일","添付ファイル"),title:tr("Task title","태스크 이름","タスク名"),description:tr("Description"),actual_start:tr("Actual start"),actual_end:tr("Actual end"),legacy_complete:tr("Previously completed")}
 

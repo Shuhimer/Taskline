@@ -112,6 +112,17 @@ For a non-container installation, use the same database connection settings with
 
 Both Compose files load optional API environment variables from `.env`, or from the file named by `TASKLINE_ENV_FILE`. Compose interpolation values such as `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, and port settings must still be supplied through the shell or Compose’s `.env`; `TASKLINE_ENV_FILE` alone does not provide interpolation values. Explicit Compose environment entries take precedence over the API environment file.
 
+## Operations settings
+
+| Variable | Purpose |
+| --- | --- |
+| `TASKLINE_DB_POOL_SIZE` | Maximum pooled PostgreSQL connections per API process (Compose default 10). Unset or 0 opens one connection per request. `TASKLINE_DB_POOL_TIMEOUT` waits (seconds, default 15) for a free connection. |
+| `TASKLINE_TRUST_PROXY` | When `true`, sign-in throttling uses the `X-Forwarded-For` address set by the bundled Nginx (Compose default). Leave it unset unless a trusted reverse proxy overwrites that header; behind another load balancer, make Nginx see the real client address first. |
+| `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, and queued document jobs. |
+| `TASKLINE_JSON_LOGS` | `true` logs one JSON line per request (method, route template, status, milliseconds) on the `taskline.request` logger. |
+
+The API also keeps an audit log of permission, membership, ownership, project-archive and export events, and removes sign-in attempts after a day, notifications after 90 days, and audit entries after two years. The CI workflow runs `pip-audit` and `npm audit` as a non-blocking `audit` job.
+
 ## Optional project documents
 
 Documents are disabled by default. To enable them, set `TASKLINE_DOCUMENTS_ENABLED=true` in the API environment file and start the opt-in worker with `docker compose --profile documents up --build -d`. For an external database use `docker compose -f compose.external.yaml --profile documents up --build -d` after applying migrations. The API and worker need the same database, storage settings, and credentials. The worker waits for the API health check; it processes document indexing jobs separately from web requests.
