@@ -40,7 +40,7 @@ export function WikiMarkdown({ path, body, previews = emptyPreviews }) {
   return <><div className="wiki-pages-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={components}>{body || ''}</Markdown></div>{image && <ImageLightbox source={image} trigger={image.trigger} close={() => setImage(null)} />}</>
 }
 
-export function WikiPages({ path, isManager, userId, isGuest = false, initialPageId = null, initialRevision = null, onScreenDetails = noop, onDirtyChange = noop, requestLeave = allowLeave }) {
+export function WikiPages({ path, isManager, userId, isGuest = false, readOnly = false, initialPageId = null, initialRevision = null, onScreenDetails = noop, onDirtyChange = noop, requestLeave = allowLeave }) {
   const [pages, setPages] = useState([])
   const [filter, setFilter] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -95,7 +95,7 @@ export function WikiPages({ path, isManager, userId, isGuest = false, initialPag
   const localMatches = pages.filter(item => (item.draft?.title || item.published?.title || '').toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()))
   const shown = searchItems ? [...localMatches, ...searchItems.filter(item => !localMatches.some(page => page.id === item.id)).map(item => ({ id: item.id, published: item }))] : pages
   return <section className="wiki-pages">
-    <div className="wiki-pages-heading"><h3>{label('Wiki pages', '위키 페이지', 'Wiki ページ')}</h3>{!isGuest && <button type="button" className="button primary" onClick={() => { if (!creating) requestLeave(() => { setCreating(true); setPageId(null); setSnapshot(null) }) }}>{label('New page', '새 페이지', '新しいページ')}</button>}</div>
+    <div className="wiki-pages-heading"><h3>{label('Wiki pages', '위키 페이지', 'Wiki ページ')}</h3>{!isGuest && !readOnly && <button type="button" className="button primary" onClick={() => { if (!creating) requestLeave(() => { setCreating(true); setPageId(null); setSnapshot(null) }) }}>{label('New page', '새 페이지', '新しいページ')}</button>}</div>
     <form className="wiki-pages-search" onSubmit={event => { event.preventDefault(); const query = filter.trim(); if (query) searchPublished(query); else { setSearchItems(null); setSearchQuery(''); setSearchNext(null) } }}><label>{label('Search pages', '페이지 검색', 'ページを検索')}<input type="search" value={filter} onChange={event => setFilter(event.target.value)} maxLength={120} /></label><button type="submit" className="button secondary" disabled={loading}>{label('Search', '검색', '検索')}</button>{searchItems && <button type="button" className="date-link" onClick={() => { setFilter(''); setSearchQuery(''); setSearchItems(null); setSearchNext(null) }}>{label('Clear search', '검색 초기화', '検索をクリア')}</button>}</form>
     {searchItems && !isGuest && <p className="muted">{label('Search includes published pages and draft titles already loaded in the list.', '게시된 페이지와 목록에 불러온 초안 제목을 검색합니다.', '公開ページと一覧に読み込んだ下書きのタイトルを検索します。')}</p>}
     {isManager && <label className="wiki-pages-archived"><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} />{label('Include archived pages', '보관된 페이지 포함', 'アーカイブ済みページを含む')}</label>}

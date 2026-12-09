@@ -1,12 +1,11 @@
-import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { MessageSquare, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
 import { AgentResizer } from './agent-resizer'
 import { t as tr } from './i18n'
-
-const pendingConversations = new Map()
+import * as store from './agent-store'
 
 const labels = {
   transfer_tasks: tr("Move tasks to another project", "다른 프로젝트로 태스크 이동", "タスクを別のプロジェクトへ移動"),
@@ -42,8 +41,8 @@ const labels = {
   creation_permission: tr("Change project creation permissions"), add_attachment: tr("Attach file"), download_attachment: tr("Download attachment"),
 }
 
-function Proposal({ action, changed, record, openToken, logout }) {
-  const [state, setState] = useState('')
+function Proposal({ action, changed, record, openToken, logout, applied, onApplied }) {
+  const [state, setState] = useState(applied ? 'done' : '')
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
   const upload = ['add_attachment', 'replace_attachment'].includes(action.name)
@@ -63,6 +62,7 @@ function Proposal({ action, changed, record, openToken, logout }) {
       if (upload) { body = new FormData(); body.append('file', file) }
       const result = await api(target.slice(4), { method: action.method, body })
       setState('done')
+      onApplied()
       record((labels[action.name] || action.name) + tr(" applied ") + (result?.id ? '#' + result.id : ''))
       changed()
     } catch (failure) { setError(failure.message); setState('') }
@@ -78,6 +78,10 @@ function Proposal({ action, changed, record, openToken, logout }) {
   </div>
 }
 
+function plainClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented
+}
+
 function citationHref(source) {
   if (source.kind === 'wiki_page') return '/projects/' + source.project_id + '?wiki_page=' + source.page_id + '&wiki_page_revision=' + source.revision
   if (source.kind === 'wiki') return '/projects/' + source.project_id + '?wiki=1&wiki_revision=' + source.revision
@@ -87,7 +91,7 @@ function citationHref(source) {
 
 const WikiMarkdown = lazy(() => import('./wiki-pages').then(module => ({ default: module.WikiMarkdown })))
 
-function WikiCitationDialog({ source, close, trigger }) {
+function WikiCitationDialog({ source, close, trigger, navigate }) {
   const ref = useRef(null)
   const [page, setPage] = useState(null)
   const [error, setError] = useState('')
@@ -115,26 +119,25 @@ function WikiCitationDialog({ source, close, trigger }) {
     {error && <p role="alert" className="error">{error}</p>}
     {page && <><h3>{page.title}</h3>{source.kind === 'wiki_page' ? <Suspense fallback={<p role="status">{tr('Loading source…', '출처를 불러오는 중입니다…', '出典を読み込み中…')}</p>}><WikiMarkdown path={path} body={page.content} /></Suspense> :
       <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.content}</Markdown></div>}
-      <p><a href={citationHref(source)}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
+      <p><a href={citationHref(source)} onClick={event => { if (plainClick(event)) { event.preventDefault(); close(); navigate(citationHref(source)) } }}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
   </dialog>
 }
 
-export function Assistant({ project, applyScreenAction, sessionSignal, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
+function receiptText(receipts) {
+  return (receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
+}
+
+export function Assistant({ navigate, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
   const [citation, setCitation] = useState(null)
   const [config, setConfig] = useState(null)
-  const [message, setMessage] = useState('')
-  const [turns, setTurns] = useState([])
-  const [autoApply, setAutoApply] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [historyReady, setHistoryReady] = useState(false)
-  const [historyError, setHistoryError] = useState('')
-  const [historyAttempt, setHistoryAttempt] = useState(0)
-  const saveQueue = useRef(Promise.resolve())
   const historyPath = '/agent/history' + (project?.id ? '?project_id=' + project.id : '')
+  const state = useSyncExternalStore(store.subscribe, () => store.getState(historyPath))
+  const elsewhere = useSyncExternalStore(store.subscribe, () => store.pendingElsewhere(historyPath))
+  const { turns, ready: historyReady, loadError: historyError, busy, error, message, autoApply } = state
+  const setMessage = value => store.update(historyPath, { message: value })
+  const setAutoApply = value => store.update(historyPath, { autoApply: value })
   const historyRef = useRef(null)
   const inputRef = useRef(null)
-  const sending = useRef(false)
   const pending = turns.at(-1)?.question
 
   useEffect(() => {
@@ -142,87 +145,30 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
     if (visible && history) history.scrollTop = history.scrollHeight
   }, [turns, visible])
   useEffect(() => { if (visible) inputRef.current?.focus({ preventScroll: true }) }, [visible])
-  useEffect(() => { api('/agent/status').then(setConfig).catch(f => setError(f.message)) }, [])
-  useEffect(() => {
-    let live = true
-    setHistoryReady(false)
-    setHistoryError('')
-    Promise.resolve(pendingConversations.get(historyPath)).then(() => api(historyPath, { signal: sessionSignal })).then(rows => {
-      if (live) { setTurns(rows.map(({ role, content, sources }) => ({ role, content, sources: sources || [] }))); setHistoryReady(true) }
-    }).catch(failure => { if (live) setHistoryError(failure.message) })
-    return () => { live = false }
-  }, [historyPath, historyAttempt, sessionSignal])
+  useEffect(() => { api('/agent/status').then(setConfig).catch(f => store.update(historyPath, { error: f.message })) }, [])
+  useEffect(() => { store.loadHistory(historyPath); store.schedulePoll(historyPath) }, [historyPath])
 
   function openCitation(event, source) {
-    if (!['wiki_page', 'wiki'].includes(source.kind) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return
+    if (!plainClick(event)) return
     event.preventDefault()
-    setCitation({source, trigger: event.currentTarget})
+    if (['wiki_page', 'wiki'].includes(source.kind)) setCitation({source, trigger: event.currentTarget})
+    else navigate(citationHref(source))
   }
 
-  function saveTurn(role, content, sources = []) {
-    const references = sources.map(source => ['wiki', 'wiki_page'].includes(source.kind) ? ({kind: source.kind, project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal}))
-    const request = saveQueue.current.then(() => api(historyPath, { method: 'POST', signal: sessionSignal, body: { role, content: content.slice(0, 30000), sources: references } }))
-    saveQueue.current = request.catch(() => {})
-    return request
-  }
-
-  async function recordAction(content) {
-    setTurns(prev => [...prev, { role: 'assistant', content }])
-    try { await saveTurn('assistant', content) }
-    catch (failure) { setError(tr('Could not save conversation history: ', '대화 기록을 저장하지 못했습니다: ', '会話履歴を保存できませんでした: ') + failure.message) }
-  }
-
-  async function send(text) {
-    const question = text.trim()
-    if (sending.current || pendingConversations.has(historyPath) || !question || !config?.enabled || !historyReady) return
-    let finishPending
-    const pendingRequest = new Promise(resolve => { finishPending = resolve })
-    pendingConversations.set(historyPath, pendingRequest)
-    sending.current = true
-    setBusy(true)
-    setError('')
-    setMessage('')
-    const history = turns.slice(-12).map(turn => ({
-      role: turn.role, content: [turn.content, turn.question?.options?.join(' / '), turn.result].filter(Boolean).join('\n').slice(0, 6000),
-      sources: (turn.sources || []).map(source => ['wiki', 'wiki_page'].includes(source.kind) ? ({kind: source.kind, project_id: source.project_id, page_id: source.page_id, revision: source.revision}) : ({project_id: source.project_id, document_id: source.document_id, revision: source.revision, ordinal: source.ordinal})),
-    }))
-    try {
-      await saveTurn('user', question)
-      setTurns(prev => [...prev, { role: 'user', content: question }])
-      const answer = await api('/agent/chat', { method: 'POST', signal: sessionSignal, body: {
-        message: question, screen, project_id: project?.id, history, apply_changes: autoApply,
-      } })
-      if (answer.screen_action && !applyScreenAction(answer.screen_action)) {
-        answer.message = tr('The requested view is unavailable on the current screen or with its active filters.', '현재 화면이나 필터에서는 요청한 캘린더 보기를 적용할 수 없습니다.', '現在の画面またはフィルターでは、指定された表示設定を適用できません。')
-      }
-      const result = (answer.receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
-      setTurns(prev => [...prev, { role: 'assistant', content: answer.message, question: answer.question,
-        proposals: answer.proposals, tools: answer.tools, sources: answer.sources || [], result }])
-      if (answer.receipts?.length) changed()
-      const proposalSummary = (answer.proposals || []).map(action => labels[action.name] || action.name).join(', ')
-      const plain = [answer.message, answer.question?.options?.join(' / '), proposalSummary && tr('Proposed actions: ', '변경 제안: ', '変更提案: ') + proposalSummary, result].filter(Boolean).join('\n')
-      try { await saveTurn('assistant', plain, answer.sources || []) }
-      catch (failure) { setError(tr('Could not save conversation history: ', '대화 기록을 저장하지 못했습니다: ', '会話履歴を保存できませんでした: ') + failure.message) }
-    } catch (failure) {
-      setError(failure.message)
-      setMessage(question)
-    } finally {
-      if (pendingConversations.get(historyPath) === pendingRequest) pendingConversations.delete(historyPath)
-      finishPending()
-      sending.current = false
-      setBusy(false)
-    }
-  }
+  const recordAction = content => store.recordAction(historyPath, content)
+  const send = text => { if (config?.enabled) store.send(historyPath, { text, projectId: project?.id, screen, applyChanges: autoApply, onScreenAction: applyScreenAction, onChanged: changed,
+    failedScreenText: tr('The requested view is unavailable on the current screen or with its active filters.', '현재 화면이나 필터에서는 요청한 캘린더 보기를 적용할 수 없습니다.', '現在の画面またはフィルターでは要求された表示を適用できません。') }) }
 
   return <aside id="task-agent-panel" className="agent-panel" hidden={!visible} aria-labelledby="agent-heading"
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}>
     {visible && <AgentResizer />}
     <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
+      {elsewhere > 0 && <small className="muted" role="status">{tr('Another conversation is still answering.', '다른 대화에서 응답을 생성 중입니다.', '別の会話で回答を生成中です。')}</small>}
       <small>{[project?.name, viewLabel, screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
       <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></header>
     <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
       {config && !config.enabled && <p className="agent-unavailable" role="status">{tr("You can start a conversation once an administrator configures the AI connection.")}</p>}
-      {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => setHistoryAttempt(v => v + 1)}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
+      {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => store.loadHistory(historyPath, { force: true })}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
       {!historyReady && !historyError && <p role="status">{tr('Loading conversation history…', '대화 기록을 불러오는 중입니다…', '会話履歴を読み込み中…')}</p>}
       {historyReady && !turns.length && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
         {(screen.task_id ? [tr("Summarize this task.", "이 태스크를 요약해 줘.", "このタスクを要約して。")] :
@@ -232,24 +178,25 @@ export function Assistant({ project, applyScreenAction, sessionSignal, screen, v
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
         <strong>{turn.role === 'user' ? tr("Me") : tr("AI agent")}</strong>
-        {turn.role==='assistant' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,
+        {turn.role==='assistant' && turn.status !== 'pending' && turn.status !== 'failed' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,
           a: ({href, children}) => {
             const source = (turn.sources || []).find(item => citationHref(item) === href)
-            return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : undefined}>{children}</a>
-          }}}>{turn.content}</Markdown></div> : <p>{turn.content}</p>}
+            return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : event => { if (href?.startsWith('/projects/') && plainClick(event)) { event.preventDefault(); navigate(href) } }}>{children}</a>
+          }}}>{turn.content + (turn.receipts?.length ? '\n\n' + receiptText(turn.receipts) : '')}</Markdown></div> : turn.role === 'assistant' ? null : <p>{turn.content}</p>}
         {!!turn.sources?.length && <div className="agent-sources"><strong>{tr('Sources consulted', '참고 문서', '参照した文書')}</strong><ol>
           {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)} onClick={event => openCitation(event, source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}{source.superseded === true && !['wiki', 'wiki_page'].includes(source.kind) && <> · {tr('Previous version', '이전 버전', '以前のバージョン')}</>}</a></li>)}
         </ol></div>}
         {!!turn.tools?.length && <details><summary>{tr("Tools used")} {turn.tools.length}{tr("","건","件")}</summary>
           <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? tr("Succeeded") : tr("Failed: ") + tool.status}</li>)}</ul></details>}
-        {turn.proposals?.map((action, j) => <Proposal key={j} action={action} changed={changed} openToken={openToken} logout={logout}
-          record={recordAction} />)}
+        {turn.status === 'pending' && <p role="status" className="muted">{tr("Processing your request…")}</p>}
+        {turn.status === 'failed' && <p role="alert" className="error">{turn.failure || tr('The assistant could not answer this request. Ask again.', '요청에 답하지 못했습니다. 다시 질문해 주세요.', 'このリクエストには回答できませんでした。もう一度お試しください。')}</p>}
+        {turn.proposals?.map((action, j) => <Proposal key={(turn.id || i) + ':' + j} action={action} changed={changed} openToken={openToken} logout={logout}
+          record={recordAction} applied={turn.applied?.includes(j)} onApplied={() => store.markApplied(historyPath, turn, j)} />)}
         {turn.question && i === turns.length - 1 && <div className="agent-options">
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}
       </section>)}
-      {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} close={() => setCitation(null)} />}
-      {busy && <p role="status" className="muted">{tr("Processing your request…")}</p>}
+      {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} navigate={navigate} close={() => setCitation(null)} />}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
       {error && <p role="alert" className="error">{error}</p>}

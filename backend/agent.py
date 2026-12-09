@@ -74,6 +74,7 @@ class Chat(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=12)
     apply_changes: bool = False
     screen: Screen | None = None
+    request_key: str | None = Field(None, min_length=8, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
 
 
 def status():

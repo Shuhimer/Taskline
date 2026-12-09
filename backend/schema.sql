@@ -624,3 +624,16 @@ LANGUAGE sql STABLE AS $$
     LEFT JOIN project_members m ON m.project_id=pr.id AND m.user_id=uid
     WHERE pr.id=pid
 $$;
+
+-- Server-owned assistant turns: idempotent request keys, processing status, and restorable proposals.
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS request_key text;
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'done';
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS payload jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS applied jsonb NOT NULL DEFAULT '[]'::jsonb;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='agent_history_status_check') THEN
+        ALTER TABLE agent_history ADD CONSTRAINT agent_history_status_check CHECK (status IN ('pending','done','failed'));
+    END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS agent_history_request ON agent_history (user_id, request_key, role) WHERE request_key IS NOT NULL;
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;

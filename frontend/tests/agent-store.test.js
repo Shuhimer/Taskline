@@ -1,0 +1,58 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+globalThis.sessionStorage = (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k), get length() { return m.size }, key: i => [...m.keys()][i] } })()
+const calls = []
+globalThis.fetch = async (url, options = {}) => {
+  calls.push([url, options.method || 'GET', options.body && JSON.parse(options.body)])
+  const reply = globalThis.nextReply
+  return { status: reply.status || 200, ok: (reply.status || 200) < 400, json: async () => reply.body }
+}
+const store = await import('../src/agent-store.js')
+
+test('drafts survive switching conversations and reload from storage', () => {
+  store.update('/agent/history', { message: 'draft', autoApply: true })
+  store.update('/agent/history?project_id=2', { message: 'other' })
+  assert.equal(store.getState('/agent/history').message, 'draft')
+  assert.deepEqual(JSON.parse(sessionStorage.getItem('taskline-agent:/agent/history')), { message: 'draft', autoApply: true })
+  store.resetAgentStore()
+  assert.equal(store.getState('/agent/history').message, '')
+})
+
+test('send stores an idempotent key and swaps the placeholder for the answer', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history?project_id=3'
+  globalThis.nextReply = { body: [] }
+  await store.loadHistory(path)
+  globalThis.nextReply = { body: { message: 'Hello', history_id: 9, proposals: [{ name: 'create_task', method: 'POST' }], receipts: [], tools: [], question: null, sources: [] } }
+  await store.send(path, { text: 'Hi', projectId: 3, screen: {}, applyChanges: false, onScreenAction: () => true, onChanged() {}, failedScreenText: 'x' })
+  const chat = calls.at(-1)
+  assert.equal(chat[0], '/api/agent/chat')
+  assert.match(chat[2].request_key, /^[A-Za-z0-9_-]{8,64}$/)
+  const turns = store.getState(path).turns
+  assert.deepEqual(turns.map(t => [t.role, t.status]), [['user', 'done'], ['assistant', 'done']])
+  assert.equal(turns[1].id, 9)
+  assert.equal(turns[1].proposals[0].name, 'create_task')
+})
+
+test('applied proposals are restored from history and marked once applied', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history'
+  globalThis.nextReply = { body: [{ id: 4, role: 'assistant', content: 'x', status: 'done', proposals: [{ name: 'a' }], applied: [0] }] }
+  await store.loadHistory(path)
+  assert.deepEqual(store.getState(path).turns[0].applied, [0])
+})
+
+test('a pending answer is re-read until the server finishes it', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history'
+  globalThis.nextReply = { body: [{ id: 1, role: 'user', content: 'q', status: 'done' }, { id: 2, role: 'assistant', content: '', status: 'pending' }] }
+  await store.loadHistory(path)
+  assert.equal(store.getState(path).busy, true)
+  assert.equal(store.pendingElsewhere('/agent/history?project_id=1'), 1)
+  globalThis.nextReply = { body: [{ id: 1, role: 'user', content: 'q', status: 'done' }, { id: 2, role: 'assistant', content: 'a', status: 'done' }] }
+  await new Promise(resolve => setTimeout(resolve, 2300))
+  assert.equal(store.getState(path).busy, false)
+  assert.equal(store.getState(path).turns[1].content, 'a')
+  store.resetAgentStore()
+})

@@ -14,6 +14,7 @@ import { textMatcher } from './search'
 import { api, projectSampleCsv, readImport, validateImport } from './api'
 import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
+import { resetAgentStore } from './agent-store'
 import { Roster } from './roster'
 import { WbsCalendar } from './calendar'
 import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields } from './management'
@@ -1190,7 +1191,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
-            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} isGuest={requesterRole} isManager={data.project.role === 'admin'}
+            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
               initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
@@ -1344,6 +1345,7 @@ function SignedIn({ user, onExpired }) {
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
   const [agentOpen, setAgentOpen] = useState(null)
+  const [linkRevision, setLinkRevision] = useState(0)
   const [tokenOpen, setTokenOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
@@ -1440,6 +1442,22 @@ function SignedIn({ user, onExpired }) {
       setMobileOpen(false)
     })
   }
+  // Open an assistant citation inside the app so the conversation, drafts and pending answers stay mounted.
+  function openLink(href) {
+    const url = new URL(href, window.location.origin)
+    const match = /^\/projects\/([1-9]\d*)\/?$/.exec(url.pathname)
+    const id = match ? Number(match[1]) : null
+    if (url.origin !== window.location.origin || !id || !projects?.some(item => item.id === id)) { window.location.assign(url.href); return }
+    requestLeave(() => {
+      setDeadline(null)
+      setDashboard(false)
+      historyIndex.current += 1
+      history.pushState({ tasklineIndex: historyIndex.current }, '', url.pathname + url.search)
+      setActive(id)
+      setLinkRevision(value => value + 1)
+      setMobileOpen(false)
+    })
+  }
   function openHome() {
     selectProject(null)
     load()
@@ -1462,6 +1480,7 @@ function SignedIn({ user, onExpired }) {
   async function logout() {
     try {
       await api('/auth/logout', { method: 'POST' })
+      resetAgentStore()
       window.history.replaceState(null, '', '/')
       onExpired()
     } catch (failure) {
@@ -1480,7 +1499,7 @@ function SignedIn({ user, onExpired }) {
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
-      {project ? <Workspace wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace key={project.id + ':' + linkRevision} wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
@@ -1491,7 +1510,7 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <Assistant key={'agent-' + (agentProject?.id ?? 'global')} applyScreenAction={applyScreenAction} sessionSignal={sessionRequests.current?.signal} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
+      {agentOpen !== null && <Assistant navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
@@ -1503,7 +1522,7 @@ function SignedIn({ user, onExpired }) {
 function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
-  const expire = useCallback(() => setUser(null), [])
+  const expire = useCallback(() => { resetAgentStore(); setUser(null) }, [])
   const load = useCallback(async () => {
     setError('')
     try {
@@ -1516,7 +1535,7 @@ function App() {
   useEffect(() => { load() }, [load])
   if (error) return <main className="startup"><p role="alert">{error}</p><button className="button primary" onClick={load}>{t("Try again")}</button></main>
   if (user === undefined) return <main className="startup"><Brand /><p role="status">{t("Loading workspace.")}</p></main>
-  return user ? <SignedIn user={user} onExpired={expire} /> : <AuthScreen onAuth={setUser} />
+  return user ? <SignedIn user={user} onExpired={expire} /> : <AuthScreen onAuth={account => { resetAgentStore(); setUser(account) }} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)
