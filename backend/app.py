@@ -1539,20 +1539,40 @@ class AgentHistoryEntry(BaseModel):
     sources: list[EvidenceSource] = Field(default_factory=list, max_length=30)
 
 
+AGENT_PENDING_SECONDS = 300
+
+
+def agent_history_payload(row, role):
+    payload = row.get("payload") or {}
+    proposals = payload.get("proposals") or []
+    if role in ("viewer", "requester"):
+        # Read-only roles never get write proposals back from the stored conversation.
+        proposals = [item for item in proposals if str(item.get("method", "")).upper() == "GET"]
+    return {"proposals": proposals, "question": payload.get("question"), "tools": payload.get("tools") or [],
+            "receipts": payload.get("receipts") or [], "error": payload.get("error")}
+
+
 @app.get("/api/agent/history")
 def get_agent_history(user: User, project_id: TaskId | None = None):
     with connect() as db:
+        role = None
         if project_id is not None:
-            get_project(db, project_id, user)
-        rows = db.execute("""SELECT role,content,created_at,sources FROM agent_history
+            role = get_project(db, project_id, user)["role"]
+        rows = db.execute("""SELECT id,role,content,created_at,sources,status,payload,applied,
+              (status='pending' AND created_at < now() - make_interval(secs => %s)) AS timed_out
+            FROM agent_history
             WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
               AND created_at >= now() - interval '30 days'
-            ORDER BY created_at,id""", (user["id"], project_id)).fetchall()
+            ORDER BY created_at,id""", (AGENT_PENDING_SECONDS, user["id"], project_id)).fetchall()
         visible = []
         for row in rows:
             verified = valid_sources(db, user["id"], project_id, row["sources"])
             if verified is not None:
                 row["sources"] = verified
+                if row.pop("timed_out"):
+                    row["status"] = "failed"
+                row.update(agent_history_payload(row, role))
+                row.pop("payload", None)
                 visible.append(row)
         return visible
 
@@ -1571,6 +1591,20 @@ def add_agent_history(data: AgentHistoryEntry, user: User, project_id: TaskId | 
                    (user["id"], project_id, data.role, data.content, json.dumps(sources)))
 
 
+class AgentApplied(BaseModel):
+    index: int = Field(ge=0, lt=50)
+
+
+@app.post("/api/agent/history/{entry_id}/applied", status_code=204)
+def mark_agent_applied(entry_id: TaskId, data: AgentApplied, user: User):
+    with connect() as db:
+        row = db.execute("""UPDATE agent_history SET applied = CASE WHEN applied @> to_jsonb(%s::int) THEN applied
+            ELSE applied || to_jsonb(%s::int) END WHERE id=%s AND user_id=%s AND role='assistant' RETURNING id""",
+            (data.index, data.index, entry_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Conversation entry not found.")
+
+
 @app.post("/api/agent/chat")
 async def agent_chat(request: Request, data: agent.Chat, user: User):
     # Client history is untrusted. Only server-stored, currently authorized turns
@@ -1578,11 +1612,14 @@ async def agent_chat(request: Request, data: agent.Chat, user: User):
     with connect() as db:
         if data.project_id is not None:
             get_project(db, data.project_id, user)
-        rows = db.execute("""SELECT role,content,sources FROM agent_history
-            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
+        rows = db.execute("""SELECT role,content,sources,payload FROM agent_history
+            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s AND status='done'
               AND created_at >= now() - interval '30 days'
             ORDER BY created_at DESC,id DESC LIMIT 25""", (user['id'], data.project_id)).fetchall()
         rows.reverse()
+        for row in rows:
+            if row['role'] == 'assistant' and row['payload']:
+                row['content'] = agent_plain_text({'message': row['content'], **row['payload']})
         if rows and rows[-1]['role'] == 'user' and rows[-1]['content'] == data.message:
             rows.pop()
         history = [agent.Turn(role=row['role'], content=row['content'][:6000], sources=row['sources'])
@@ -1591,7 +1628,71 @@ async def agent_chat(request: Request, data: agent.Chat, user: User):
             used = db.execute("SELECT used_document_evidence FROM users WHERE id=%s", (user["id"],)).fetchone()
             if used and not used["used_document_evidence"]:
                 history = data.history
-    return await agent.run_chat(request, data.model_copy(update={'history': history}), user)
+    chat = data.model_copy(update={'history': history})
+    if not data.request_key:
+        return await agent.run_chat(request, chat, user)
+    return await run_stored_chat(request, chat, user)
+
+
+def agent_plain_text(result):
+    proposals = ", ".join(str(item.get("name")) for item in result.get("proposals") or [])
+    receipts = "\n".join(f"{item.get('name')} · {item.get('status')} {item.get('path')}" for item in result.get("receipts") or [])
+    options = " / ".join((result.get("question") or {}).get("options") or [])
+    return "\n".join(part for part in [result.get("message"), options, proposals and "Proposed actions: " + proposals, receipts] if part)[:30000]
+
+
+def agent_stored_result(assistant):
+    payload = agent_history_payload(assistant, None)
+    return {"message": assistant["content"], "status": assistant["status"], "history_id": assistant["id"],
+            "sources": assistant["sources"], **payload}
+
+
+async def run_stored_chat(request: Request, data: agent.Chat, user):
+    """Persist both turns on the server so a closed tab or navigation never loses the answer."""
+    key = data.request_key
+    def begin():
+        with connect() as db:
+            if data.project_id is not None:
+                get_project(db, data.project_id, user)
+            fresh = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status)
+                VALUES(%s,%s,'user',%s,%s,'done') ON CONFLICT DO NOTHING RETURNING id""",
+                (user["id"], data.project_id, data.message[:30000], key)).fetchone()
+            if fresh:
+                assistant = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status)
+                    VALUES(%s,%s,'assistant','',%s,'pending') RETURNING id""", (user["id"], data.project_id, key)).fetchone()
+                return True, assistant["id"], None
+            row = db.execute("""SELECT id,content,sources,status,payload,applied FROM agent_history
+                WHERE user_id=%s AND request_key=%s AND role='assistant'""", (user["id"], key)).fetchone()
+            return False, row["id"] if row else None, row
+    first, entry_id, existing = await asyncio.to_thread(begin)
+    if not first:
+        if not existing:
+            raise HTTPException(409, "This request key was already used.")
+        return agent_stored_result(existing)
+
+    def finish(status, content, payload, sources):
+        with connect() as db:
+            db.execute("UPDATE agent_history SET status=%s,content=%s,payload=%s::jsonb,sources=%s::jsonb WHERE id=%s",
+                       (status, content, json.dumps(jsonable_encoder(payload)), json.dumps(jsonable_encoder(sources)), entry_id))
+
+    async def work():
+        try:
+            result = await agent.run_chat(request, data, user)
+        except HTTPException as failure:
+            await asyncio.to_thread(finish, "failed", "", {"error": str(failure.detail)}, [])
+            raise
+        except Exception:
+            logging.getLogger(__name__).exception("Assistant request failed")
+            await asyncio.to_thread(finish, "failed", "", {"error": "The assistant request failed."}, [])
+            raise
+        payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts")}
+        await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])
+        return {**result, "history_id": entry_id, "status": "done"}
+
+    # The model call runs as its own task: a dropped connection must not cancel it or lose the stored answer.
+    task = asyncio.ensure_future(work())
+    task.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
+    return await asyncio.shield(task)
 
 
 class ProgressInput(BaseModel):

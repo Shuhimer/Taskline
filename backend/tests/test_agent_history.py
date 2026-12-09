@@ -90,3 +90,67 @@ class HistoryPostgresTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) AS n FROM agent_history').fetchone()['n'], 0)
             self.assertEqual(db.execute('SELECT body FROM task_comments WHERE id=%s', (comment_id,)).fetchone()['body'], 'Old comment')
             self.assertEqual([row['id'] for row in db.execute('SELECT id FROM task_history WHERE task_id=%s ORDER BY id', (task_id,))], history_ids)
+
+
+@unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
+class StoredChatTest(HistoryPostgresTest):
+    def chat(self, user, text, key, project=None, result=None, error=None):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from backend import agent
+        calls = []
+        async def fake(request, data, who):
+            calls.append(data.message)
+            if error:
+                raise error
+            return result or {'message': 'Answer', 'proposals': [], 'receipts': [], 'tools': [], 'question': None}
+        data = agent.Chat(message=text, project_id=project, request_key=key)
+        request = SimpleNamespace(headers={})
+        with patch.object(agent, 'run_chat', side_effect=fake):
+            outcome = asyncio.run(app.run_stored_chat(request, data, user))
+        return outcome, calls
+
+    def test_both_turns_are_stored_and_retry_does_not_rerun_the_model(self):
+        proposal = {'name': 'create_task', 'method': 'POST', 'path': '/api/projects/1/tasks', 'body': {'title': 'T'}}
+        result = {'message': 'Done?', 'proposals': [proposal], 'receipts': [], 'tools': [], 'question': {'question': 'Which?', 'options': ['A', 'B']}}
+        first, calls = self.chat(self.users[0], 'Create', 'key-12345678', self.project, result)
+        self.assertEqual(calls, ['Create'])
+        rows = app.get_agent_history(self.users[0], self.project)
+        self.assertEqual([(r['role'], r['status']) for r in rows], [('user', 'done'), ('assistant', 'done')])
+        self.assertEqual(rows[1]['proposals'][0]['name'], 'create_task')
+        self.assertEqual(rows[1]['question']['options'], ['A', 'B'])
+        again, calls = self.chat(self.users[0], 'Create', 'key-12345678', self.project, result)
+        self.assertEqual(calls, [])
+        self.assertEqual(again['history_id'], first['history_id'])
+        self.assertEqual(len(app.get_agent_history(self.users[0], self.project)), 2)
+
+    def test_failure_is_recorded_and_hidden_from_model_replay(self):
+        with self.assertRaises(HTTPException):
+            self.chat(self.users[0], 'Break', 'key-failing01', None, error=HTTPException(503, 'down'))
+        rows = app.get_agent_history(self.users[0])
+        self.assertEqual([r['status'] for r in rows], ['done', 'failed'])
+        self.assertEqual(rows[1]['error'], 'down')
+
+    def test_stale_pending_turn_reads_as_failed(self):
+        with app.connect() as db:
+            db.execute("INSERT INTO agent_history(user_id,role,content,request_key,status,created_at) VALUES(%s,'assistant','','old-key-1234','pending',now()-interval '10 minutes')", (self.ids[0],))
+        self.assertEqual(app.get_agent_history(self.users[0])[0]['status'], 'failed')
+
+    def test_read_only_roles_do_not_get_write_proposals_back(self):
+        with app.connect() as db:
+            db.execute("UPDATE project_members SET role='viewer' WHERE user_id=%s", (self.ids[1],))
+            db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,payload) VALUES(%s,%s,'assistant','x',%s::jsonb)""",
+                       (self.ids[1], self.project, '{"proposals":[{"name":"a","method":"POST"},{"name":"b","method":"GET"}]}'))
+        rows = app.get_agent_history(self.users[1], self.project)
+        self.assertEqual([p['name'] for p in rows[0]['proposals']], ['b'])
+
+    def test_applied_marker_is_owner_only_and_idempotent(self):
+        outcome, _ = self.chat(self.users[0], 'Hi', 'key-applied01')
+        entry = outcome['history_id']
+        for _ in range(2):
+            app.mark_agent_applied(entry, app.AgentApplied(index=0), self.users[0])
+        self.assertEqual(app.get_agent_history(self.users[0])[1]['applied'], [0])
+        with self.assertRaises(HTTPException) as denied:
+            app.mark_agent_applied(entry, app.AgentApplied(index=0), self.users[1])
+        self.assertEqual(denied.exception.status_code, 404)

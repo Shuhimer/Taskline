@@ -14,6 +14,7 @@ import { textMatcher } from './search'
 import { api, projectSampleCsv, readImport, validateImport } from './api'
 import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
 import { Assistant } from './assistant'
+import { resetAgentStore } from './agent-store'
 import { Roster } from './roster'
 import { WbsCalendar } from './calendar'
 import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields } from './management'
@@ -1462,6 +1463,7 @@ function SignedIn({ user, onExpired }) {
   async function logout() {
     try {
       await api('/auth/logout', { method: 'POST' })
+      resetAgentStore()
       window.history.replaceState(null, '', '/')
       onExpired()
     } catch (failure) {
@@ -1491,7 +1493,7 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <Assistant key={'agent-' + (agentProject?.id ?? 'global')} applyScreenAction={applyScreenAction} sessionSignal={sessionRequests.current?.signal} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
+      {agentOpen !== null && <Assistant applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
