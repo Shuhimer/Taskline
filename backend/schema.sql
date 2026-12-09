@@ -719,3 +719,21 @@ LANGUAGE sql STABLE AS $$
     ) r
     WHERE pr.id=pid
 $$;
+
+-- Attachments may live in object storage (TASKLINE_ATTACHMENTS_EXTERNAL=true); legacy rows keep their bytes inline.
+ALTER TABLE task_attachments ALTER COLUMN content DROP NOT NULL;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS head bytea;
+DO $$ BEGIN
+    ALTER TABLE task_attachments ADD CONSTRAINT task_attachments_body CHECK (content IS NOT NULL OR storage_key IS NOT NULL);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS task_attachments_key ON task_attachments (storage_key) WHERE storage_key IS NOT NULL;
+CREATE OR REPLACE FUNCTION taskline_queue_attachment_object() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.storage_key IS NOT NULL AND (TG_OP = 'DELETE' OR NEW.storage_key IS DISTINCT FROM OLD.storage_key) THEN
+        INSERT INTO document_object_cleanup(storage_key) VALUES(OLD.storage_key) ON CONFLICT(storage_key) DO NOTHING;
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END $$;
+CREATE OR REPLACE TRIGGER queue_attachment_object AFTER DELETE OR UPDATE OF storage_key ON task_attachments
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_attachment_object();

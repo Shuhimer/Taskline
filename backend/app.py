@@ -1119,6 +1119,7 @@ def create_task_with_attachments(project_id: TaskId, user: User,
             digest.update(len(part).to_bytes(8, 'big'))
             digest.update(part)
     fingerprint = digest.hexdigest()
+    staged = [stage_attachment(content) for _, content in attachments]
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
         prior = db.execute("""SELECT task_id,payload_hash FROM task_creation_requests
@@ -1129,9 +1130,10 @@ def create_task_with_attachments(project_id: TaskId, user: User,
             existing = get_task(db, project_id, prior['task_id'])
             return {"id": existing["id"]}
         created = create_task_in_db(db, project_id, data, project, user["id"])
-        for filename, content in attachments:
-            db.execute("""INSERT INTO task_attachments(task_id,uploaded_by,filename,size_bytes,content)
-                VALUES(%s,%s,%s,%s,%s)""", (created['id'], user['id'], filename, len(content), content))
+        for (filename, content), (stored, key, head) in zip(attachments, staged):
+            db.execute("""INSERT INTO task_attachments(task_id,uploaded_by,filename,size_bytes,content,storage_key,head)
+                VALUES(%s,%s,%s,%s,%s,%s,%s)""", (created['id'], user['id'], filename, len(content), stored, key, head))
+            commit_attachment(db, key)
         db.execute("""INSERT INTO task_creation_requests(user_id,project_id,request_key,payload_hash,task_id)
             VALUES(%s,%s,%s,%s,%s)""", (user['id'], project_id, request_key, fingerprint, created['id']))
         return created
@@ -1433,10 +1435,10 @@ def task_discussion(project_id: TaskId, task_id: TaskId, user: User):
         ).fetchall()
         attachments = db.execute(
             """SELECT a.id, a.uploaded_by, a.filename, a.size_bytes, a.created_at, u.name AS uploader_name,
-            (substring(a.content from 1 for 8) = decode('89504e470d0a1a0a', 'hex')
-             OR substring(a.content from 1 for 3) = decode('ffd8ff', 'hex')
-             OR substring(a.content from 1 for 6) IN (decode('474946383761', 'hex'), decode('474946383961', 'hex'))
-             OR (substring(a.content from 1 for 4) = decode('52494646', 'hex') AND substring(a.content from 9 for 4) = decode('57454250', 'hex'))) AS preview_candidate, a.xmin::text AS preview_revision
+            (substring(COALESCE(a.content, a.head) from 1 for 8) = decode('89504e470d0a1a0a', 'hex')
+             OR substring(COALESCE(a.content, a.head) from 1 for 3) = decode('ffd8ff', 'hex')
+             OR substring(COALESCE(a.content, a.head) from 1 for 6) IN (decode('474946383761', 'hex'), decode('474946383961', 'hex'))
+             OR (substring(COALESCE(a.content, a.head) from 1 for 4) = decode('52494646', 'hex') AND substring(COALESCE(a.content, a.head) from 9 for 4) = decode('57454250', 'hex'))) AS preview_candidate, a.xmin::text AS preview_revision
             FROM task_attachments a JOIN users u ON u.id = a.uploaded_by
             WHERE a.task_id = %s ORDER BY a.id""",
             (task_id,),
@@ -1481,17 +1483,53 @@ def read_attachment(file):
     return filename, content
 
 
+def attachments_external():
+    return os.getenv("TASKLINE_ATTACHMENTS_EXTERNAL", "").lower() == "true"
+
+
+def stage_attachment(content):
+    """Return (content, storage_key, head) for an INSERT/UPDATE; external objects are queued for cleanup until committed."""
+    if not attachments_external():
+        return content, None, None
+    key = "attachments/" + secrets.token_hex(24)
+    with connect() as db:  # separate transaction: survives a rollback of the caller's work
+        db.execute("INSERT INTO document_object_cleanup(storage_key,available_at) VALUES(%s,now()+interval '1 hour')", (key,))
+    try:
+        document_storage.put(key, content)
+    except Exception:
+        logging.getLogger(__name__).exception("Attachment upload to object storage failed")
+        raise HTTPException(503, "Attachment storage is unavailable.")
+    return None, key, content[:12]
+
+
+def commit_attachment(db, key):
+    if key:
+        db.execute("DELETE FROM document_object_cleanup WHERE storage_key=%s", (key,))
+
+
+def attachment_bytes(row):
+    if row["content"] is not None:
+        return bytes(row["content"])
+    try:
+        return document_storage.get(row["storage_key"])
+    except Exception:
+        logging.getLogger(__name__).exception("Attachment object could not be read")
+        raise HTTPException(503, "Attachment storage is unavailable.")
+
+
 @app.put("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}", status_code=204)
 def replace_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User,
                        file: Annotated[UploadFile, File()]):
     filename, content = read_attachment(file)
+    stored, key, head = stage_attachment(content)
     with connect() as db:
         require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
-        if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s
+        if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s, storage_key=%s, head=%s
                             WHERE id=%s AND task_id=%s AND uploaded_by=%s""",
-                          (filename, len(content), content, attachment_id, task_id, user["id"])).rowcount:
+                          (filename, len(content), stored, key, head, attachment_id, task_id, user["id"])).rowcount:
             raise HTTPException(404, "Replaceable attachment not found.")
+        commit_attachment(db, key)
 
 
 @app.post("/api/projects/{project_id}/tasks/{task_id}/attachments", status_code=201)
@@ -1499,14 +1537,17 @@ def add_attachment(
     project_id: TaskId, task_id: TaskId, user: User, file: Annotated[UploadFile, File()],
 ):
     filename, content = read_attachment(file)
+    stored, key, head = stage_attachment(content)
     with connect() as db:
         require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
-        return db.execute(
-            """INSERT INTO task_attachments (task_id, uploaded_by, filename, size_bytes, content)
-            VALUES (%s, %s, %s, %s, %s) RETURNING id""",
-            (task_id, user["id"], filename, len(content), content),
+        created = db.execute(
+            """INSERT INTO task_attachments (task_id, uploaded_by, filename, size_bytes, content, storage_key, head)
+            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (task_id, user["id"], filename, len(content), stored, key, head),
         ).fetchone()
+        commit_attachment(db, key)
+        return created
 
 
 @app.get("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}")
@@ -1514,14 +1555,14 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
     with connect() as db:
         get_project(db, project_id, user)
         attachment = db.execute(
-            """SELECT a.filename, a.content FROM task_attachments a JOIN tasks t ON t.id = a.task_id
+            """SELECT a.filename, a.content, a.storage_key FROM task_attachments a JOIN tasks t ON t.id = a.task_id
             WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
             (project_id, task_id, attachment_id),
         ).fetchone()
     if attachment is None:
         raise HTTPException(404, "Attachment not found.")
     return Response(
-        content=attachment["content"], media_type="application/octet-stream",
+        content=attachment_bytes(attachment), media_type="application/octet-stream",
         headers={
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment["filename"], safe=""),
             "X-Content-Type-Options": "nosniff",
@@ -1536,7 +1577,7 @@ def preview_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskI
     with connect() as db:
         get_project(db, project_id, user)
         attachment = db.execute(
-            """SELECT a.content FROM task_attachments a JOIN tasks t ON t.id = a.task_id
+            """SELECT a.content, a.storage_key FROM task_attachments a JOIN tasks t ON t.id = a.task_id
             WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
             (project_id, task_id, attachment_id),
         ).fetchone()
@@ -1546,7 +1587,7 @@ def preview_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskI
         # Decode and re-encode only bounded raster images. Never serve uploaded bytes inline.
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(bytes(attachment["content"])), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
+            with Image.open(io.BytesIO(attachment_bytes(attachment)), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
                 if image.width * image.height > 20_000_000:
                     raise ValueError("Image too large")
                 image.seek(0)
