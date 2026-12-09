@@ -1,6 +1,7 @@
 """PostgreSQL integration tests for authorization-aware document history."""
 import json
 import os
+import tempfile
 import unittest
 import uuid
 from unittest.mock import patch
@@ -60,6 +61,10 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(self.path)).json(), [])
         with app.connect() as db:
             db.execute("UPDATE document_jobs SET status='ready' WHERE version_id=%s", (self.version,))
+            db.execute('DELETE FROM document_passages WHERE version_id=%s AND ordinal=0', (self.version,))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+        with app.connect() as db:
+            db.execute("INSERT INTO document_passages(version_id,ordinal,page,content) VALUES(%s,0,1,'private evidence')", (self.version,))
             db.execute('UPDATE projects SET documents_enabled=false WHERE id=%s', (self.pid,))
         self.assertEqual((await self.client.get(self.path)).json(), [])
         with app.connect() as db:
@@ -75,14 +80,56 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(self.path)).json(), [])
         self.assertEqual((await self.client.post(self.path, json={'role':'assistant','content':'replay', 'sources':[self.source]})).status_code, 422)
 
-    async def test_sources_are_scope_bound_and_superseded_history_is_hidden(self):
+    async def test_sources_are_scope_bound_and_superseded_history_is_retained_for_members(self):
         self.assertEqual((await self.client.post('/api/agent/history', json={'role':'assistant','content':'cross scope', 'sources':[self.source]})).status_code, 422)
         await self.save_answer()
         with app.connect() as db:
             v2 = db.execute("INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by) VALUES(%s,2,'v2','b.txt','text/plain',3,'hash2',%s) RETURNING id", (self.did,self.uid)).fetchone()['id']
             db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (v2,self.did))
             db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (v2,))
-        self.assertEqual((await self.client.get(self.path)).json(), [])
+        source=(await self.client.get(self.path)).json()[0]['sources'][0]
+        self.assertTrue(source['superseded'])
+        self.assertEqual(source['revision'],1)
+
+    async def test_retained_history_guest_restriction_and_real_upload_pruning(self):
+        await self.save_answer()
+        base=f'/api/projects/{self.pid}/documents/{self.did}'
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'TASKLINE_DOCUMENT_STORAGE':'filesystem','TASKLINE_DOCUMENT_DIR':directory}):
+            current=self.version
+            for revision in (2,3):
+                response=await self.client.post(base+'/versions',data={'request_key':f'revision-{revision}',
+                    'expected_current_version':str(current)},files={'file':('source.txt',f'version {revision}'.encode(),'text/plain')})
+                self.assertEqual(response.status_code,201,response.text)
+                current=response.json()['current_version_id']
+                with app.connect() as db:
+                    db.execute("UPDATE document_jobs SET status='ready' WHERE version_id=%s",(current,))
+                    db.execute('INSERT INTO document_passages(version_id,ordinal,page,content) VALUES(%s,0,1,%s)',(current,f'evidence {revision}'))
+            old=(await self.client.get(self.path)).json()[0]['sources'][0]
+            self.assertEqual((old['revision'],old['superseded']),(1,True))
+            self.assertEqual((await self.client.get(base+'/passages',params={'revision':1})).status_code,200)
+            new_source={**self.source,'revision':3}
+            response=await self.client.post(self.path,json={'role':'assistant','content':'Current answer','sources':[new_source]})
+            self.assertEqual(response.status_code,204,response.text)
+            self.assertFalse((await self.client.get(self.path)).json()[-1]['sources'][0]['superseded'])
+            with app.connect() as db:
+                owner=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Owner','new-owner@example.test','x') RETURNING id").fetchone()['id']
+                db.execute('UPDATE projects SET owner_id=%s WHERE id=%s',(owner,self.pid))
+                db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s',(self.pid,self.uid))
+                db.execute("UPDATE project_documents SET access_level='everyone' WHERE id=%s",(self.did,))
+            guest_history=(await self.client.get(self.path)).json()
+            self.assertEqual([row['content'] for row in guest_history],['Current answer'])
+            self.assertFalse(guest_history[0]['sources'][0]['superseded'])
+            self.assertEqual((await self.client.get(base+'/passages',params={'revision':1})).status_code,404)
+            with app.connect() as db:
+                db.execute('UPDATE projects SET owner_id=%s WHERE id=%s',(self.uid,self.pid))
+                db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'developer')",(self.pid,self.uid))
+            response=await self.client.post(base+'/versions',data={'request_key':'revision-4',
+                'expected_current_version':str(current)},files={'file':('source.txt',b'version 4','text/plain')})
+            self.assertEqual(response.status_code,201,response.text)
+            self.assertEqual((await self.client.get(base+'/passages',params={'revision':1})).status_code,404)
+            history=(await self.client.get(self.path)).json()
+            self.assertEqual([row['content'] for row in history],['Current answer'])
+            self.assertTrue(history[0]['sources'][0]['superseded'])
 
     async def test_mcp_wiki_is_opt_in_current_published_only_and_guest_denied(self):
         with app.connect() as db:
@@ -146,7 +193,7 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer['message'], 'First grounded answer.')
         wiki = next(source for source in answer['sources'] if source.get('kind') == 'wiki')
         self.assertEqual((wiki['page_id'],wiki['revision'],wiki['title']), (self.pid,1,'Reviewed page'))
-        clean = [{k:v for k,v in source.items() if k not in ('title','page')} for source in answer['sources']]
+        clean = [{k:v for k,v in source.items() if k not in ('title','page','superseded')} for source in answer['sources']]
         result = await self.client.post(self.path,json={'role':'assistant','content':answer['message'],'sources':clean})
         self.assertEqual(result.status_code,204,result.text)
         # With model processing disabled, even currently readable evidence stays local.
@@ -172,7 +219,7 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('First grounded answer.',json.dumps(prompts[0]['messages']))
         dependent = response.json()
         self.assertEqual(len(dependent['sources']),2)
-        clean = [{k:v for k,v in source.items() if k not in ('title','page')} for source in dependent['sources']]
+        clean = [{k:v for k,v in source.items() if k not in ('title','page','superseded')} for source in dependent['sources']]
         self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':dependent['message'],'sources':clean})).status_code,204)
         with app.connect() as db:
             db.execute('UPDATE project_wiki SET published_dependencies=NULL WHERE project_id=%s', (self.pid,))
@@ -180,6 +227,46 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         with app.connect() as db:
             db.execute('UPDATE project_wiki SET published_revision=2,published_dependencies=%s::jsonb WHERE project_id=%s', (json.dumps(citations),self.pid))
         self.assertEqual((await self.client.get(self.path)).json(), [])
+
+    async def test_overview_history_remains_hidden_when_dependency_is_superseded(self):
+        citations=[{'version_id':self.version,'document_id':self.did,'revision':1,'ordinal':0}]
+        with app.connect() as db:
+            db.execute("""INSERT INTO project_wiki(project_id,status,published_title,published_body,published_revision,published_citations,published_dependencies)
+                VALUES(%s,'published','Reviewed page','Reviewed text',1,%s::jsonb,%s::jsonb)""",(self.pid,json.dumps(citations),json.dumps(citations)))
+        wiki_source={'kind':'wiki','project_id':self.pid,'page_id':self.pid,'revision':1}
+        self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':'Overview answer','sources':[wiki_source]})).status_code,204)
+        with app.connect() as db:
+            newer=db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,2,'v2','b.txt','text/plain',3,'hash2',%s) RETURNING id""",(self.did,self.uid)).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s',(newer,self.did))
+        self.assertEqual((await self.client.get(self.path)).json(),[])
+        self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':'Replay overview','sources':[wiki_source]})).status_code,422)
+
+    async def test_live_agent_historical_passage_has_superseded_source(self):
+        with app.connect() as db:
+            newer=db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,2,'v2','b.txt','text/plain',3,'hash2',%s) RETURNING id""",(self.did,self.uid)).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s',(newer,self.did))
+        prompts=[]
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            if len(prompts)==1:
+                call={'id':'old','type':'function','function':{'name':'read_document_passages',
+                    'arguments':json.dumps({'project_id':self.pid,'document_id':self.did,'revision':1})}}
+                message={'role':'assistant','content':None,'tool_calls':[call]}
+            else:
+                self.assertIn('private evidence',prompts[-1]['messages'][-1]['content'])
+                message={'role':'assistant','content':'Earlier evidence.'}
+            return httpx.Response(200,json={'choices':[{'message':message}]})
+        original=httpx.AsyncClient
+        def create_client(**kwargs):
+            if 'transport' not in kwargs: kwargs['transport']=httpx.MockTransport(provider)
+            return original(**kwargs)
+        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED':'true','OPENAI_MODEL':'test'}), patch('backend.agent.httpx.AsyncClient',side_effect=create_client):
+            response=await self.client.post('/api/agent/chat',json={'message':'Read revision one','project_id':self.pid})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['message'],'Earlier evidence.')
+        self.assertTrue(response.json()['sources'][0]['superseded'])
 
     async def test_new_wiki_page_agent_discovery_and_screen_context(self):
         with app.connect() as db:
@@ -217,7 +304,7 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(source['kind'],source['page_id'],source['revision']) for source in result['sources']],[('wiki_page',page,1)])
         self.assertNotIn('Secret draft',json.dumps(prompts))
         self.assertNotIn('Draft only secret',json.dumps(prompts))
-        sources=[{k:v for k,v in x.items() if k not in ('title','page')} for x in result['sources']]
+        sources=[{k:v for k,v in x.items() if k not in ('title','page','superseded')} for x in result['sources']]
         self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':result['message'],'sources':sources})).status_code,204)
         with app.connect() as db:
             db.execute('UPDATE wiki_pages SET published_revision=2 WHERE id=%s',(page,))

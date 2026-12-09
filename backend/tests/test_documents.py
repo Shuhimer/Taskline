@@ -1,5 +1,6 @@
 """PostgreSQL integration for versioned, project-scoped document storage."""
 import os
+import tempfile
 import unittest
 import uuid
 from pathlib import Path
@@ -333,10 +334,10 @@ class DocumentTest(unittest.TestCase):
         settings=self.client.get(self.base+'/my-access-settings').json()['documents']
         self.assertIn(own_id,[d['id'] for d in settings])
         self.assertEqual(self.client.patch(f'{self.base}/{own_id}',json={'title':'Not allowed'}).status_code,403)
-        # An author may narrow an audience but never widen what an administrator or they restricted.
         self.assertEqual(self.client.patch(f'{self.base}/{own_id}',json={'access_level':'developer'}).status_code,403)
-        with app.connect() as db:
-            db.execute("UPDATE project_documents SET access_level='developer' WHERE id=%s",(own_id,))
+        self.actor={'id':self.uid,'is_admin':False}
+        self.assertEqual(self.client.patch(f'{self.base}/{own_id}',json={'access_level':'developer'}).status_code,200)
+        self.actor={'id':self.dev,'is_admin':False}
         self.assertEqual(self.client.get(f'{self.base}/{own_id}').status_code,200)
         dev_doc=self.upload('default').json()
         self.assertEqual(dev_doc['access_level'],'developer')
@@ -386,6 +387,59 @@ class DocumentTest(unittest.TestCase):
         self.actor={'id':self.guest,'is_admin':False}
         self.assertEqual(self.client.get(self.base).json()['documents'],[])
         self.assertEqual(self.client.get(f"{self.base}/{public['id']}/versions/{current}/download").status_code,404)
+
+    def test_audience_transitions_and_public_versions_require_manager(self):
+        with app.connect() as db:
+            dev2=db.execute("INSERT INTO users(name,email,password_hash) VALUES('Developer 2','dev2@example.test','x') RETURNING id").fetchone()['id']
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'developer')",(self.project,dev2))
+        def create(level,key,content=b'original'):
+            return self.client.post(self.base,data={'request_key':key,'title':key,'access_level':level},files={'file':('spec.txt',content,'text/plain')})
+        def change(doc,level):
+            return self.client.patch(f'{self.base}/{doc}',json={'access_level':level})
+        def replace(doc,version,key,content):
+            return self.client.post(f'{self.base}/{doc}/versions',data={'request_key':key,'expected_current_version':str(version)},files={'file':('spec.txt',content,'text/plain')})
+        for item in self.patches: item.stop()
+        self.patches=[]
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {'TASKLINE_DOCUMENT_STORAGE':'filesystem','TASKLINE_DOCUMENT_DIR':directory}):
+                denied_public=create('everyone','dev-public')
+                self.assertEqual(denied_public.status_code,403)
+                self.assertEqual(denied_public.json()['detail'],'Only project administrators can make a document visible to everyone.')
+                own=create('developer','own').json(); own_id=own['id']
+                denied_public=change(own_id,'everyone')
+                self.assertEqual(denied_public.status_code,403)
+                self.assertEqual(denied_public.json()['detail'],'Only project administrators can make a document visible to everyone.')
+                self.assertEqual(change(own_id,'admin').status_code,200)
+                self.assertEqual(change(own_id,'developer').status_code,403)
+                self.assertEqual(change(own_id,'everyone').status_code,403)
+                self.actor={'id':self.uid,'is_admin':False}
+                public_response=create('everyone','owner-public')
+                self.assertEqual(public_response.status_code,201,public_response.text)
+                public=public_response.json(); public_id=public['id']; original=public['current_version_id']
+                self.actor={'id':dev2,'is_admin':False}
+                denied=replace(public_id,original,'unauthorized-version',b'forged')
+                self.assertEqual(denied.status_code,403,denied.text)
+                self.actor={'id':self.guest,'is_admin':False}
+                self.assertEqual(self.client.get(f'{self.base}/{public_id}/versions/{original}/download').content,b'original')
+                self.actor={'id':self.uid,'is_admin':False}
+                accepted=replace(public_id,original,'owner-version',b'approved')
+                self.assertEqual(accepted.status_code,201,accepted.text)
+                current=accepted.json()['current_version_id']
+                self.actor={'id':self.guest,'is_admin':False}
+                self.assertEqual(self.client.get(f'{self.base}/{public_id}/versions/{current}/download').content,b'approved')
+                self.actor={'id':self.uid,'is_admin':False}
+                self.assertEqual(change(own_id,'everyone').status_code,200)
+                self.actor={'id':self.dev,'is_admin':False}
+                self.assertEqual(change(own_id,'developer').status_code,200)
+                self.actor={'id':self.uid,'is_admin':False}
+                self.assertEqual(change(own_id,'admin').status_code,200)
+                self.assertEqual(change(public_id,'admin').status_code,200)
+                self.actor={'id':self.dev,'is_admin':False}
+                self.assertEqual(self.client.get(f'{self.base}/{own_id}').status_code,404)
+                self.assertEqual(change(own_id,'developer').status_code,403)
+                self.assertEqual(change(own_id,'everyone').status_code,403)
+                self.actor={'id':self.guest,'is_admin':False}
+                self.assertEqual(self.client.get(self.base).json()['documents'],[])
 
     def test_upload_rechecks_visibility_before_committing(self):
         doc=self.upload().json();docid=doc['id'];version=doc['current_version_id']

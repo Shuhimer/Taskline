@@ -11,9 +11,16 @@ import { processingLabel, retryable, supportsExtraction } from './document-proce
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 const msg = (en, ko, ja) => t(en, ko, ja)
 const audienceLabel = value => ({ everyone: msg('Everyone with project access', '프로젝트 접근 사용자 모두', 'プロジェクトにアクセスできる全員'), developer: msg('Project members', '프로젝트 멤버', 'プロジェクトメンバー'), admin: msg('Project administrators', '프로젝트 관리자', 'プロジェクト管理者') })[value] || value
-const rank = { everyone: 0, developer: 1, admin: 2 }
-// Only administrators may publish to everyone; an author may only narrow what is already set.
-const audienceOptions = (isManager = true, current = null) => ['everyone', 'developer', 'admin'].filter(value => isManager || (value !== 'everyone' && (current === null || rank[value] >= rank[current]))).map(value => <option key={value} value={value}>{audienceLabel(value)}</option>)
+const audienceRank = { everyone: 0, developer: 1, admin: 2 }
+const audienceOptions = (isManager, current = 'developer') => ['everyone', 'developer', 'admin'].map(value => {
+  const disabled = !isManager && (value === 'everyone' || audienceRank[value] < audienceRank[current])
+  return <option key={value} value={value} disabled={disabled}>{audienceLabel(value)}</option>
+})
+function confirmEveryone(publicIntake) {
+  return window.confirm(publicIntake
+    ? msg('Everyone with project access, including signed-in public-intake guests, can see the current version. Continue?', '프로젝트에 접근할 수 있는 모든 사용자와 공개 접수 방문자가 현재 버전을 볼 수 있습니다. 계속할까요?', 'プロジェクトにアクセスできる全員と公開受付のログイン済みゲストが現在の版を閲覧できます。続行しますか？')
+    : msg('Everyone with project access can see the current version. If public intake is enabled, signed-in guests can see it too. Continue?', '프로젝트에 접근할 수 있는 모든 사용자가 현재 버전을 볼 수 있습니다. 공개 접수를 켜면 로그인한 방문자도 볼 수 있습니다. 계속할까요?', 'プロジェクトにアクセスできる全員が現在の版を閲覧できます。公開受付を有効にするとログイン済みゲストも閲覧できます。続行しますか？'))
+}
 const statusLabel = status => ({ pending: msg('Pending', '대기 중', '待機中'), queued: msg('Queued', '대기 중', '待機中'), processing: msg('Processing', '처리 중', '処理中'), ready: msg('Ready', '준비됨', '準備完了'), failed: msg('Failed', '실패', '失敗') })[status] || status
 const processingError = code => ({
   no_text: msg('No text could be extracted; a scan may need OCR.', '텍스트를 추출할 수 없습니다. 스캔 문서는 OCR이 필요할 수 있습니다.', 'テキストを抽出できません。スキャン文書には OCR が必要な場合があります。'),
@@ -59,6 +66,7 @@ export function Documents({ path, tasks, initialDocumentId, initialRevision, ini
   async function submit(event) {
     event.preventDefault()
     const form = event.currentTarget, body = new FormData(form)
+    if (body.get('access_level') === 'everyone' && !confirmEveryone(publicIntake)) return
     if (!uploadKey.current) uploadKey.current = key()
     body.set('request_key', uploadKey.current)
     if (!body.get('title')) body.delete('title')
@@ -79,7 +87,7 @@ export function Documents({ path, tasks, initialDocumentId, initialRevision, ini
     {view === 'library' && !isGuest && <>
     <form className="form document-upload" onSubmit={submit} onChange={() => { uploadKey.current = null }}><label>{msg('Title (optional)', '제목 (선택)', 'タイトル（任意）')}<input name="title" maxLength={120} /></label><label>{msg('File', '파일', 'ファイル')}<input type="file" name="file" required onChange={event => setFileName(event.target.files[0]?.name || '')} /></label><label>{msg('Audience', '공개 대상', '公開対象')}<select name="access_level" defaultValue="developer">{audienceOptions(isManager)}</select></label><button className="button primary" disabled={busy}>{msg('Upload document', '문서 업로드', '文書をアップロード')}</button></form>
     <p className="muted" role="status">{fileName && !supportsExtraction(fileName) ? msg('This file can be stored and downloaded. Its content cannot be searched.', '파일을 저장하고 내려받을 수 있습니다. 이 형식은 본문 검색을 지원하지 않습니다.', '保存やダウンロードは可能ですが、この形式の本文は検索できません。') : msg('Files must be nonempty and at most 10 MiB. Text extraction supports PDF, DOCX, Markdown and text files.', '파일은 비어 있지 않아야 하며 최대 10 MiB입니다. PDF, DOCX, Markdown, 텍스트 파일의 본문 추출을 지원합니다.', 'ファイルは空でないことが必要で、最大 10 MiB です。PDF、DOCX、Markdown、テキストファイルから本文を抽出できます。')}</p>
-    <MyDocumentAccess path={path} refreshLibrary={load} uploadRevision={uploadRevision} onAudienceSaved={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}) }} />
+    <MyDocumentAccess path={path} isManager={isManager} publicIntake={publicIntake} refreshLibrary={load} uploadRevision={uploadRevision} onAudienceSaved={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}) }} />
     <KnowledgeSearch key={searchKey} path={path} onPassage={hit => { setSelected(hit.document_id); setCitation({ revision: hit.revision, passage: hit.ordinal }) }} />
     <div className="document-layout"><section><h3>{msg('Project documents', '프로젝트 문서', 'プロジェクト文書')}</h3>{!documents.length && <p>{msg('No documents yet.', '아직 문서가 없습니다.', '文書はまだありません。')}</p>}<ul>{documents.map(item => <li key={item.id}><button className="date-link" onClick={() => { setSelected(item.id); setCitation({}) }}>{item.title}</button> <small className="document-audience-badge">{audienceLabel(item.access_level)}</small> <small className="muted">{processingLabel(item.current_version)}</small></li>)}</ul>{moreDocuments && <button className="button secondary" onClick={() => load(documents.length)}>{msg('Load more', '더 보기', 'さらに表示')}</button>}</section>
       {selected && <DocumentDetail key={selected} path={path} id={selected} tasks={tasks} refreshList={load} onArchive={() => { setSelected(null); setCitation({}); load() }} onRestricted={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load(); setNotice(msg('Audience saved. You can manage your documents in My document access.', '공개 대상을 저장했습니다. 내 문서 접근 설정에서 관리할 수 있습니다.', '公開対象を保存しました。自分の文書アクセス設定から管理できます。')) }} onRevision={setDocumentRevision} openTask={openTask} isManager={isManager} userId={userId} publicIntake={publicIntake} revision={citation.revision} passage={citation.passage} />}</div>
@@ -88,7 +96,7 @@ export function Documents({ path, tasks, initialDocumentId, initialRevision, ini
   </section>
 }
 
-function MyDocumentAccess({ path, refreshLibrary, uploadRevision, onAudienceSaved }) {
+function MyDocumentAccess({ path, isManager, publicIntake, refreshLibrary, uploadRevision, onAudienceSaved }) {
   const [items, setItems] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -99,12 +107,14 @@ function MyDocumentAccess({ path, refreshLibrary, uploadRevision, onAudienceSave
   async function save(event, item) {
     event.preventDefault()
     const level = new FormData(event.currentTarget).get('access_level')
+    if (!level) return
+    if (level === 'everyone' && level !== item.access_level && !confirmEveryone(publicIntake)) return
     setBusy(true); setError(''); setNotice('')
     try { await api(path + '/documents/' + item.id, { method: 'PATCH', body: { access_level: level } }); onAudienceSaved(); await Promise.all([load(), refreshLibrary()]); setNotice(msg('Audience saved.', '공개 대상을 저장했습니다.', '公開対象を保存しました。')) }
     catch (failure) { setError(failure.message) } finally { setBusy(false) }
   }
   return <details className="my-document-access" onToggle={event => { if (event.currentTarget.open && items === null) load() }}><summary>{msg('My document access', '내 문서 접근 설정', '自分の文書アクセス設定')}</summary><p className="muted">{msg('Manage the audience of documents you uploaded, including administrator-only files you cannot read. AI recommendations are advisory and never change access.', '읽을 수 없는 관리자 전용 파일을 포함해 내가 올린 문서의 공개 대상을 관리합니다. AI 권장은 참고용이며 접근 권한을 자동으로 변경하지 않습니다.', '読めない管理者限定ファイルを含む、自分がアップロードした文書の公開対象を管理します。AI の推奨は参考情報であり、アクセス権を自動変更しません。')}</p>
-    <button type="button" className="date-link" disabled={busy} onClick={() => load()}>{msg('Refresh recommendations', '권장 사항 새로고침', '推奨を更新')}</button>{items?.map(item => <form className="form" key={item.id + ':' + item.access_level} onSubmit={event => save(event, item)}><strong>{item.title}</strong>{item.recommended_access_level && <p>{msg('AI recommendation:', 'AI 권장 공개 대상:', 'AI の推奨公開対象:')} {audienceLabel(item.recommended_access_level)}</p>}<label>{msg('Audience', '공개 대상', '公開対象')}<select name="access_level" defaultValue={item.access_level}>{audienceOptions()}</select></label><button className="button secondary" disabled={busy}>{msg('Save audience', '공개 대상 저장', '公開対象を保存')}</button></form>)}
+    <button type="button" className="date-link" disabled={busy} onClick={() => load()}>{msg('Refresh recommendations', '권장 사항 새로고침', '推奨を更新')}</button>{items?.map(item => <form className="form" key={item.id + ':' + item.access_level} onSubmit={event => save(event, item)}><strong>{item.title}</strong>{item.recommended_access_level && <p>{msg('AI recommendation:', 'AI 권장 공개 대상:', 'AI の推奨公開対象:')} {audienceLabel(item.recommended_access_level)}</p>}<label>{msg('Audience', '공개 대상', '公開対象')}<select name="access_level" defaultValue={item.access_level}>{audienceOptions(isManager, item.access_level)}</select></label><button className="button secondary" disabled={busy}>{msg('Save audience', '공개 대상 저장', '公開対象を保存')}</button></form>)}
     {hasMore && <button type="button" className="button secondary" disabled={busy} onClick={() => load(items.length)}>{msg('Load more', '더 보기', 'さらに表示')}</button>}
     {items && !items.length && <p>{msg('No documents uploaded by you.', '내가 올린 문서가 없습니다.', '自分がアップロードした文書はありません。')}</p>}{notice && <p role="status">{notice}</p>}{error && <p className="error" role="alert">{error}</p>}</details>
 }
@@ -136,7 +146,8 @@ function DocumentDetail({ path, id, tasks, refreshList, onArchive, onRestricted,
   async function changeAudience(event) {
     event.preventDefault()
     const level = new FormData(event.currentTarget).get('access_level')
-    if (level === doc.access_level && !doc.shared_version_id) return
+    if (!level || (level === doc.access_level && !doc.shared_version_id)) return
+    if (level === 'everyone' && level !== doc.access_level && !confirmEveryone(publicIntake)) return
     setBusy(true); setError('')
     try {
       await api(base, { method: 'PATCH', body: { access_level: level } })
@@ -163,7 +174,7 @@ function DocumentDetail({ path, id, tasks, refreshList, onArchive, onRestricted,
     {(isManager || doc.created_by === userId) && <form className="form" key={'audience:' + doc.id + ':' + doc.access_level + ':' + doc.shared_version_id} onSubmit={changeAudience}><label>{msg('Change audience', '공개 대상 변경', '公開対象を変更')}<select name="access_level" defaultValue={doc.access_level}>{audienceOptions(isManager, doc.access_level)}</select></label><p className="muted">{msg('Everyone includes signed-in guests when public intake is enabled and remains selected for new versions. Saving an audience replaces any older one-version guest share. Authors who select administrators only cannot read the file but can change its audience in My document access.', '전체 공개에는 공개 접수가 켜진 경우 로그인한 방문자가 포함되며 새 버전에도 유지됩니다. 공개 대상을 저장하면 이전의 단일 버전 방문자 공유는 해제됩니다. 관리자가 아닌 작성자가 관리자 전용을 선택하면 파일은 볼 수 없지만 내 문서 접근 설정에서 공개 대상을 변경할 수 있습니다.', '全員には公開受付が有効な場合のログイン済みゲストも含まれ、新しい版にも適用されます。公開対象の保存は従来の1版のみの共有を解除します。管理者以外の作成者が管理者限定を選ぶとファイルは読めませんが、自分の文書アクセス設定で公開対象を変更できます。')}</p><button className="button secondary" disabled={busy}>{msg('Save audience', '공개 대상 저장', '公開対象を保存')}</button></form>}
     {isManager && <form className="form" key={doc.id + ':' + doc.updated_at} onSubmit={e => { e.preventDefault(); const values = new FormData(e.currentTarget), changes = {}; if (values.get('title') !== doc.title) changes.title = values.get('title'); if (values.get('description') !== (doc.description || '')) changes.description = values.get('description'); if (Object.keys(changes).length) mutate('', 'PATCH', changes) }}><label>{msg('Title', '제목', 'タイトル')}<input name="title" defaultValue={doc.title} required maxLength={120} /></label><label>{msg('Description', '설명', '説明')}<textarea name="description" defaultValue={doc.description || ''} maxLength={2000} rows={3} /></label><button className="button secondary" disabled={busy}>{msg('Save document details', '문서 정보 저장', '文書情報を保存')}</button></form>}
     <h4>{msg('Versions', '버전', 'バージョン')}</h4><ul>{(doc.versions || []).map(version => <li key={version.id}><a href={'/api' + base + '/versions/' + version.id + '/download'} download>{version.filename}</a> · {msg('Version', '버전', 'バージョン')} {version.revision} · {processingLabel(version)}{version.processing_error && <p className="muted">{processingError(version.processing_error)}</p>}{retryable(version) && version.id === doc.current_version_id && <button className="date-link" disabled={busy} onClick={() => mutate('/versions/' + version.id + '/retry', 'POST')}>{msg('Retry processing', '처리 재시도', '処理を再試行')}</button>}</li>)}</ul>
-    <form className="form" onSubmit={uploadVersion} onChange={() => { uploadKey.current = null }}><label>{msg('Upload new version', '새 버전 업로드', '新しいバージョンをアップロード')}<input name="file" type="file" required /></label><p className="muted">{msg('The latest three versions, including the current version, are retained. Uploading another version removes the oldest; links and citations to removed versions become unavailable.', '현재 버전을 포함한 최신 3개 버전이 보존됩니다. 새 버전을 올리면 가장 오래된 버전이 삭제되며, 삭제된 버전의 링크와 인용은 사용할 수 없습니다.', '現在の版を含む最新3バージョンが保持されます。新しい版をアップロードすると最も古い版は削除され、その版へのリンクと引用は利用できなくなります。')}</p><button className="button secondary" disabled={busy}>{msg('Upload version', '버전 업로드', 'バージョンをアップロード')}</button></form>
+    {(isManager || doc.access_level !== 'everyone') && <form className="form" onSubmit={uploadVersion} onChange={() => { uploadKey.current = null }}><label>{msg('Upload new version', '새 버전 업로드', '新しいバージョンをアップロード')}<input name="file" type="file" required /></label><p className="muted">{msg('The latest three versions, including the current version, are retained. Uploading another version removes the oldest; links and citations to removed versions become unavailable.', '현재 버전을 포함한 최신 3개 버전이 보존됩니다. 새 버전을 올리면 가장 오래된 버전이 삭제되며, 삭제된 버전의 링크와 인용은 사용할 수 없습니다.', '現在の版を含む最新3バージョンが保持されます。新しい版をアップロードすると最も古い版は削除され、その版へのリンクと引用は利用できなくなります。')}</p><button className="button secondary" disabled={busy}>{msg('Upload version', '버전 업로드', 'バージョンをアップロード')}</button></form>}
     <button className="button secondary" disabled={doc.current_version?.processing_status !== 'ready'} onClick={() => readPassages()}>{msg('Read extracted text', '추출된 본문 보기', '抽出された本文を表示')}</button>{passages && <div><p>{msg('Version', '버전', 'バージョン')} {passages.revision}</p><ul>{passages.passages.map(p => <li key={p.ordinal} id={'document-passage-' + p.ordinal} className={validCitation && Number(passages.revision) === Number(revision) && Number(passage) === p.ordinal ? 'document-cited-passage' : undefined}><strong>{msg('Passage', '본문', '本文')} {p.ordinal}{p.page != null && ' · ' + msg('Page', '페이지', 'ページ') + ' ' + p.page}</strong><p>{p.content}</p></li>)}</ul>{passages.offset > 0 && <button className="button secondary" onClick={() => readPassages(Math.max(0, passages.offset - passages.limit), passages.revision)}>{msg('Previous', '이전', '前へ')}</button>}{passages.has_more && <button className="button secondary" onClick={() => readPassages(passages.offset + passages.limit, passages.revision)}>{msg('Next', '다음', '次へ')}</button>}</div>}
     <h4>{msg('Linked tasks', '연결된 태스크', '関連タスク')}</h4><ul>{(doc.task_ids || []).map(task => <li key={task}><button className="date-link" onClick={() => openTask(task)}>{tasks.find(item => item.id === task)?.title || '#' + task}</button> <button className="date-link" disabled={busy} onClick={() => mutate('/tasks/' + task, 'DELETE')}>{msg('Unlink', '연결 해제', '関連を解除')}</button></li>)}</ul>
     <form className="form" onSubmit={e => { e.preventDefault(); if (taskId) mutate('/tasks/' + taskId, 'PUT').then(ok => { if (ok) setTaskId('') }) }}><label>{msg('Link task', '태스크 연결', 'タスクを関連付け')}<select value={taskId} onChange={e => setTaskId(e.target.value)} required><option value="">{msg('Choose a task', '태스크 선택', 'タスクを選択')}</option>{tasks.filter(task => !(doc.task_ids || []).includes(task.id)).map(task => <option value={task.id} key={task.id}>{task.title}</option>)}</select></label><button className="button secondary" disabled={busy || !taskId}>{msg('Link', '연결', '関連付け')}</button></form>
@@ -231,7 +242,7 @@ function Wiki({ path, isManager, openCitation }) {
     setError('')
     try {
       const result = await api(path + '/wiki')
-      setPage(previous => previous && result.page ? { ...previous, generation_status: result.page.generation_status, suggestion: result.page.suggestion, suggestion_citations: result.page.suggestion_citations, suggestion_stale: result.page.suggestion_stale, suggestion_version: result.page.suggestion_version, published_stale: result.page.published_stale } : previous)
+      setPage(previous => previous && result.page ? { ...previous, generation_status: result.page.generation_status, suggestion: result.page.suggestion, suggestion_citations: result.page.suggestion_citations, suggestion_stale: result.page.suggestion_stale, suggestion_version: result.page.suggestion_version, published_stale: result.page.published_stale, audience_warning: result.page.audience_warning } : previous)
     } catch (failure) { setError(failure.message) }
   }
   async function act(endpoint, method, data) {
@@ -241,7 +252,7 @@ function Wiki({ path, isManager, openCitation }) {
     finally { setBusy(false) }
   }
   return <section className="document-wiki"><h3>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</h3>
-      {page?.audience_warning && <p className="error" role="alert">{msg('This overview was built from documents that developers can no longer read. Regenerate it before publishing.', '이 개요는 개발자가 더 이상 볼 수 없는 문서를 바탕으로 만들어졌습니다. 게시하기 전에 다시 생성하세요.', 'この概要は開発者が閲覧できなくなった文書から作成されています。公開前に再生成してください。')}</p>}
+    {isManager && page?.audience_warning && <p role="alert" className="error">{msg('The draft or published overview uses sources that project members cannot read. Review source access or regenerate and review the draft using sources members can access; then publish the reviewed draft.', '초안 또는 게시된 개요에 프로젝트 멤버가 읽을 수 없는 원본이 있습니다. 원본의 접근 권한을 확인하거나 멤버가 접근할 수 있는 원본으로 초안을 다시 생성·검토한 뒤 게시하세요.', '下書きまたは公開済みの概要にプロジェクトメンバーが読めない出典が含まれています。出典のアクセス権を確認するか、メンバーがアクセスできる出典で下書きを再生成・レビューしてから公開してください。')}</p>}
     {(page?.stale || page?.published_stale) && <p role="status">{msg('Sources have changed since this overview was generated.', '개요 생성 후 원본 문서가 변경되었습니다.', '概要の生成後に元文書が変更されました。')}</p>}
     {page?.generation_status && <p role="status">{msg('Suggestion status:', '제안 상태:', '提案の状態:')} {statusLabel(page.generation_status)} <button type="button" className="date-link" onClick={refreshStatus}>{msg('Refresh status', '상태 새로고침', '状態を更新')}</button></p>}
     {!loaded && !error && <p role="status">{msg('Loading wiki…', '위키를 불러오는 중입니다…', 'Wiki を読み込み中…')}</p>}

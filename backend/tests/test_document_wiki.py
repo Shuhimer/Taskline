@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psycopg
+import httpx
 from fastapi import HTTPException
 from backend import app, document_wiki as wiki
 
@@ -13,6 +14,7 @@ from backend import app, document_wiki as wiki
 class WikiModelTest(unittest.TestCase):
     def test_inline_citations_must_match_returned_sources(self):
         class Response:
+            status_code = 200
             def __init__(self, content): self.content = content
             def raise_for_status(self): pass
             def json(self): return {'choices': [{'message': {'content': self.content}}]}
@@ -28,6 +30,38 @@ class WikiModelTest(unittest.TestCase):
                 self.assertEqual((body, sources[0]['label']), ('Text [1]', 1))
             with patch.object(wiki.httpx, 'Client', return_value=Client('{"content":"Text [2]","citations":[1]}')):
                 with self.assertRaises(ValueError): wiki._generate([passage])
+
+    def test_json_code_fence_is_parsed_and_citations_validated(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        response = httpx.Response(200, request=httpx.Request('POST','https://example.test/chat/completions'), json={'choices':[{'message':{'content':'```json\n{"content":"Text [1]","citations":[1]}\n```'}}]})
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx, 'Client') as client:
+            client.return_value.__enter__.return_value.post.return_value=response
+            body, sources=wiki._generate([passage])
+        self.assertEqual((body,sources[0]['document_id']),('Text [1]',1))
+
+    def test_unsupported_response_format_retries_once_without_it(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        request = httpx.Request('POST','https://example.test/chat/completions')
+        failure = httpx.Response(400,request=request,json={'error':{'message':'response_format is not supported'}})
+        success = httpx.Response(200,request=request,json={'choices':[{'message':{'content':'{"content":"Text [1]","citations":[1]}'}}]})
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx, 'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.side_effect=[failure,success]
+            body,sources=wiki._generate([passage])
+        self.assertEqual((body,sources[0]['document_id']),('Text [1]',1))
+        self.assertEqual(post.call_count,2)
+        self.assertEqual(post.call_args_list[0].kwargs['json']['response_format'],{'type':'json_object'})
+        self.assertNotIn('response_format',post.call_args_list[1].kwargs['json'])
+
+    def test_server_failure_does_not_trigger_format_fallback(self):
+        passage = {'document_id':1,'version_id':2,'revision':1,'ordinal':0,'page':1,'title':'A','content':'B'}
+        response=httpx.Response(503,request=httpx.Request('POST','https://example.test/chat/completions'))
+        with patch.dict(os.environ, {'OPENAI_MODEL':'test'}), patch.object(wiki.httpx,'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.return_value=response
+            with self.assertRaises(httpx.HTTPStatusError):
+                wiki._generate([passage])
+            self.assertEqual(post.call_count,1)
 
 
 @unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
@@ -114,25 +148,95 @@ class WikiTest(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s', (self.project,)).fetchone()['suggestion'])
             self.assertEqual(db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()['status'], 'failed')
 
-    def test_sources_sampled_across_documents(self):
+    def test_transient_provider_failures_are_durably_delayed_and_bounded(self):
         with app.connect() as db:
-            for n in range(1, 31):
-                db.execute('INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,%s)', (self.version,n,'Passage'))
-            other = db.execute("INSERT INTO project_documents(project_id,title,created_by) VALUES(%s,'Other',%s) RETURNING id", (self.project,self.ids[0])).fetchone()['id']
-            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
-                VALUES(%s,1,'other-key','other.txt','text/plain',4,'hash',%s) RETURNING id""", (other,self.ids[0])).fetchone()['id']
-            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,other))
-            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
-            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Other source')", (version,))
-            wiki.enqueue_document(db,self.project,other,1)
+            wiki.enqueue_document(db,self.project,self.doc,1)
+        with patch.object(wiki.httpx, 'Client') as client:
+            post=client.return_value.__enter__.return_value.post
+            post.side_effect=httpx.ConnectError('temporarily unavailable')
+            for attempt in (1,2,3):
+                self.assertTrue(wiki.process_one())
+                with app.connect() as db:
+                    job=db.execute("""SELECT status,attempt,claim_token,locked_at,
+                        extract(epoch from (updated_at-now())) AS remaining FROM project_wiki_jobs WHERE project_id=%s""", (self.project,)).fetchone()
+                self.assertEqual(job['attempt'],attempt)
+                self.assertEqual(job['status'],'failed' if attempt==3 else 'queued')
+                self.assertIsNone(job['claim_token'])
+                self.assertIsNone(job['locked_at'])
+                if attempt<3:
+                    self.assertGreater(float(job['remaining']), 2**attempt-1)
+                    self.assertLessEqual(float(job['remaining']), 2**attempt)
+                    self.assertFalse(wiki.process_one())
+                    with app.connect() as db:
+                        db.execute("UPDATE project_wiki_jobs SET updated_at=now()-interval '1 second' WHERE project_id=%s",(self.project,))
+            self.assertFalse(wiki.process_one())
+            self.assertEqual(post.call_count,3)
+
+    def test_expired_third_claim_is_failed_without_provider_call(self):
+        with app.connect() as db:
+            wiki.enqueue_document(db,self.project,self.doc,1)
+            db.execute("""UPDATE project_wiki_jobs SET status='running',attempt=3,claim_token='expired',
+                locked_at=now()-interval '16 minutes' WHERE project_id=%s""",(self.project,))
+        with patch.object(wiki.httpx,'Client') as client:
+            wiki.process_one()
+            client.assert_not_called()
+        with app.connect() as db:
+            job=db.execute('SELECT status,attempt,claim_token FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+        self.assertEqual(job['status'],'failed')
+        self.assertEqual(job['attempt'],3)
+        self.assertIsNone(job['claim_token'])
+
+    def test_successful_retry_and_new_enqueue_resets_attempts(self):
+        citation={'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with app.connect() as db:
+            wiki.enqueue_document(db,self.project,self.doc,1)
+        with patch.object(wiki,'_generate',side_effect=[httpx.ConnectError('offline'),('Recovered [1]',[citation])]):
+            self.assertTrue(wiki.process_one())
+            self.assertFalse(wiki.process_one())
+            with app.connect() as db:
+                db.execute("UPDATE project_wiki_jobs SET updated_at=now()-interval '1 second' WHERE project_id=%s",(self.project,))
+            self.assertTrue(wiki.process_one())
+        with app.connect() as db:
+            job=db.execute('SELECT status,attempt FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+            self.assertEqual((job['status'],job['attempt']),('done',2))
+            self.assertEqual(db.execute('SELECT suggestion FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone()['suggestion'],'Recovered [1]')
+            wiki.enqueue_document(db,self.project,self.doc,1)
+            job=db.execute('SELECT status,attempt FROM project_wiki_jobs WHERE project_id=%s',(self.project,)).fetchone()
+            self.assertEqual((job['status'],job['attempt']),('queued',0))
+
+    def test_sources_sampled_fairly_in_recent_document_order(self):
+        # Thirty documents with three passages each: first take one per document,
+        # then only the six most recently updated may contribute a second.
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET updated_at=now()-interval '30 minutes' WHERE id=%s", (self.doc,))
+            document_ids = [self.doc]
+            for n in range(1, 30):
+                doc = db.execute("""INSERT INTO project_documents(project_id,title,created_by,updated_at)
+                    VALUES(%s,%s,%s,now()-(%s * interval '1 minute')) RETURNING id""",
+                    (self.project, f'Document {n}', self.ids[0], 30-n)).fetchone()['id']
+                version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                    VALUES(%s,1,%s,'other.txt','text/plain',4,'hash',%s) RETURNING id""", (doc,f'key-{n}',self.ids[0])).fetchone()['id']
+                db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,doc))
+                db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+                for ordinal in range(3):
+                    db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,'Passage')", (version,ordinal))
+                document_ids.append(doc)
+            for ordinal in (1,2):
+                db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,'Passage')", (self.version,ordinal))
+            wiki.enqueue_document(db,self.project,self.doc,1)
         seen = []
         def generate(passages):
             seen.extend(passages)
-            return ('Overview [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
-        with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
-        self.assertIn(other, {row['document_id'] for row in seen})
-        # Each document contributes its opening passages only, so a long file cannot crowd out others.
-        self.assertEqual(sorted(row['document_id'] for row in seen), sorted([self.doc] * 3 + [other]))
+            source = passages[0]
+            citation = {'label':1, **{k:source[k] for k in ('document_id','version_id','revision','ordinal','page')}}
+            return ('Overview [1]', [citation])
+        with patch.object(wiki,'_generate',side_effect=generate):
+            self.assertTrue(wiki.process_one())
+        self.assertEqual(len(seen),36)
+        self.assertEqual([p['document_id'] for p in seen[:30]], list(reversed(document_ids)))
+        self.assertEqual([p['document_id'] for p in seen[30:]], list(reversed(document_ids))[:6])
+        from collections import Counter
+        self.assertTrue(all(count <= 2 for count in Counter(p['document_id'] for p in seen).values()))
 
     def test_revision_history_is_immutable_manager_only_and_source_checked(self):
         admin, member, _ = self.users
@@ -168,7 +272,7 @@ class WikiTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT status,published_revision FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone(), {'status':'draft','published_revision':0})
             self.assertEqual(db.execute('SELECT count(*) AS n FROM wiki_revisions').fetchone()['n'],0)
 
-    def test_administrator_only_documents_never_feed_the_overview(self):
+    def test_generation_excludes_admin_sources_and_publishes_for_developers(self):
         admin, member, _ = self.users
         with app.connect() as db:
             secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'admin') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
@@ -179,35 +283,96 @@ class WikiTest(unittest.TestCase):
             db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Secret input')", (version,))
             wiki.enqueue_document(db,self.project,secret,1)
         citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
-        seen = []
-        def generate(passages):
-            seen.extend(passages)
-            return ('Derived [1]', [citation])
-        with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
-        self.assertNotIn(secret, {row['document_id'] for row in seen})
+        with patch.object(wiki,'_generate',return_value=('Generated [1]',[citation])) as generate:
+            self.assertTrue(wiki.process_one())
+        self.assertEqual({row['document_id'] for row in generate.call_args.args[0]}, {self.doc})
         page = self.call('', 'GET',user=admin)['page']
-        self.assertEqual({item['document_id'] for item in page['suggestion_dependencies']}, {self.doc})
+        self.assertEqual({d['document_id'] for d in page['suggestion_dependencies']}, {self.doc})
         self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
         self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
-        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Derived [1]')
-        self.assertFalse(self.call('', 'GET',user=admin)['page']['audience_warning'])
-        # Restricting a source afterwards hides the overview from developers and warns the manager.
-        with app.connect() as db:
-            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
-        self.assertIsNone(self.call('', 'GET',user=member)['page'])
-        self.assertTrue(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Generated [1]')
+        self.assertEqual(self.call('/published/{page_id}','GET',page_id=self.project,user=member)['content'], 'Generated [1]')
 
-    def test_publishing_is_blocked_when_a_source_is_administrator_only(self):
+    def test_legacy_restricted_dependencies_warn_and_prevent_publication(self):
+        from psycopg.types.json import Jsonb
         admin, member, _ = self.users
-        self.call('', 'PATCH',data=wiki.WikiEdit(title='Page',body='Text [1]',expected_version=0),user=admin)
         with app.connect() as db:
             db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
-            db.execute("""UPDATE project_wiki SET draft_dependencies=%s::jsonb,citations=%s::jsonb WHERE project_id=%s""",
-                       ('[{"document_id":%d,"version_id":%d,"revision":1,"ordinal":0}]' % (self.doc,self.version),
-                        '[{"document_id":%d,"version_id":%d,"revision":1,"ordinal":0}]' % (self.doc,self.version), self.project))
-        with self.assertRaises(HTTPException) as caught:
+            dep = [{'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}]
+            db.execute("""INSERT INTO project_wiki(project_id,title,body,edit_version,draft_dependencies,citations)
+                VALUES(%s,'Legacy','Sensitive content',1,%s,'[]')""", (self.project,Jsonb(dep)))
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertTrue(page['audience_warning'])
+        with self.assertRaises(HTTPException) as error:
             self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
-        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(error.exception.status_code,409)
+        self.assertEqual(error.exception.detail,'The overview depends on administrator-only documents.')
+        # A safe new draft must still warn about a previously published copy.
+        with app.connect() as db:
+            db.execute("""UPDATE project_wiki SET status='published',published_title='Legacy',published_body='Sensitive content',
+                published_revision=1,published_dependencies=%s,published_citations='[]',title='Replacement',body='Safe replacement',draft_dependencies='[]',citations='[]'
+                WHERE project_id=%s""", (Jsonb(dep),self.project))
+        self.assertTrue(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertFalse(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Safe replacement')
+
+    def test_malformed_source_ids_fail_closed_and_empty_sources_are_safe(self):
+        source = {'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with app.connect() as db:
+            self.assertFalse(wiki.source_stale(db,self.project,[],'developer'))
+            self.assertFalse(wiki.source_stale(db,self.project,[source],'developer'))
+            for field in ('document_id','version_id','revision','ordinal'):
+                for value in ('1', True, -1, 2**63):
+                    with self.subTest(field=field,value=value):
+                        self.assertTrue(wiki.source_stale(db,self.project,[dict(source, **{field:value})],'developer'))
+
+    def test_uncited_restricted_input_protects_generated_wiki_everywhere(self):
+        admin, member, _ = self.users
+        with app.connect() as db:
+            secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'developer') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
+            version = db.execute("""INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by)
+                VALUES(%s,1,'secret-key','secret.txt','text/plain',4,'hash',%s) RETURNING id""", (secret,self.ids[0])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version,secret))
+            db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (version,))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Secret input')", (version,))
+            wiki.enqueue_document(db,self.project,secret,1)
+        citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
+        with patch.object(wiki,'_generate',return_value=('Derived from both [1]',[citation])): wiki.process_one()
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual(len(page['suggestion_dependencies']),2)
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Edited',body='Reviewed derived content [1]',expected_version=1),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        with self.assertRaises(HTTPException): self.call('/published/{page_id}','GET',page_id=self.project,user=member)
+        with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=1,user=member)
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='developer' WHERE id=%s", (secret,))
+            db.execute('UPDATE projects SET public_intake=true WHERE id=%s', (self.project,))
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Reviewed derived content [1]')
+        with self.assertRaises(HTTPException): self.call('', 'GET',user=self.users[2])
+        sources = self.call('/published/{page_id}','GET',page_id=self.project,user=member)['sources']
+        self.assertEqual({item['document_id'] for item in sources}, {self.doc,secret})
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
+        self.assertIsNone(self.call('', 'GET',user=member)['page'])
+        # The secret is still readable to the manager, but no longer an input to
+        # the new suggestion; retaining its old title would drop its protection.
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Sensitive old title',body='Old [1]',expected_version=2),user=admin)
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed' WHERE version_id=%s", (version,))
+        self.call('/regenerate','POST',user=admin)
+        with patch.object(wiki,'_generate',return_value=('New public [1]',[citation])): wiki.process_one()
+        page = self.call('', 'GET',user=admin)['page']
+        self.assertEqual({d['document_id'] for d in page['suggestion_dependencies']}, {self.doc})
+        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=3,expected_suggestion_version=page['suggestion_version']),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=4),user=admin)
+        page = self.call('', 'GET',user=member)['page']
+        self.assertEqual((page['title'],page['body']), ('Project overview','New public [1]'))
 
     def test_legacy_unknown_dependencies_fail_closed(self):
         admin, member, _ = self.users
