@@ -115,6 +115,19 @@ Project administrators and developers can change parents and related links. Thes
 
 Each task in the project response includes `parent_id` and `related_ids`.
 
+## Notifications, lifecycle, export, and audit endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/notifications?unread=&before=&limit=` | Your notifications and the unread count. `POST /api/notifications/read` marks `ids` (or all when omitted) as read. |
+| `PUT /api/projects/{project_id}/archive` · `DELETE …/archive` | Archive or restore (owner, project administrator, system administrator). Archived projects are read-only. |
+| `DELETE /api/projects/{project_id}?confirm_name=` | Permanently delete an archived project (owner or system administrator). |
+| `GET /api/projects/{project_id}/export/tasks.csv` | CSV of the tasks the caller may see. |
+| `GET /api/admin/audit` · `GET /api/projects/{project_id}/audit` | Audit entries for system administrators and project administrators, newest first (`before`, `limit`). |
+| `POST /api/admin/password-resets` · `POST /api/auth/password-reset` | Administrator issues a single-use link; the holder redeems it with `token` and `password`. |
+
+Sign-in returns `429` with `Retry-After` after repeated failures. `POST /api/agent/chat` returns `429` when more than two answers are in progress or ten requests arrive in a minute.
+
 ## Shared LLM and external agents
 
 See the [installation guide](install.md) for server model configuration.

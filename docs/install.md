@@ -112,6 +112,17 @@ For a non-container installation, use the same database connection settings with
 
 Both Compose files load optional API environment variables from `.env`, or from the file named by `TASKLINE_ENV_FILE`. Compose interpolation values such as `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, and port settings must still be supplied through the shell or Compose’s `.env`; `TASKLINE_ENV_FILE` alone does not provide interpolation values. Explicit Compose environment entries take precedence over the API environment file.
 
+## Operations settings
+
+| Variable | Purpose |
+| --- | --- |
+| `TASKLINE_DB_POOL_SIZE` | Maximum pooled PostgreSQL connections per API process (Compose default 10). Unset or 0 opens one connection per request. `TASKLINE_DB_POOL_TIMEOUT` waits (seconds, default 15) for a free connection. |
+| `TASKLINE_TRUST_PROXY` | When `true`, sign-in throttling uses the `X-Forwarded-For` address set by the bundled Nginx (Compose default). Leave it unset unless a trusted reverse proxy overwrites that header; behind another load balancer, make Nginx see the real client address first. |
+| `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, and queued document jobs. |
+| `TASKLINE_JSON_LOGS` | `true` logs one JSON line per request (method, route template, status, milliseconds) on the `taskline.request` logger. |
+
+The API also keeps an audit log of permission, membership, ownership, project-archive and export events, and removes sign-in attempts after a day, notifications after 90 days, and audit entries after two years. The CI workflow runs `pip-audit` and `npm audit` as a non-blocking `audit` job.
+
 ## Optional project documents
 
 Documents are disabled by default. To enable them, set `TASKLINE_DOCUMENTS_ENABLED=true` in the API environment file and start the opt-in worker with `docker compose --profile documents up --build -d`. For an external database use `docker compose -f compose.external.yaml --profile documents up --build -d` after applying migrations. The API and worker need the same database, storage settings, and credentials. The worker waits for the API health check; it processes document indexing jobs separately from web requests.
@@ -119,6 +130,8 @@ Documents are disabled by default. To enable them, set `TASKLINE_DOCUMENTS_ENABL
 After enabling the service, a project owner or administrator must also enable documents in each project. On upgrade from the former default, projects with existing document or wiki data keep their prior setting. Empty projects start with documents off, including ones previously enabled while empty.
 
 `TASKLINE_DOCUMENT_STORAGE` defaults to `s3`. Set `TASKLINE_DOCUMENT_BUCKET`, `TASKLINE_DOCUMENT_REGION`, and, for an S3-compatible server, `TASKLINE_DOCUMENT_ENDPOINT`; supply standard AWS credentials such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and, when required, `AWS_SESSION_TOKEN` in the protected API environment file or use an appropriate AWS credential provider. Provision the bucket and its access policy separately. For local or shared filesystem storage, set `TASKLINE_DOCUMENT_STORAGE=filesystem`; `TASKLINE_DOCUMENT_DIR` defaults to `/var/lib/taskline/documents`. Both Compose services mount the same named volume at that path. If overriding the path, set it in the shell or Compose `.env` as well as the API environment file so Compose mounts it there. The default image directory is writable by the app user; ensure an overridden path or pre-existing volume is writable too. Back up document objects and the database together. `docker compose down -v` deletes local named volumes, including filesystem document data.
+
+**Task attachments in object storage.** By default attachments are stored in PostgreSQL. Set `TASKLINE_ATTACHMENTS_EXTERNAL=true` (with the storage settings above, even if documents stay disabled) to write new attachments as objects; existing rows keep working unchanged. Moving old ones is optional: `python -m backend.move_attachments [batch]` from the repository root. Replaced or deleted attachments are removed by the document worker (`python -m backend.document_search worker`), so keep it running. Back up the objects together with the database.
 
 Taskline retains the latest three document versions, including the current version. On accepting a new version, Taskline removes obsolete version metadata, jobs and extracted passages, and queues the raw objects for worker deletion. The worker also reconciles existing libraries with more than three versions in batches. Links and citations to removed versions become unavailable. Document archive retention is a separate setting. Storage-provider versioning, lifecycle rules, object locks, replication, and backups may retain additional copies; configure and verify their retention and deletion separately. Backups may also restore versions that the running application has pruned.
 

@@ -65,7 +65,8 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
     async def test_call_dispatches_with_authenticated_user(self):
         def fetchone(sql, params=None):
             result = MagicMock()
-            result.fetchone.return_value = {"id": 42} if "INSERT INTO task_comments" in sql else USER
+            result.fetchone.return_value = {"id": 42} if "INSERT INTO task_comments" in sql else (
+                {"title": "T", "created_by": None, "assignee_id": None} if "SELECT title, created_by" in sql else USER)
             return result
         self.db.execute.side_effect = fetchone
         with patch("backend.app.get_project", return_value={"role": "developer"}) as project, patch("backend.app.get_task") as task:

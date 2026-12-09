@@ -1,4 +1,3 @@
-import { Description } from './description'
 import { t, locale } from './i18n'
 import { useWikiNavigation, WikiLeavePrompt } from './wiki-navigation'
 import { LanguagePicker } from './language-picker'
@@ -13,14 +12,18 @@ import {
 import { textMatcher } from './search'
 import { api, projectSampleCsv, readImport, validateImport } from './api'
 import { Badges, Dashboard, History, ProjectInsight, TagFilters, TaskControls, orderProps, tagMatches } from './insights'
-import { Assistant } from './assistant'
+import { NotificationButton } from './notifications'
+import { MyRequests } from './my-requests'
 import { resetAgentStore } from './agent-store'
-import { Roster } from './roster'
-import { WbsCalendar } from './calendar'
-import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ScheduleFields } from './management'
+import { TaskRelations, AccessSelect, CreationSettings, MemberSettings, ProjectLifecycle, ScheduleFields } from './management'
 import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
 import './styles.css'
 
+const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
+function Description(props) { return <React.Suspense fallback={null}><DescriptionView {...props} /></React.Suspense> }
+const Assistant = React.lazy(() => import('./assistant').then(module => ({ default: module.Assistant })))
+const Roster = React.lazy(() => import('./roster').then(module => ({ default: module.Roster })))
+const WbsCalendar = React.lazy(() => import('./calendar').then(module => ({ default: module.WbsCalendar })))
 const Documents = React.lazy(() => import('./documents').then(module => ({ default: module.Documents })))
 const TaskDocuments = React.lazy(() => import('./documents').then(module => ({ default: module.TaskDocuments })))
 
@@ -90,7 +93,38 @@ function Dialog({ title, children, close, headerAction, agentAccessible = false 
   )
 }
 
+function ResetPassword() {
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const token = new URLSearchParams(location.search).get('token') || ''
+  async function submit(event) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    if (form.get('password') !== form.get('confirm')) { setError(t('The passwords do not match.', '비밀번호가 일치하지 않습니다.', 'パスワードが一致しません。')); return }
+    setBusy(true)
+    setError('')
+    try { await api('/auth/password-reset', { method: 'POST', body: { token, password: form.get('password') } }); setDone(true) }
+    catch (failure) { setError(failure.message) } finally { setBusy(false) }
+  }
+  return <main className="auth-page"><section className="auth-form-wrap"><LanguagePicker />
+    <form className="auth-form form" onSubmit={submit}>
+      <Brand />
+      <h2>{t('Set a new password', '새 비밀번호 설정', '新しいパスワードを設定')}</h2>
+      {done ? <><p role="status">{t('Your password was changed. Sign in with the new password.', '비밀번호를 변경했습니다. 새 비밀번호로 로그인하세요.', 'パスワードを変更しました。新しいパスワードでログインしてください。')}</p>
+        <a className="button primary" href="/">{t('Sign in')}</a></> : <>
+        <label>{t('New password', '새 비밀번호', '新しいパスワード')}<input type="password" name="password" autoComplete="new-password" minLength="8" maxLength="128" required /></label>
+        <label>{t('Confirm password', '비밀번호 확인', 'パスワード確認')}<input type="password" name="confirm" autoComplete="new-password" minLength="8" maxLength="128" required /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="button primary" disabled={busy || !token}>{t('Change password', '비밀번호 변경', 'パスワードを変更')}</button></>}
+    </form></section></main>
+}
+
 function AuthScreen({ onAuth }) {
+  return location.pathname === '/reset-password' ? <ResetPassword /> : <SignInScreen onAuth={onAuth} />
+}
+
+function SignInScreen({ onAuth }) {
   const [signup, setSignup] = useState(false)
   const [requiresCode, setRequiresCode] = useState(false)
   const [authMode, setAuthMode] = useState(null)
@@ -185,7 +219,7 @@ function NewProject({ close, onCreate }) {
   )
 }
 
-function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
+function Sidebar({ openLink, dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label={t("Close project navigation")} onClick={closeMobile} />}
@@ -194,13 +228,14 @@ function Sidebar({ dashboard, openDashboard, projects, projectId, selectProject,
         <button className={'project-link home-link' + (!dashboard && projectId === null ? ' current' : '')}
           aria-current={!dashboard && projectId === null ? 'page' : undefined} onClick={openHome}><Home size={17} />{t("Home")}</button>
         <button className={'project-link' + (dashboard ? ' current' : '')} aria-current={dashboard ? 'page' : undefined} onClick={openDashboard}><BarChart3 size={17} />{t("Dashboard")}</button>
+        <NotificationButton openLink={openLink} Dialog={Dialog} />
         <nav className="project-nav" aria-label={t("Projects", "프로젝트", "プロジェクト")}>
           <div className="section-label"><span>{t("Projects", "프로젝트", "プロジェクト")}</span>{openProject && <button className="nav-add" aria-label={t("New project")} title={t("New project")} onClick={openProject}><Plus size={18} /></button>}</div>
           {projects?.length === 0 && <p className="nav-empty">{t("No projects yet.")}</p>}
           {projects?.map((project) => (
             <button key={project.id} title={project.name} className={'project-link' + (projectId === project.id ? ' current' : '')}
               aria-current={projectId === project.id ? 'page' : undefined} onClick={() => selectProject(project.id)}>
-              <span className={'project-dot tone-' + (project.id % 6)} /><span>{project.name}</span>
+              <span className={'project-dot tone-' + (project.id % 6)} /><span>{project.name}{project.archived_at && t(' (archived)', ' (보관됨)', '（アーカイブ済み）')}</span>
               {projectId === project.id && <ChevronRight size={16} className="project-arrow" />}
             </button>
           ))}
@@ -479,8 +514,8 @@ function Wbs({ move, tasks, info, openTask, filters, onScreenDetails, screenComm
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
   )
-  return <WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info} scopeTaskId={selected?.id ?? null} onScreenDetails={onScreenDetails} screenCommand={screenCommand}
-    collapsed={collapsed} toggle={toggle} openTask={openTask} />
+  return <React.Suspense fallback={<p role="status" className="muted">{t('Loading…', '불러오는 중…', '読み込み中…')}</p>}><WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info} scopeTaskId={selected?.id ?? null} onScreenDetails={onScreenDetails} screenCommand={screenCommand}
+    collapsed={collapsed} toggle={toggle} openTask={openTask} /></React.Suspense>
 }
 
 function Team({ tasks, members, user, openTask, filters }) {
@@ -1096,6 +1131,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const requesterRole = data?.project.role === 'requester'
   const guest = requesterRole || data?.project.role === 'viewer'
+  useEffect(() => { if (requesterRole) setTab(current => current === 'board' ? 'requests' : current) }, [requesterRole])
   const locationParams = new URLSearchParams(location.search)
   const viewerRole = data?.project.role === 'viewer'
   const actor = { ...user, guest, viewer: viewerRole }
@@ -1145,7 +1181,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {!deadline && dialog?.kind === 'detail' && !current && <Dialog title={t("View tasks")} close={closeDialog}><p>{t("Task not found.")}</p></Dialog>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
@@ -1161,17 +1197,20 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         <div className="project-actions">
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
           {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>{t("Project settings")}</button>}
+          {data && <a className="button secondary" href={'/api' + path + '/export/tasks.csv'} download>{t('Export CSV', 'CSV 내보내기', 'CSVを出力')}</a>}
           {!viewerRole && <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>}
           {!viewerRole && <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>}
         </div>
       </header>
+      {data?.project.archived && <div className="archive-banner" role="status"><strong>{t('This project is archived and read-only.', '이 프로젝트는 보관되어 읽기 전용입니다.', 'このプロジェクトはアーカイブ済みで読み取り専用です。')}</strong>
+        {data.project.can_manage_lifecycle && <ProjectLifecycle project={data.project} path={path} done={async () => { await refresh(); await reloadProjects() }} goHome={() => { reloadProjects(); openHome() }} />}</div>}
       <div className="workspace project-workspace">
         {loadError && <div className="load-error"><p role="alert">{loadError}</p><button className="button secondary" onClick={refresh}>{t("Try again")}</button></div>}
         {!data && !loadError && <p role="status" className="muted">{t("Loading projects.")}</p>}
         {data && <>
 
           <div className="workspace-navigation"><nav className="view-tabs" aria-label={t("Project views")}>
-            {[...tabItems, ...((data.project.documents_enabled || (guest && data.project.shared_documents_available)) ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(data.project.roster_enabled ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
+            {[...(requesterRole ? [{ id: 'requests', label: t('My requests', '내 요청', '自分の依頼'), icon: ClipboardList }] : []), ...tabItems, ...((data.project.documents_enabled || (guest && data.project.shared_documents_available)) ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(data.project.roster_enabled ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
@@ -1186,10 +1225,11 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board onScreenDetails={setScreenDetails} tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree onScreenDetails={setScreenDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
+          {tab === 'requests' && <MyRequests tasks={visibleTasks} openTask={openTask} newTask={newTask} canCreate={!viewerRole} />}
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
-          {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
+          {tab === 'roster' && <React.Suspense fallback={null}><Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/></React.Suspense>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
             <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
@@ -1229,7 +1269,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
-            <span className="home-project-text"><strong>{project.name}</strong><small>{t("Leaf tasks: ")}{project.leaf_count ?? 0}{t(" items")}</small>
+            <span className="home-project-text"><strong>{project.name}{project.archived_at && <em className="badge-archived"> {t('Archived', '보관됨', 'アーカイブ済み')}</em>}</strong><small>{t("Leaf tasks: ")}{project.leaf_count ?? 0}{t(" items")}</small>
               <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span>{project.description && <Description preview>{project.description}</Description>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
@@ -1494,7 +1534,7 @@ function SignedIn({ user, onExpired }) {
         e.preventDefault()
         document.getElementById('workspace-content')?.focus()
       }}>{t("Skip to content")}</a>
-      <Sidebar dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
+      <Sidebar openLink={openLink} dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={() => requestLeave(logout)}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
@@ -1510,9 +1550,9 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <Assistant navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
+      {agentOpen !== null && <React.Suspense fallback={null}><Assistant navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
-        logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
+        logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></React.Suspense>}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>

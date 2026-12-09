@@ -637,3 +637,103 @@ DO $$ BEGIN
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS agent_history_request ON agent_history (user_id, request_key, role) WHERE request_key IS NOT NULL;
 ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;
+
+-- Set-based requester scope: every task created by the user plus all its descendants, found in one recursive pass.
+CREATE OR REPLACE FUNCTION taskline_own_tasks(uid bigint) RETURNS TABLE(project_id bigint, id bigint)
+LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE own(project_id,id) AS (
+        SELECT t.project_id,t.id FROM tasks t WHERE t.created_by=uid
+        UNION
+        SELECT c.project_id,c.id FROM tasks c JOIN own o ON c.parent_id=o.id AND c.project_id=o.project_id
+    ) SELECT project_id,id FROM own
+$$;
+
+-- Account-permission and membership changes, kept for review.
+CREATE TABLE IF NOT EXISTS audit_log (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    actor_id bigint REFERENCES users(id) ON DELETE SET NULL,
+    action text NOT NULL,
+    project_id bigint REFERENCES projects(id) ON DELETE SET NULL,
+    target_user_id bigint REFERENCES users(id) ON DELETE SET NULL,
+    detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log (created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS audit_log_project ON audit_log (project_id, created_at DESC);
+
+-- Sign-in and registration attempts, used to slow password guessing.
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind text NOT NULL,
+    identity text NOT NULL,
+    success boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS auth_attempts_lookup ON auth_attempts (kind, identity, created_at);
+
+-- Administrator-issued, single-use password reset links (no mail server required).
+CREATE TABLE IF NOT EXISTS password_resets (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash text NOT NULL UNIQUE,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz
+);
+
+-- Archived projects are read-only for everyone until an owner or system administrator restores them.
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    project_id bigint REFERENCES projects(id) ON DELETE CASCADE,
+    task_id bigint,
+    actor_id bigint REFERENCES users(id) ON DELETE SET NULL,
+    title text NOT NULL DEFAULT '',
+    body text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    read_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications (user_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS notifications_unread ON notifications (user_id) WHERE read_at IS NULL;
+-- One reminder per task, kind and day, so a scheduler can run repeatedly.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dedupe_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe ON notifications (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION taskline_project_role(pid bigint, uid bigint) RETURNS text
+LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN pr.archived_at IS NOT NULL AND r.role IS NOT NULL THEN 'viewer' ELSE r.role END
+    FROM projects pr CROSS JOIN LATERAL (
+        SELECT CASE
+            WHEN us.is_admin THEN 'admin'
+            WHEN pr.owner_id=uid AND (m.role IS NOT NULL OR pr.public_intake OR us.is_viewer) THEN 'admin'
+            WHEN m.role IS NOT NULL THEN CASE WHEN m.role='requester' AND us.is_viewer THEN 'viewer' ELSE m.role END
+            WHEN us.is_viewer THEN 'viewer'
+            WHEN pr.public_intake THEN 'requester'
+        END AS role
+        FROM users us LEFT JOIN project_members m ON m.project_id=pr.id AND m.user_id=uid
+        WHERE us.id=uid
+    ) r
+    WHERE pr.id=pid
+$$;
+
+-- Attachments may live in object storage (TASKLINE_ATTACHMENTS_EXTERNAL=true); legacy rows keep their bytes inline.
+ALTER TABLE task_attachments ALTER COLUMN content DROP NOT NULL;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS storage_key text;
+ALTER TABLE task_attachments ADD COLUMN IF NOT EXISTS head bytea;
+DO $$ BEGIN
+    ALTER TABLE task_attachments ADD CONSTRAINT task_attachments_body CHECK (content IS NOT NULL OR storage_key IS NOT NULL);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS task_attachments_key ON task_attachments (storage_key) WHERE storage_key IS NOT NULL;
+CREATE OR REPLACE FUNCTION taskline_queue_attachment_object() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.storage_key IS NOT NULL AND (TG_OP = 'DELETE' OR NEW.storage_key IS DISTINCT FROM OLD.storage_key) THEN
+        INSERT INTO document_object_cleanup(storage_key) VALUES(OLD.storage_key) ON CONFLICT(storage_key) DO NOTHING;
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+END $$;
+CREATE OR REPLACE TRIGGER queue_attachment_object AFTER DELETE OR UPDATE OF storage_key ON task_attachments
+    FOR EACH ROW EXECUTE FUNCTION taskline_queue_attachment_object();

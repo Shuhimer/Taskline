@@ -32,6 +32,69 @@ export function SaveForm({ children, submit, button }) {
   </form>
 }
 
+export function ProjectLifecycle({ project, path, done, goHome }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function run(action) {
+    setBusy(true)
+    setError('')
+    try { await action(); await done() } catch (failure) { setError(failure.message) } finally { setBusy(false) }
+  }
+  async function archive() {
+    if (!window.confirm(tr('Archive this project? It becomes read-only for everyone and leaves the dashboards. You can restore it later.', '이 프로젝트를 보관할까요? 모두에게 읽기 전용이 되고 대시보드에서 빠집니다. 나중에 복원할 수 있습니다.', 'このプロジェクトをアーカイブしますか？ 全員が読み取り専用になり、ダッシュボードから外れます。後で復元できます。'))) return
+    await run(() => api(path + '/archive', { method: 'PUT' }))
+  }
+  async function remove() {
+    const typed = window.prompt(tr('This permanently deletes the project and all its tasks and files. Type the project name to confirm.', '프로젝트와 모든 작업·파일이 영구 삭제됩니다. 확인하려면 프로젝트 이름을 입력하세요.', 'プロジェクトとすべてのタスク・ファイルが完全に削除されます。確認のためプロジェクト名を入力してください。'))
+    if (typed === null) return
+    await run(async () => { await api(path + '?confirm_name=' + encodeURIComponent(typed), { method: 'DELETE' }); goHome() })
+  }
+  return <div className="danger-zone">
+    <h3>{project.archived ? tr('Archived project', '보관된 프로젝트', 'アーカイブ済みプロジェクト') : tr('Archive project', '프로젝트 보관', 'プロジェクトのアーカイブ')}</h3>
+    {project.archived ? <div className="member-actions">
+      <button type="button" className="button secondary" disabled={busy} onClick={() => run(() => api(path + '/archive', { method: 'DELETE' }))}>{tr('Restore project', '프로젝트 복원', 'プロジェクトを復元')}</button>
+      <button type="button" className="button secondary" disabled={busy} onClick={remove}>{tr('Delete permanently', '영구 삭제', '完全に削除')}</button>
+    </div> : <button type="button" className="button secondary" disabled={busy} onClick={archive}>{tr('Archive project', '프로젝트 보관', 'プロジェクトのアーカイブ')}</button>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </div>
+}
+
+function AuditLog() {
+  const [rows, setRows] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => { api('/admin/audit?limit=50').then(setRows).catch(failure => setError(failure.message)) }, [])
+  const label = row => row.action.replaceAll('_', ' ') + (row.detail?.role ? ' (' + row.detail.role + ')' : '')
+  return <details className="audit-log"><summary>{tr('Permission change history', '권한 변경 기록', '権限変更の履歴')}</summary>
+    {error && <p role="alert" className="error">{error}</p>}
+    {rows && !rows.length && <p className="muted">{tr('No changes recorded yet.', '기록된 변경이 없습니다.', '記録された変更はありません。')}</p>}
+    {!!rows?.length && <table className="audit-table"><tbody>{rows.map(row => <tr key={row.id}>
+      <td>{new Date(row.created_at).toLocaleString()}</td><td>{row.actor_name || '—'}</td><td>{label(row)}</td><td>{row.target_name || row.detail?.name || ''}</td>
+    </tr>)}</tbody></table>}
+  </details>
+}
+
+function PasswordResetIssue() {
+  const [email, setEmail] = useState('')
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState('')
+  async function issue(event) {
+    event.preventDefault()
+    setError('')
+    setResult(null)
+    try { setResult(await api('/admin/password-resets', { method: 'POST', body: { email: email.trim() } })) } catch (failure) { setError(failure.message) }
+  }
+  return <section aria-label={tr('Password reset link', '비밀번호 재설정 링크', 'パスワード再設定リンク')}>
+    <h3>{tr('Password reset link', '비밀번호 재설정 링크', 'パスワード再設定リンク')}</h3>
+    <p className="muted">{tr('Create a one-hour, single-use link and send it to the account owner yourself. Using it signs the account out everywhere.', '1시간 동안 한 번만 쓸 수 있는 링크를 만들어 계정 주인에게 직접 전달하세요. 사용하면 모든 기기에서 로그아웃됩니다.', '1時間有効で一度だけ使えるリンクを作り、本人に直接渡してください。使用するとすべての端末からログアウトされます。')}</p>
+    <form className="form creation-grant" onSubmit={issue}>
+      <label>{tr('Registered account email')}<input type="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>
+      <button className="button secondary">{tr('Create link', '링크 만들기', 'リンクを作成')}</button>
+    </form>
+    {error && <p role="alert" className="error">{error}</p>}
+    {result && <p className="reset-link" role="status">{window.location.origin + result.path}</p>}
+  </section>
+}
+
 const roleLabel = role => ({ admin: tr("Project owner","프로젝트 소유자","プロジェクトオーナー"), developer: tr("Developer","개발자","開発者"), viewer: tr("Viewer","뷰어","閲覧者"), requester: tr("Requester","요청자","依頼者") })[role] || role
 
 export function CreationSettings({ close, user }) {
@@ -81,6 +144,8 @@ export function CreationSettings({ close, user }) {
         <label>{tr("Permission to grant")}<select value={role} onChange={e => setRole(e.target.value)} disabled={busy}><option value="creator">{tr("Create projects")}</option><option value="admin">{tr("System administrator")}</option><option value="viewer">{tr("Integrated viewer","통합 뷰어","統合ビューア")}</option></select></label>
         <button className="button primary" disabled={busy}>{tr("Grant permission")}</button>
       </form>
+      <PasswordResetIssue />
+      <AuditLog />
       <h3>{tr("Accounts with global permissions")} {accounts && <small>{accounts.length}{tr("","명","人")}</small>}</h3>
       {accounts ? <table className="settings-members creation-accounts">
         <thead><tr><th scope="col">{tr("Account")}</th><th scope="col">{tr("Current permissions")}</th><th scope="col">{tr("Manage")}</th></tr></thead>
@@ -194,7 +259,7 @@ function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
   </dialog>
 }
 
-export function MemberSettings({ close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh }) {
+export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -351,6 +416,7 @@ export function MemberSettings({ close, closeGuardRef, confirmDisableDocuments, 
         </div>
         <button className="button secondary" disabled={!featureDirty || saving}>{tr("Save feature settings")}</button>
       </form>
+      {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}
     </section>
     <footer className="project-settings-footer">
       {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
