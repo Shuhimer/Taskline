@@ -6,7 +6,7 @@ const states = new Map()
 const listeners = new Set()
 const polls = new Map()
 const POLL_MS = 2000
-const POLL_LIMIT = 150
+const POLL_LIMIT = 600
 const empty = { turns: [], ready: false, loadError: '', busy: false, error: '', message: '', autoApply: false }
 
 function storage() { try { return globalThis.sessionStorage } catch { return null } }

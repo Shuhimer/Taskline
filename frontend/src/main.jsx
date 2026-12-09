@@ -1191,7 +1191,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
-            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} isGuest={requesterRole} isManager={data.project.role === 'admin'}
+            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
               initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
@@ -1522,7 +1522,7 @@ function SignedIn({ user, onExpired }) {
 function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
-  const expire = useCallback(() => setUser(null), [])
+  const expire = useCallback(() => { resetAgentStore(); setUser(null) }, [])
   const load = useCallback(async () => {
     setError('')
     try {
@@ -1535,7 +1535,7 @@ function App() {
   useEffect(() => { load() }, [load])
   if (error) return <main className="startup"><p role="alert">{error}</p><button className="button primary" onClick={load}>{t("Try again")}</button></main>
   if (user === undefined) return <main className="startup"><Brand /><p role="status">{t("Loading workspace.")}</p></main>
-  return user ? <SignedIn user={user} onExpired={expire} /> : <AuthScreen onAuth={setUser} />
+  return user ? <SignedIn user={user} onExpired={expire} /> : <AuthScreen onAuth={account => { resetAgentStore(); setUser(account) }} />
 }
 
 createRoot(document.getElementById('root')).render(<App />)

@@ -154,3 +154,32 @@ class StoredChatTest(HistoryPostgresTest):
         with self.assertRaises(HTTPException) as denied:
             app.mark_agent_applied(entry, app.AgentApplied(index=0), self.users[1])
         self.assertEqual(denied.exception.status_code, 404)
+
+
+@unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
+class StoredChatLimitsTest(StoredChatTest):
+    def test_live_heartbeat_keeps_a_slow_reply_pending_and_silence_fails_it(self):
+        with app.connect() as db:
+            db.execute("INSERT INTO agent_history(user_id,role,content,request_key,status,created_at,heartbeat_at) VALUES(%s,'assistant','','slow-key-1234','pending',now()-interval '10 minutes',now()-interval '10 seconds')", (self.ids[0],))
+        self.assertEqual(app.get_agent_history(self.users[0])[0]['status'], 'pending')
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET heartbeat_at=now()-interval '3 minutes'")
+        self.assertEqual(app.get_agent_history(self.users[0])[0]['status'], 'failed')
+
+    def test_concurrent_and_rapid_requests_are_limited(self):
+        with app.connect() as db:
+            for n in range(app.AGENT_MAX_CONCURRENT):
+                db.execute("INSERT INTO agent_history(user_id,role,content,request_key,status,heartbeat_at) VALUES(%s,'assistant','',%s,'pending',now())", (self.ids[0], f'running-key-{n}'))
+        with self.assertRaises(HTTPException) as limited:
+            self.chat(self.users[0], 'one more', 'key-limited01')
+        self.assertEqual(limited.exception.status_code, 429)
+        self.assertEqual(self.chat(self.users[1], 'other user', 'key-otheruser')[0]['status'], 'done')
+
+    def test_retry_filters_stored_proposals_for_the_current_role(self):
+        result = {'message': 'x', 'proposals': [{'name': 'a', 'method': 'POST'}, {'name': 'b', 'method': 'GET'}], 'receipts': [], 'tools': [], 'question': None}
+        self.chat(self.users[1], 'Hi', 'key-rolecheck1', self.project, result)
+        with app.connect() as db:
+            db.execute("UPDATE project_members SET role='viewer' WHERE user_id=%s", (self.ids[1],))
+        again, calls = self.chat(self.users[1], 'Hi', 'key-rolecheck1', self.project, result)
+        self.assertEqual(calls, [])
+        self.assertEqual([p['name'] for p in again['proposals']], ['b'])

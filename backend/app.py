@@ -1539,7 +1539,10 @@ class AgentHistoryEntry(BaseModel):
     sources: list[EvidenceSource] = Field(default_factory=list, max_length=30)
 
 
-AGENT_PENDING_SECONDS = 300
+AGENT_PENDING_SECONDS = 120  # a pending reply is failed once its worker has not reported for this long
+AGENT_HEARTBEAT_SECONDS = 20
+AGENT_MAX_CONCURRENT = 2
+AGENT_MAX_PER_MINUTE = 10
 
 
 def agent_history_payload(row, role):
@@ -1559,7 +1562,7 @@ def get_agent_history(user: User, project_id: TaskId | None = None):
         if project_id is not None:
             role = get_project(db, project_id, user)["role"]
         rows = db.execute("""SELECT id,role,content,created_at,sources,status,payload,applied,
-              (status='pending' AND created_at < now() - make_interval(secs => %s)) AS timed_out
+              (status='pending' AND coalesce(heartbeat_at,created_at) < now() - make_interval(secs => %s)) AS timed_out
             FROM agent_history
             WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
               AND created_at >= now() - interval '30 days'
@@ -1641,8 +1644,8 @@ def agent_plain_text(result):
     return "\n".join(part for part in [result.get("message"), options, proposals and "Proposed actions: " + proposals, receipts] if part)[:30000]
 
 
-def agent_stored_result(assistant):
-    payload = agent_history_payload(assistant, None)
+def agent_stored_result(assistant, role=None):
+    payload = agent_history_payload(assistant, role)
     return {"message": assistant["content"], "status": assistant["status"], "history_id": assistant["id"],
             "sources": assistant["sources"], **payload}
 
@@ -1652,30 +1655,58 @@ async def run_stored_chat(request: Request, data: agent.Chat, user):
     key = data.request_key
     def begin():
         with connect() as db:
+            role = None
             if data.project_id is not None:
-                get_project(db, data.project_id, user)
+                role = get_project(db, data.project_id, user)["role"]
             fresh = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status)
                 VALUES(%s,%s,'user',%s,%s,'done') ON CONFLICT DO NOTHING RETURNING id""",
                 (user["id"], data.project_id, data.message[:30000], key)).fetchone()
             if fresh:
-                assistant = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status)
-                    VALUES(%s,%s,'assistant','',%s,'pending') RETURNING id""", (user["id"], data.project_id, key)).fetchone()
-                return True, assistant["id"], None
+                busy = db.execute("""SELECT count(*) FILTER (WHERE status='pending' AND role='assistant'
+                        AND coalesce(heartbeat_at,created_at) > now() - make_interval(secs => %s)) AS running,
+                    count(*) FILTER (WHERE role='user' AND request_key IS NOT NULL AND created_at > now() - interval '1 minute') AS recent
+                    FROM agent_history WHERE user_id=%s AND created_at > now() - interval '1 hour'""",
+                    (AGENT_PENDING_SECONDS, user["id"])).fetchone()
+                if busy["running"] >= AGENT_MAX_CONCURRENT or busy["recent"] > AGENT_MAX_PER_MINUTE:
+                    db.rollback()
+                    raise HTTPException(429, "Too many assistant requests. Wait for the current answers and try again.")
+                assistant = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,heartbeat_at)
+                    VALUES(%s,%s,'assistant','',%s,'pending',now()) RETURNING id""", (user["id"], data.project_id, key)).fetchone()
+                return True, assistant["id"], None, role
             row = db.execute("""SELECT id,content,sources,status,payload,applied FROM agent_history
                 WHERE user_id=%s AND request_key=%s AND role='assistant'""", (user["id"], key)).fetchone()
-            return False, row["id"] if row else None, row
-    first, entry_id, existing = await asyncio.to_thread(begin)
+            return False, row["id"] if row else None, row, role
+    first, entry_id, existing, role = await asyncio.to_thread(begin)
     if not first:
         if not existing:
             raise HTTPException(409, "This request key was already used.")
-        return agent_stored_result(existing)
+        return agent_stored_result(existing, role)
 
     def finish(status, content, payload, sources):
         with connect() as db:
             db.execute("UPDATE agent_history SET status=%s,content=%s,payload=%s::jsonb,sources=%s::jsonb WHERE id=%s",
                        (status, content, json.dumps(jsonable_encoder(payload)), json.dumps(jsonable_encoder(sources)), entry_id))
 
+    def beat():
+        with connect() as db:
+            db.execute("UPDATE agent_history SET heartbeat_at=now() WHERE id=%s AND status='pending'", (entry_id,))
+
+    async def keep_alive():
+        while True:
+            await asyncio.sleep(AGENT_HEARTBEAT_SECONDS)
+            try:
+                await asyncio.to_thread(beat)
+            except Exception:
+                logging.getLogger(__name__).exception("Assistant heartbeat failed")
+
     async def work():
+        heartbeat = asyncio.ensure_future(keep_alive())
+        try:
+            return await work_inner()
+        finally:
+            heartbeat.cancel()
+
+    async def work_inner():
         try:
             result = await agent.run_chat(request, data, user)
         except HTTPException as failure:

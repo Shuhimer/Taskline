@@ -18,6 +18,11 @@ RETAINED_VERSIONS = 3
 log = logging.getLogger(__name__)
 
 
+# get_project marks a requester's transaction; this limits their view of task links to their own tasks.
+TASK_SCOPE = (" AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR taskline_requester_can_see("
+              "{p},{t},nullif(current_setting('taskline.actor',true),'')::bigint))")
+
+
 def require_document_access(db, project_id, user, write=False):
     try:
         from .app import get_project
@@ -106,8 +111,9 @@ def document_info(db, project_id, document_id, *, role, user_id, include_version
         include_versions = False
         row.pop('shared_version_id', None)
     # Storage keys are never exposed to clients.
+    # A requester only learns about links to tasks they may see.
     row['task_ids'] = [x['task_id'] for x in db.execute(
-        'SELECT task_id FROM document_task_links WHERE project_id=%s AND document_id=%s ORDER BY task_id', (project_id, document_id))]
+        'SELECT task_id FROM document_task_links l WHERE project_id=%s AND document_id=%s' + TASK_SCOPE.format(p='l.project_id', t='l.task_id') + ' ORDER BY task_id', (project_id, document_id))]
     versions = db.execute('''SELECT v.id,v.revision,v.filename,v.content_type,v.size_bytes,v.sha256,v.created_by,v.created_at,
         coalesce(j.status,'pending') AS processing_status,j.error AS processing_error FROM document_versions v
         LEFT JOIN document_jobs j ON j.version_id=v.id WHERE v.document_id=%s
@@ -357,7 +363,7 @@ def install_documents(app, connect, User):
             project = document_access_module().read_project(db,project_id,user)
             visible = document_access_module().visible_sql(project['role'], 'd')
             rows = db.execute("""SELECT d.*, ARRAY(SELECT l.task_id FROM document_task_links l
-                    WHERE l.project_id=d.project_id AND l.document_id=d.id ORDER BY l.task_id) AS task_ids,
+                    WHERE l.project_id=d.project_id AND l.document_id=d.id""" + TASK_SCOPE.format(p='l.project_id', t='l.task_id') + """ ORDER BY l.task_id) AS task_ids,
                     to_jsonb(v) - 'storage_key' - 'document_id' - 'recommend_after' ||
                         jsonb_build_object('processing_status',coalesce(j.status,'pending'),'processing_error',j.error)
                         AS current_version,

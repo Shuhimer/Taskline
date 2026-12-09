@@ -130,6 +130,20 @@ class RoleModelTest(unittest.TestCase):
             self.assertEqual(self.client.patch(f'{self.base}/tasks/{self.top}', json={'action': 'claim'}).status_code, 403)
             self.assertEqual(self.client.post(f'{self.base}/tasks/{self.top}/comments', json={'body': 'x'}).status_code, 403)
 
+    def test_requester_only_sees_links_to_their_own_tasks(self):
+        with app.connect() as db:
+            doc = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'D',%s,'everyone') RETURNING id", (self.project, self.users['owner'])).fetchone()['id']
+            db.execute("INSERT INTO document_task_links(project_id,document_id,task_id,created_by) VALUES(%s,%s,%s,%s),(%s,%s,%s,%s)", (self.project, doc, self.mine, self.users['owner'], self.project, doc, self.theirs, self.users['owner']))
+            version = db.execute("INSERT INTO document_versions(document_id,revision,storage_key,filename,content_type,size_bytes,sha256,created_by) VALUES(%s,1,'k','a.txt','text/plain',1,'h',%s) RETURNING id", (doc, self.users['owner'])).fetchone()['id']
+            db.execute('UPDATE project_documents SET current_version_id=%s WHERE id=%s', (version, doc))
+            db.execute('UPDATE projects SET documents_enabled=true WHERE id=%s', (self.project,))
+        from backend import documents
+        self.as_user('req')
+        with app.connect() as db:
+            project = app.get_project(db, self.project, self.actor)
+            info = documents.document_info(db, self.project, doc, role=project['role'], user_id=self.actor['id'])
+        self.assertEqual(info['task_ids'], [self.mine])
+
     def test_developer_and_owner_write(self):
         self.as_user('dev')
         self.assertEqual(self.client.patch(f'{self.base}/tasks/{self.top}', json={'action': 'claim'}).status_code, 200)

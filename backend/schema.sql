@@ -636,3 +636,4 @@ DO $$ BEGIN
     END IF;
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS agent_history_request ON agent_history (user_id, request_key, role) WHERE request_key IS NOT NULL;
+ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS heartbeat_at timestamptz;
