@@ -117,7 +117,7 @@ export function TaskControls({task,path,data,refresh,close}) {
   const [error,setError]=useState('')
   const [confirm,setConfirm]=useState(false)
   const base=path+'/tasks/'+task.id
-  const editor=data.project.role!=='guest'
+  const editor=data.project.role!=='requester'
   const admin=data.project.role==='admin'
   async function change(url,method,body) {
     await api(url,{method,body})

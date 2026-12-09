@@ -170,11 +170,15 @@ Enter a registered account's email and role at the top. Change a member's role o
 
 | Role | Capabilities |
 | --- | --- |
-| Global administrator | Grant or revoke project creation and global administrator permissions under **Global permissions** on Home. Multiple global administrators are allowed, but the last one must remain. Manage settings and members of all projects. |
-| Project creator | Create a project on Home and become its owner and administrator. Separate membership is required for other private projects. |
-| Project administrator | Change visibility and assign registered accounts as developers or administrators by email in **Project settings**. Reassigning updates the role. |
-| Project developer | Create tasks, edit schedules, claim, release, complete, reject, and return work to the queue in assigned projects. |
-| Signed-in user | In an **Public intake** project, view work, create top-level To do tasks, comment, and attach files. An **Approved members only** project appears on Home only after an administrator assigns the account. |
+| Global administrator (통합 관리자) | Manage settings and members of every project, and grant or revoke project creation, integrated viewer, and global administrator permissions under **Global permissions** on Home. The last global administrator must remain. |
+| Integrated viewer (통합 뷰어) | Read every project, including private ones, without being added as a member. Cannot create or change anything. Granted by a global administrator. |
+| Project creator (프로젝트 생성자) | Create a project on Home and become its owner. Separate membership is required for other private projects. |
+| Project owner (소유자) | Manage the project's settings, members, tags, and document audiences, and change roles. The owner level is stored as the `admin` role in the API. |
+| Developer (개발자) | Create tasks, edit schedules, claim, release, complete, reject, and return work to the queue; upload documents. |
+| Viewer (뷰어) | Read all tasks, documents, and the project overview. Cannot create, edit, comment, or attach. |
+| Requester (요청자) | Create tasks and comment on or attach files to them, and see only the tasks they created and the subtasks under them. Cannot see members, other people's tasks, or internal documents. |
+
+A project's **Public intake** setting lets any signed-in user act as a requester without being added. An integrated viewer with a requester membership is treated as a viewer. Tasks that have no recorded creator are visible to developers and owners only.
 
 New projects default to **Approved members only**. Open intake also exposes existing work and attachments to signed-in users. Before removing a member, complete or release their in-progress work. The owner retains administrator permissions in the project.
 
@@ -212,9 +216,9 @@ Upload a file with an optional title, then select it to download versions, uploa
 
 New documents default to **Project members** (developers and administrators). Choose **Project administrators** to restrict access further. After upload, an author who is a project member can narrow the audience. Only a project administrator can widen it, including when an administrator previously restricted it. Only administrators can select **Everyone with project access** at upload or later, or upload a new version while that level is active. Confirming this audience makes the current version visible to everyone who can enter the project, including guests on public-intake projects. Guests see each replacement immediately. Private projects still require project access, and archiving hides the document.
 
-The earlier per-version guest-sharing control remains available for a Developer-level document. It shares only the selected current file version; replacing or archiving the document hides that share. It does not change the document's access level or give guests member access.
+The earlier per-version requester-sharing control remains available for a Developer-level document. It shares only the selected current file version; replacing or archiving the document hides that share. It does not change the document's access level or give requesters member access.
 
-Guests can search permitted current passages, including passages of a pinned Developer share; the AI-generated project overview remains for project members only. When project documents are enabled and the server operator has configured a model and enabled document model access, the worker automatically recommends a scope for indexed current versions, including existing documents. Review it before changing the level: a recommendation never grants access. The document author must still be a project member; an effective administrator may also change it.
+Requesters can search permitted current passages, including passages of a pinned Developer share; the AI-generated project overview remains for project members only. When project documents are enabled and the server operator has configured a model and enabled document model access, the worker automatically recommends a scope for indexed current versions, including existing documents. Review it before changing the level: a recommendation never grants access. The document author must still be a project member; an effective administrator may also change it.
 
 Taskline retains the latest three versions of each document, including the current version. Uploading a new version removes the oldest version beyond that limit. Removed versions and passages cannot be opened or downloaded; links and citations to them become unavailable.
 

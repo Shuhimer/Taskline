@@ -99,7 +99,7 @@ def router_for(main):
 
     def authorize(db, project_id, user, manager=False):
         project = main.get_project(db, project_id, user, lock=manager)
-        if not project.get('documents_enabled') or project['role'] == 'guest':
+        if not project.get('documents_enabled') or project['role'] == 'requester':
             raise HTTPException(404, 'Documents are unavailable.')
         if manager and project['role'] != 'admin':
             raise HTTPException(403, 'Project administrator access is required.')

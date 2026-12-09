@@ -301,6 +301,26 @@ class DocumentTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) AS n FROM document_versions WHERE document_id=%s',(docid,)).fetchone()['n'],3)
             self.assertEqual(db.execute('SELECT count(*) AS n FROM document_passages WHERE version_id=ANY(%s)',(version_ids[1:4],)).fetchone()['n'],0)
 
+    def test_everyone_is_administrator_only_and_authors_only_narrow(self):
+        def create(level,key,client_actor=None):
+            return self.client.post(self.base,data={'request_key':key,'title':level,'access_level':level},
+                                    files={'file':('spec.txt',level.encode(),'text/plain')})
+        self.assertEqual(create('everyone','dev-everyone').status_code,403)
+        mine=create('developer','dev-doc').json()
+        self.assertEqual(self.client.patch(f"{self.base}/{mine['id']}",json={'access_level':'everyone'}).status_code,403)
+        self.assertEqual(self.client.patch(f"{self.base}/{mine['id']}",json={'access_level':'admin'}).status_code,200)
+        self.assertEqual(self.client.patch(f"{self.base}/{mine['id']}",json={'access_level':'developer'}).status_code,403)
+        self.actor={'id':self.uid,'is_admin':False}
+        public=create('everyone','owner-everyone')
+        self.assertEqual(public.status_code,201,public.text)
+        public=public.json()
+        self.actor={'id':self.dev,'is_admin':False}
+        denied=self.client.post(f"{self.base}/{public['id']}/versions",data={'request_key':'dev-replace','expected_current_version':str(public['current_version_id'])},
+                                files={'file':('spec.txt',b'swap','text/plain')})
+        self.assertEqual(denied.status_code,403)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM document_versions WHERE document_id=%s',(public['id'],)).fetchone()['n'],1)
+
     def test_document_audience_filters_reads_writes_and_replay(self):
         def create(level,key):
             data={'request_key':key,'title':level,'access_level':level}

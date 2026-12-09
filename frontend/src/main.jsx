@@ -349,7 +349,7 @@ function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, openTask,
                 canDrag={busyId === null && canDropTask(task, user, 'rejected')}
                 dragging={dragging === task.id} startDrag={startDrag} endDrag={endDrag} />)}
               {!cards.length && <div className="column-empty">{search.trim() || mine ? t("No tasks match your search.") : id === 'todo' ? t("No tasks waiting.") : t("No tasks in progress.")}</div>}
-              {id === 'todo' && !search.trim() && !mine && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />{t("Add task")}</button>}
+              {id === 'todo' && !search.trim() && !mine && !user.viewer && <button className="column-add" onClick={() => newTask(null)}><Plus size={16} />{t("Add task")}</button>}
             </div>
           </section>
         })}
@@ -617,7 +617,7 @@ function TaskList({ onScreenDetails, tasks, tags, selectedTags, setTagIds, clear
     </div> : byId.size ? <Empty icon={ClipboardList} title={t("No tasks match the filters.")} text={t("Try another search or status.")}
       action={<button className="button secondary" onClick={() => { setSearch(''); setFilter(''); setLeafOnly(false); clearTags() }}>{t("Clear filters")}</button>} /> :
       <Empty icon={ClipboardList} title={t("No tasks yet.")} text={t("Add your first task to see its status and assignee here.")}
-        action={<button className="button primary" onClick={() => newTask(null)}><Plus size={16} />{t("Add first task")}</button>} />}
+        action={user.viewer ? null : <button className="button primary" onClick={() => newTask(null)}><Plus size={16} />{t("Add first task")}</button>} />}
   </>
 }
 
@@ -953,7 +953,7 @@ function TransferDialog({ projects, sourceId, taskIds, tasksById, close, complet
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const choices = (projects || []).filter(p => p.id !== sourceId && p.role && p.role !== 'guest')
+  const choices = (projects || []).filter(p => p.id !== sourceId && p.role && p.role !== 'requester')
   const target = choices.find(p => String(p.id) === destination)
   async function submit(event) {
     event.preventDefault()
@@ -1093,9 +1093,11 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
     } catch(e) {setNotice({message:e.message,error:true})}
   }
   useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
-  const guest = data?.project.role === 'guest'
+  const requesterRole = data?.project.role === 'requester'
+  const guest = requesterRole || data?.project.role === 'viewer'
   const locationParams = new URLSearchParams(location.search)
-  const actor = { ...user, guest }
+  const viewerRole = data?.project.role === 'viewer'
+  const actor = { ...user, guest, viewer: viewerRole }
   const closedFilter = <IncludeClosed checked={includeClosed} change={setIncludeClosed} />
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const view = deadline ? dashboardView : tab
@@ -1158,8 +1160,8 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         <div className="project-actions">
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
           {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>{t("Project settings")}</button>}
-          <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>
-          <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>
+          {!viewerRole && <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>}
+          {!viewerRole && <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>}
         </div>
       </header>
       <div className="workspace project-workspace">
@@ -1188,7 +1190,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
-            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} isGuest={guest} isManager={data.project.role === 'admin'}
+            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} isGuest={requesterRole} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
               initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}

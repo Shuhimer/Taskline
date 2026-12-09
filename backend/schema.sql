@@ -565,3 +565,62 @@ BEGIN
           AND NOT EXISTS (SELECT 1 FROM document_upload_intents i WHERE i.project_id=p.id);
     END IF;
 END $$;
+
+-- Role model: integrated viewers, project viewers and requesters.
+-- Owner-level access keeps the stored value 'admin' and is presented as "owner".
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_viewer boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+    ALTER TABLE project_members DROP CONSTRAINT IF EXISTS project_members_role_check;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='project_members'::regclass AND conname='project_members_role_v2') THEN
+        ALTER TABLE project_members ADD CONSTRAINT project_members_role_v2
+            CHECK (role IN ('admin','developer','viewer','requester'));
+    END IF;
+END $$;
+
+-- Requesters see only the tasks they created (and everything beneath them).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS created_by bigint REFERENCES users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tasks_created_by ON tasks(project_id,created_by);
+CREATE OR REPLACE FUNCTION taskline_default_task_creator() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.created_by IS NULL THEN
+        NEW.created_by := nullif(current_setting('taskline.actor',true),'')::bigint;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER default_task_creator BEFORE INSERT ON tasks
+    FOR EACH ROW EXECUTE FUNCTION taskline_default_task_creator();
+DO $$
+BEGIN
+    INSERT INTO taskline_schema_migrations(name) VALUES('tasks_created_by_backfill_v1') ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+        UPDATE tasks t SET created_by=h.actor_id
+        FROM (SELECT DISTINCT ON (task_id) task_id,actor_id FROM task_history
+              WHERE action='create' AND actor_id IS NOT NULL ORDER BY task_id,id) h
+        WHERE h.task_id=t.id AND t.created_by IS NULL;
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION taskline_requester_can_see(pid bigint, tid bigint, uid bigint) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE chain(id,parent_id,created_by) AS (
+        SELECT id,parent_id,created_by FROM tasks WHERE project_id=pid AND id=tid
+        UNION ALL
+        SELECT t.id,t.parent_id,t.created_by FROM tasks t JOIN chain c ON t.id=c.parent_id AND t.project_id=pid
+    ) SELECT coalesce(bool_or(created_by=uid),false) FROM chain
+$$;
+
+-- The single source of truth for a user's role in a project; NULL means no access.
+CREATE OR REPLACE FUNCTION taskline_project_role(pid bigint, uid bigint) RETURNS text
+LANGUAGE sql STABLE AS $$
+    SELECT CASE
+        WHEN us.is_admin THEN 'admin'
+        -- An owner removed from the member list keeps no access unless the project is otherwise open to them.
+        WHEN pr.owner_id=uid AND (m.role IS NOT NULL OR pr.public_intake OR us.is_viewer) THEN 'admin'
+        WHEN m.role IS NOT NULL THEN CASE WHEN m.role='requester' AND us.is_viewer THEN 'viewer' ELSE m.role END
+        WHEN us.is_viewer THEN 'viewer'
+        WHEN pr.public_intake THEN 'requester'
+    END
+    FROM projects pr JOIN users us ON us.id=uid
+    LEFT JOIN project_members m ON m.project_id=pr.id AND m.user_id=uid
+    WHERE pr.id=pid
+$$;

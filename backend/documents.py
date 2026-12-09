@@ -18,7 +18,7 @@ RETAINED_VERSIONS = 3
 log = logging.getLogger(__name__)
 
 
-def require_document_access(db, project_id, user):
+def require_document_access(db, project_id, user, write=False):
     try:
         from .app import get_project
     except ImportError:
@@ -26,6 +26,8 @@ def require_document_access(db, project_id, user):
     project = get_project(db, project_id, user, lock=True)
     if not project.get('documents_enabled'):
         raise HTTPException(404, 'Documents are not available in this project.')
+    if write and project['role'] not in ('admin', 'developer'):
+        raise HTTPException(403, 'Project developer access is required.')
     return project
 
 
@@ -36,7 +38,7 @@ def require_document_mutation_access(db, project_id, user):
     actor = db.execute('SELECT id,is_admin FROM users WHERE id=%s FOR SHARE', (user['id'],)).fetchone()
     if not actor:
         raise HTTPException(404, 'Documents are not available in this project.')
-    return require_document_access(db, project_id, actor)
+    return require_document_access(db, project_id, actor, write=True)
 
 
 def document_access_module():
@@ -100,7 +102,7 @@ def document_info(db, project_id, document_id, *, role, user_id, include_version
     row = document_row(db, project_id, document_id, role=role)
     if role != 'admin' and row['created_by'] != user_id:
         row.pop('recommended_access_level', None)
-    if role == 'guest':
+    if role == 'requester':
         include_versions = False
         row.pop('shared_version_id', None)
     # Storage keys are never exposed to clients.
@@ -366,7 +368,7 @@ def install_documents(app, connect, User):
                     SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
                 ORDER BY d.updated_at DESC,d.id DESC LIMIT %s OFFSET %s""",
                 (project_id, task_id, task_id, limit + 1, offset)).fetchall()
-            if project['role'] == 'guest':
+            if project['role'] == 'requester':
                 for row in rows:
                     row.pop('shared_version_id', None)
             if project['role'] != 'admin':
@@ -419,7 +421,7 @@ def install_documents(app, connect, User):
     @app.delete('/api/projects/{project_id}/documents/{document_id}', status_code=204)
     def archive_document(project_id: int, document_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'],lock=True)
             if project['role'] != 'admin':
                 raise HTTPException(403, 'Project administrator access is required.')
@@ -430,7 +432,7 @@ def install_documents(app, connect, User):
         with connect() as db:
             project = document_access_module().read_project(db,project_id,user)
             doc = document_row(db,project_id,document_id,role=project['role'])
-            if project['role'] == 'guest' and doc['current_version_id'] != version_id:
+            if project['role'] == 'requester' and doc['current_version_id'] != version_id:
                 raise HTTPException(404, 'Document version not found.')
             version = db.execute('SELECT filename,storage_key FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone()
             if not version:
@@ -440,7 +442,7 @@ def install_documents(app, connect, User):
         with connect() as db:
             project = document_access_module().read_project(db,project_id,user)
             doc = document_row(db,project_id,document_id,role=project['role'])
-            if project['role'] == 'guest' and doc['current_version_id'] != version_id:
+            if project['role'] == 'requester' and doc['current_version_id'] != version_id:
                 raise HTTPException(404, 'Document version not found.')
             if not db.execute('SELECT 1 FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone():
                 raise HTTPException(404, 'Document version not found.')
@@ -449,7 +451,7 @@ def install_documents(app, connect, User):
     @app.put('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
     def link_document_task(project_id: int, document_id: int, task_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'])
             if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
                 raise HTTPException(404, 'Task not found.')
@@ -459,7 +461,7 @@ def install_documents(app, connect, User):
     @app.delete('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
     def unlink_document_task(project_id: int, document_id: int, task_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'])
             if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
                 raise HTTPException(404, 'Task not found.')
