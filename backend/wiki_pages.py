@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 def can_read_revision(role, visibility):
     return (role == 'admin' or visibility == 'everyone' or
-            (role == 'developer' and visibility == 'members'))
+            (role in ('developer', 'viewer') and visibility == 'members'))
 
 
 def can_read_page(role, row, user_id):
@@ -55,8 +55,10 @@ def router_for(main):
         project = main.get_project(db, project_id, actor, lock=write)
         if not (project['documents_enabled'] or project['shared_documents_available']):
             raise HTTPException(404, 'Wiki is unavailable.')
-        if write and project['role'] == 'guest':
+        if write and project['role'] not in ('admin', 'developer'):
             raise HTTPException(403, 'Project member access is required.')
+        if project['role'] == 'viewer':
+            project['role'] = 'developer'  # Read-only: wiki writes above require editor roles.
         project['_actor_name'] = actor['name']
         return project
 

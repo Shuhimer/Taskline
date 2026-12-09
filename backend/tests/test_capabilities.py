@@ -34,8 +34,8 @@ class CapabilityTests(unittest.TestCase):
         self.assertFalse(result['task']['actions']['delete'])
         self.assertFalse(result['task']['actions']['reassign'])
 
-    def test_guest_parent_and_other_assignee_cannot_change_status(self):
-        with patch.object(module, "get_project", return_value=self.project("guest")), \
+    def test_requester_parent_and_other_assignee_cannot_change_status(self):
+        with patch.object(module, "get_project", return_value=self.project("requester")), \
              patch.object(module, "get_task", return_value={"status": "todo", "assignee_id": None}), \
              patch.object(module, "has_children", return_value=True), \
              patch.object(module, "lookup_task_rows", return_value=[{"status": "done", "assignee_id": None}]):
@@ -74,9 +74,9 @@ class CapabilityTests(unittest.TestCase):
             result = self.client.get('/api/projects/1/capabilities?roster_target_id=7').json()
             self.assertTrue(result['project']['edit_own_roster'])
             self.assertTrue(result['roster_target']['edit_schedule'])
-        with patch.object(module, 'get_project', return_value=self.project('guest')):
+        with patch.object(module, 'get_project', return_value=self.project('requester')):
             result = self.client.get('/api/projects/1/capabilities?roster_target_id=7').json()
-            self.assertTrue(result['project']['view_roster'])
+            self.assertFalse(result['project']['view_roster'])
             self.assertFalse(result['project']['edit_own_roster'])
             self.assertFalse(result['roster_target']['edit_schedule'])
         with patch.object(module, 'get_project', return_value=self.project('developer')):
@@ -97,13 +97,13 @@ class CapabilityTests(unittest.TestCase):
     def test_destination_flags_respect_source_and_destination_roles(self):
         self.db.execute.return_value.fetchall.return_value = [
             {'id': 2, 'name': 'Member', 'role': 'developer'},
-            {'id': 3, 'name': 'Public', 'role': 'guest'},
+            {'id': 3, 'name': 'Public', 'role': 'requester'},
         ]
         with patch.object(module, 'get_project', return_value=self.project('developer')):
             result = self.client.get('/api/projects/1/transfer-destinations').json()
         self.assertTrue(result['destinations'][0]['can_transfer'])
         self.assertFalse(result['destinations'][1]['can_transfer'])
-        with patch.object(module, 'get_project', return_value=self.project('guest')):
+        with patch.object(module, 'get_project', return_value=self.project('requester')):
             result = self.client.get('/api/projects/1/transfer-destinations').json()
         self.assertFalse(result['source_editable'])
         self.assertFalse(result['destinations'][0]['can_transfer'])

@@ -32,6 +32,8 @@ export function SaveForm({ children, submit, button }) {
   </form>
 }
 
+const roleLabel = role => ({ admin: tr("Project owner","프로젝트 소유자","プロジェクトオーナー"), developer: tr("Developer","개발자","開発者"), viewer: tr("Viewer","뷰어","閲覧者"), requester: tr("Requester","요청자","依頼者") })[role] || role
+
 export function CreationSettings({ close, user }) {
   const endpoint = '/admin/project-creation'
   const [accounts, setAccounts] = useState(null)
@@ -50,11 +52,12 @@ export function CreationSettings({ close, user }) {
   async function changePermission(target, allowed, permission) {
     if (busy) return
     const admin = permission === 'admin'
+    const viewer = permission === 'viewer'
     if (admin && !window.confirm(tr(`${allowed ? "Grant" : "Revoke"} system administrator permission for ${target}?`, `${target} 계정의 전체 관리자 권한을 ${allowed ? "부여" : "해제"}할까요?`, `${target}のシステム管理者権限を${allowed ? "付与" : "解除"}しますか？`))) return
     setBusy(true)
     setNotice(null)
     try {
-      const account = await api(admin ? '/admin/administrators' : endpoint, { method: 'PUT', body: { email: target, allowed } })
+      const account = await api(admin ? '/admin/administrators' : viewer ? '/admin/viewers' : endpoint, { method: 'PUT', body: { email: target, allowed } })
       if (admin && !allowed && account.id === user.id) { window.location.reload(); return }
       setAccounts(await api(endpoint))
       if (allowed) setEmail('')
@@ -75,7 +78,7 @@ export function CreationSettings({ close, user }) {
         changePermission(email.trim(), true, role)
       }}>
         <label>{tr("Registered account email")}<input type="email" required value={email} disabled={busy} onChange={e => setEmail(e.target.value)} /></label>
-        <label>{tr("Permission to grant")}<select value={role} onChange={e => setRole(e.target.value)} disabled={busy}><option value="creator">{tr("Create projects")}</option><option value="admin">{tr("System administrator")}</option></select></label>
+        <label>{tr("Permission to grant")}<select value={role} onChange={e => setRole(e.target.value)} disabled={busy}><option value="creator">{tr("Create projects")}</option><option value="admin">{tr("System administrator")}</option><option value="viewer">{tr("Integrated viewer","통합 뷰어","統合ビューア")}</option></select></label>
         <button className="button primary" disabled={busy}>{tr("Grant permission")}</button>
       </form>
       <h3>{tr("Accounts with global permissions")} {accounts && <small>{accounts.length}{tr("","명","人")}</small>}</h3>
@@ -83,9 +86,9 @@ export function CreationSettings({ close, user }) {
         <thead><tr><th scope="col">{tr("Account")}</th><th scope="col">{tr("Current permissions")}</th><th scope="col">{tr("Manage")}</th></tr></thead>
         <tbody>{accounts.map(person => <tr key={person.email}>
           <th scope="row">{person.name}<small>{person.email}</small></th>
-          <td><span className="member-role">{person.is_admin ? tr("System administrator") : tr("Create projects")}</span></td>
+          <td><span className="member-role">{[person.is_admin && tr("System administrator"), person.can_create && tr("Create projects"), person.is_viewer && tr("Integrated viewer","통합 뷰어","統合ビューア")].filter(Boolean).join(' · ')}</span></td>
           <td>{person.is_admin && adminCount === 1 ? <small className="muted">{tr("Last system administrator")}</small> :
-            <button className="button secondary" disabled={busy} aria-label={person.name+(person.is_admin ? tr(" Revoke system administrator") : tr(" Revoke project creation permission"))} onClick={() => changePermission(person.email, false, person.is_admin ? 'admin' : 'creator')}>{tr("Revoke permission")}</button>}</td>
+            <button className="button secondary" disabled={busy} aria-label={person.name+(person.is_admin ? tr(" Revoke system administrator") : tr(" Revoke project creation permission"))} onClick={() => changePermission(person.email, false, person.is_admin ? 'admin' : person.is_viewer && !person.can_create ? 'viewer' : 'creator')}>{tr("Revoke permission")}</button>}</td>
         </tr>)}</tbody>
       </table> : !notice && <p role="status">{tr("Loading accounts.")}</p>}
     </section>
@@ -165,7 +168,7 @@ function DirectoryPicker({ path, refresh }) {
     {!loading && !error && !people.length && !cursor && <p className="muted">{tr('No directory results.', '검색 결과가 없습니다.', '検索結果がありません。')}</p>}
     {!!people.length && <form className="form directory-results" onSubmit={add}>
       <fieldset><legend>{tr('Select a person', '사용자 선택', 'ユーザーを選択')}</legend>{people.map(person => <label key={person.key}><input type="radio" name="directory-person" value={person.key} checked={selected === person.key} onChange={() => setSelected(person.key)} /> {person.name} {person.email && <span className="muted">({person.email})</span>}</label>)}</fieldset>
-      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr('Developer')}</option><option value="admin">{tr('Project administrator')}</option></select></label>
+      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
       <button className="button secondary" disabled={!selected || saving}>{tr('Add member')}</button>
     </form>}
     {cursor && <button type="button" className="button secondary" disabled={loading} onClick={() => load(cursor, filters)}>{tr('Load more', '더 보기', 'さらに表示')}</button>}
@@ -313,16 +316,17 @@ export function MemberSettings({ close, closeGuardRef, confirmDisableDocuments, 
     {directoryOpen && <DirectoryPicker path={path} refresh={refresh} />}
     <div className="member-invite"><SaveForm button={tr("Add member")} submit={v => request('/members', 'POST', v)}>
       <label>{tr("Registered account email")}<input type="email" name="email" required /></label>
-      <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer")}</option><option value="admin">{tr("Project administrator")}</option></select></label>
+      <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
     </SaveForm></div>
     <h3>{tr("Project members")} <small>{members.length}{tr("","명","人")}</small></h3>
     <table className="settings-members">
       <thead><tr><th scope="col">{tr("Name")}</th><th scope="col">{tr("Current permissions")}</th><th scope="col">{tr("Manage")}</th></tr></thead>
       <tbody>{members.map(m => <tr key={m.id}>
         <th scope="row">{m.name}{m.id === user.id && <small>{tr(" (me)"," (나)","（自分）")}</small>}</th>
-        <td><span className="member-role">{m.id === project.owner_id ? tr("Owner","소유자","オーナー") : m.role === 'admin' ? tr("Administrator") : tr("Developer")}</span></td>
+        <td><span className="member-role">{m.id === project.owner_id ? tr("Owner","소유자","オーナー") : roleLabel(m.role)}</span></td>
         <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
-          <SaveForm button={m.role==='admin'?tr("Change to developer"):tr("Change to administrator")} submit={()=>request('/members/'+m.id+'/role','PUT',{role:m.role==='admin'?'developer':'admin'})}/>
+          <SaveForm button={tr("Change role","역할 변경","役割を変更")} submit={v=>request('/members/'+m.id+'/role','PUT',{role:v.role})}>
+            <select name="role" aria-label={m.name+tr(" role"," 역할"," の役割")} defaultValue={m.role}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></SaveForm>
           {(user.is_admin || user.id===project.owner_id) && <SaveForm button={tr("Transfer ownership")} submit={async()=>{
             if (!window.confirm(m.name+tr(": transfer project ownership to this member?"))) return false
             await request('/owner','PUT',{user_id:m.id})

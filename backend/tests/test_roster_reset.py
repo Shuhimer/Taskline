@@ -63,7 +63,9 @@ class RosterResetTest(unittest.TestCase):
 
     def test_same_permissions_and_membership_as_toggle(self):
         self.assertEqual(self.reset(member=8), 403)
-        self.project['role'] = 'guest'
+        self.project['role'] = 'requester'
+        self.assertEqual(self.reset(), 404)
+        self.project['role'] = 'viewer'
         self.assertEqual(self.reset(), 403)
         self.project['role'] = 'admin'
         self.db.managed = None

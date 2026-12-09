@@ -80,7 +80,7 @@ def source_key(db, image, role):
     row=db.execute('''SELECT v.storage_key,d.current_version_id FROM project_documents d JOIN document_versions v ON v.document_id=d.id
         WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s AND (''' + condition + ')',
         (image['project_id'],image['source_document_id'],image['source_version_id'])).fetchone()
-    if not row or (role=='guest' and row['current_version_id'] != image['source_version_id']):
+    if not row or (role=='requester' and row['current_version_id'] != image['source_version_id']):
         raise HTTPException(404,'Wiki image not found.')
     return row['storage_key']
 
@@ -162,18 +162,18 @@ def router_for(main):
     def upload_wiki_image(project_id: main.TaskId, file: UploadFile=File(), user: dict=User):
         access,storage,docs,_=_modules()
         with main.connect() as db:
-            docs.require_document_access(db,project_id,live_actor(db,user))
+            docs.require_document_access(db,project_id,live_actor(db,user),write=True)
         data=file.file.read(MAX_BYTES+1)
         media_type=validate_image(data)
         token=secrets.token_urlsafe(24); key='wiki-images/'+secrets.token_urlsafe(32)
         with main.connect() as db:
-            docs.require_document_access(db,project_id,live_actor(db,user))
+            docs.require_document_access(db,project_id,live_actor(db,user),write=True)
             db.execute('''INSERT INTO wiki_image_intents(id,project_id,created_by,storage_key,state,lease_until)
                 VALUES(%s,%s,%s,%s,'pending',now()+interval '10 minutes')''',(token,project_id,user['id'],key))
         try:
             storage.put(key,data)
             with main.connect() as db:
-                docs.require_document_access(db,project_id,live_actor(db,user))
+                docs.require_document_access(db,project_id,live_actor(db,user),write=True)
                 intent=db.execute('SELECT * FROM wiki_image_intents WHERE id=%s FOR UPDATE',(token,)).fetchone()
                 if not intent or intent['state']!='pending':
                     raise HTTPException(409,'The wiki image upload was superseded.')
@@ -200,7 +200,7 @@ def router_for(main):
     def link_document_image(project_id: main.TaskId, data: DocumentImage, user: dict=User):
         access,storage,docs,_=_modules()
         with main.connect() as db:
-            project=docs.require_document_access(db,project_id,live_actor(db,user))
+            project=docs.require_document_access(db,project_id,live_actor(db,user),write=True)
             condition=access.visible_sql(project['role'],'d')
             version=db.execute('''SELECT v.storage_key,v.sha256 FROM project_documents d JOIN document_versions v ON v.document_id=d.id
                 WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s AND ('''+condition+')',
@@ -211,7 +211,7 @@ def router_for(main):
         if hashlib.sha256(raw).hexdigest()!=version['sha256']:
             raise HTTPException(422,'Document image integrity check failed.')
         with main.connect() as db:
-            project=docs.require_document_access(db,project_id,live_actor(db,user))
+            project=docs.require_document_access(db,project_id,live_actor(db,user),write=True)
             condition=access.visible_sql(project['role'],'d')
             if not db.execute('''SELECT 1 FROM project_documents d JOIN document_versions v ON v.document_id=d.id
                 WHERE d.project_id=%s AND d.id=%s AND d.archived_at IS NULL AND v.id=%s AND ('''+condition+')',

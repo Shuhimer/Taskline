@@ -52,7 +52,7 @@ def valid_sources(db, user_id, project_id, sources):
             if source.project_id != project_id:
                 return None
             if isinstance(source, WikiPageSource):
-                allowed = {'admin': ('everyone', 'members', 'admin'), 'developer': ('everyone', 'members'), 'guest': ('everyone',)}.get(role, ())
+                allowed = {'admin': ('everyone', 'members', 'admin'), 'developer': ('everyone', 'members'), 'viewer': ('everyone', 'members'), 'requester': ('everyone',)}.get(role, ())
                 row = db.execute('''SELECT published_title,published_visibility FROM wiki_pages
                     WHERE project_id=%s AND id=%s AND published_revision=%s
                       AND published_revision>0 AND archived_at IS NULL''',
@@ -62,7 +62,7 @@ def valid_sources(db, user_id, project_id, sources):
                 verified.append({**source.model_dump(), 'title': row['published_title']})
                 continue
             if isinstance(source, WikiSource):
-                if role == 'guest':
+                if role == 'requester':
                     return None
                 row = db.execute('''SELECT w.published_title,w.published_citations,w.published_dependencies FROM project_wiki w
                     JOIN projects project ON project.id=w.project_id AND project.documents_enabled

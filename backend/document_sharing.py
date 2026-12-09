@@ -31,7 +31,7 @@ def router_for(main):
 
     shared = f""" FROM project_documents d JOIN document_versions v
         ON (v.document_id,v.id)=(d.id,d.current_version_id)
-        WHERE d.project_id=%s AND {visible_sql("guest")} AND d.archived_at IS NULL"""
+        WHERE d.project_id=%s AND {visible_sql("requester")} AND d.archived_at IS NULL"""
 
     @router.get(base + "/shared")
     def list_shared_documents(project_id: main.TaskId, user: dict = user_dep,

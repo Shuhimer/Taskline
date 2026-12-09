@@ -21,9 +21,9 @@ def visible_sql(role, d="d"):
     """Build a predicate for a trusted table alias in an already scoped project."""
     if role == "admin":
         return "TRUE"
-    if role == "developer":
+    if role in ("developer", "viewer"):
         return f"{d}.access_level IN ('everyone','developer')"
-    if role == "guest":
+    if role == "requester":
         return (f"({d}.access_level='everyone' OR ({d}.access_level='developer' AND "
                 f"{d}.shared_version_id={d}.current_version_id))")
     return "FALSE"

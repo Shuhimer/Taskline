@@ -88,7 +88,7 @@ def router_for(main):
 
     def authorize(db, project_id, user, manager=False):
         project = main.get_project(db, project_id, user, lock=manager)
-        if not project.get('documents_enabled') or project['role'] == 'guest':
+        if not project.get('documents_enabled') or project['role'] == 'requester':
             raise HTTPException(404, 'Documents are unavailable.')
         if manager and project['role'] != 'admin':
             raise HTTPException(403, 'Project administrator access is required.')
@@ -113,6 +113,11 @@ def router_for(main):
             else:
                 row['suggestion_stale'] = inaccessible(db, project_id, row['suggestion_dependencies'], row['suggestion_citations'], role) if row['suggestion'] else False
                 row['published_stale'] = inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role) if row['status'] == 'published' else False
+                # A reader below administrator cannot open an overview built on administrator-only sources.
+                row['audience_warning'] = bool(
+                    (not row['stale'] and inaccessible(db, project_id, row['draft_dependencies'], row['citations'], 'developer')) or
+                    (row['status'] == 'published' and not row['published_stale'] and
+                     inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], 'developer')))
                 if row['stale']:
                     row['title'], row['body'], row['citations'], row['draft_dependencies'] = None, None, [], None
                 if row['suggestion_stale']:
@@ -220,6 +225,8 @@ def router_for(main):
                 raise HTTPException(409, 'The source documents have changed; review the page again.')
             if row['edit_version'] != data.expected_version:
                 raise HTTPException(409, 'The wiki changed; reload before publishing.')
+            if inaccessible(db, project_id, row['draft_dependencies'], row['citations'], 'developer'):
+                raise HTTPException(409, 'The overview depends on administrator-only documents.')
             published = db.execute("""UPDATE project_wiki SET status='published',published_title=title,published_body=body,
                 published_citations=citations,published_dependencies=draft_dependencies,published_at=now(),published_revision=published_revision+1,
                 updated_at=now() WHERE project_id=%s RETURNING published_revision,published_title,published_body,
@@ -277,11 +284,16 @@ def process_one():
             active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
             if not enabled() or not active or not active['documents_enabled']:
                 raise ValueError('Document generation disabled')
-            passages = db.execute("""SELECT d.id AS document_id,d.title,v.id AS version_id,v.revision,p.ordinal,p.page,p.content
-                FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
-                JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
-                JOIN document_passages p ON p.version_id=v.id
-                WHERE d.project_id=%s AND d.archived_at IS NULL ORDER BY p.ordinal,d.id LIMIT 25""", (job['project_id'],)).fetchall()
+            # One audience only: administrator-only material never enters a project-wide overview.
+            # Take the opening passages of each document, newest documents first, so many files are represented.
+            passages = db.execute("""SELECT document_id,title,version_id,revision,ordinal,page,content FROM (
+                    SELECT d.id AS document_id,d.title,v.id AS version_id,v.revision,p.ordinal,p.page,p.content,d.updated_at,
+                        row_number() OVER (PARTITION BY d.id ORDER BY p.ordinal) AS position
+                    FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
+                    JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
+                    JOIN document_passages p ON p.version_id=v.id
+                    WHERE d.project_id=%s AND d.archived_at IS NULL AND d.access_level IN ('everyone','developer')) ranked
+                WHERE position<=3 ORDER BY updated_at DESC,document_id,ordinal LIMIT 40""", (job['project_id'],)).fetchall()
         if not passages:
             raise ValueError('No indexed passages')
         for row in passages:

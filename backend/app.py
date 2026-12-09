@@ -28,13 +28,14 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import directory_provider, document_access, document_storage, identities, sso
+    from . import directory_provider, document_access, document_storage, identities, permissions, sso
     from .migrate import migrate
 else:
     import directory_provider
     import document_storage
     import document_access
     import identities
+    import permissions
     import sso
     from migrate import migrate
 
@@ -225,7 +226,7 @@ def session_user(request: Request):
         raise HTTPException(401, "Please sign in.")
     with connect() as db:
         user = db.execute(
-            """SELECT u.id, u.name, u.email, u.can_create, u.is_admin FROM sessions s JOIN users u ON u.id = s.user_id
+            """SELECT u.id, u.name, u.email, u.can_create, u.is_admin, u.is_viewer FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s AND s.expires_at > now()""",
             (token_digest(token),),
         ).fetchone()
@@ -250,7 +251,7 @@ def api_token_user(credentials: Annotated[HTTPAuthorizationCredentials | None, D
     if credentials is not None:
         with connect() as db:
             user = db.execute(
-                """SELECT u.id, u.name, u.email, u.can_create, u.is_admin FROM api_tokens t JOIN users u ON u.id = t.user_id
+                """SELECT u.id, u.name, u.email, u.can_create, u.is_admin, u.is_viewer FROM api_tokens t JOIN users u ON u.id = t.user_id
                 WHERE t.token_hash = %s AND t.expires_at > now()""",
                 (token_digest(credentials.credentials),),
             ).fetchone()
@@ -289,7 +290,7 @@ def register(data: Registration, response: Response):
     try:
         with connect() as db:
             user = db.execute(
-                "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s) RETURNING id, name, email, can_create, is_admin",
+                "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s) RETURNING id, name, email, can_create, is_admin, is_viewer",
                 (data.name, data.email, stored),
             ).fetchone()
             start_session(db, response, user["id"])
@@ -304,7 +305,7 @@ def login(data: Credentials, response: Response):
         raise HTTPException(404, "Local sign-in is unavailable.")
     with connect() as db:
         user = db.execute(
-            "SELECT id, name, email, password_hash, can_create, is_admin FROM users WHERE email = %s", (data.email,)
+            "SELECT id, name, email, password_hash, can_create, is_admin, is_viewer FROM users WHERE email = %s", (data.email,)
         ).fetchone()
         stored = user.pop("password_hash", None) if user else None
         salt, digest = stored.split(":") if stored else ("00" * 16, "0" * 128)
@@ -398,7 +399,7 @@ class MemberInput(BaseModel):
 class MemberRole(BaseModel):
     email: Email | None = None
     directory_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)] | None = None
-    role: Literal["admin", "developer"] = "developer"
+    role: Literal["admin", "developer", "viewer", "requester"] = "developer"
 
     @model_validator(mode="after")
     def exactly_one_identity(self):
@@ -444,7 +445,7 @@ def list_creators(user: User):
     if not user["is_admin"]:
         raise HTTPException(403, "Administrator access is required.")
     with connect() as db:
-        return db.execute("SELECT name, email, is_admin FROM users WHERE is_admin OR can_create ORDER BY name, id").fetchall()
+        return db.execute("SELECT name, email, is_admin, can_create, is_viewer FROM users WHERE is_admin OR can_create OR is_viewer ORDER BY name, id").fetchall()
 
 
 @app.put("/api/admin/administrators")
@@ -466,6 +467,19 @@ def administrator_permission(data: CreationPermission, user: User):
                           (data.allowed, target["id"])).fetchone()
 
 
+@app.put("/api/admin/viewers")
+def viewer_permission(data: CreationPermission, user: User):
+    """Grant or revoke integrated read-only access to every project."""
+    if not user["is_admin"]:
+        raise HTTPException(403, "System administrator access is required.")
+    with connect() as db:
+        account = db.execute("UPDATE users SET is_viewer=%s WHERE email=%s RETURNING id, name, is_viewer",
+                             (data.allowed, data.email)).fetchone()
+        if not account:
+            raise HTTPException(404, "The registered account was not found.")
+        return account
+
+
 @app.put("/api/admin/project-creation")
 def creation_permission(data: CreationPermission, user: User):
     if not user["is_admin"]:
@@ -484,18 +498,18 @@ def creation_permission(data: CreationPermission, user: User):
 def projects(user: User):
     with connect() as db:
         return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake,
-            CASE WHEN %s OR p.owner_id=%s THEN 'admin' ELSE coalesce(m.role, 'guest') END AS role,
-            counts.leaf_count, counts.todo, counts.doing
+            r.role, counts.leaf_count, counts.todo, counts.doing
             FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
-            LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=%s
+            CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
             CROSS JOIN LATERAL (
                 SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
                     count(*) FILTER (WHERE t.status='doing') AS doing
                 FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
                     (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
+                    AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%s))
             ) counts
-            WHERE p.public_intake OR %s OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
-            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["is_admin"], user["id"], user["id"], user["id"], user["is_admin"], user["id"])).fetchall()
+            WHERE r.role IS NOT NULL
+            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["id"], user["id"])).fetchall()
 
 
 @app.put("/api/projects/{project_id}/settings", status_code=204)
@@ -559,14 +573,15 @@ def get_project(db, project_id, user, *, lock=False):
     db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
     query = "SELECT id, name, description, owner_id, public_intake, roster_enabled, documents_enabled FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
-    member = db.execute("SELECT role FROM project_members WHERE project_id=%s AND user_id=%s",
-                        (project_id, user["id"])).fetchone()
-    if not project or not (project["public_intake"] or member or user["is_admin"]):
+    role = db.execute("SELECT taskline_project_role(%s,%s) AS role", (project_id, user["id"])).fetchone()["role"] if project else None
+    if not project or role is None:
         raise HTTPException(404, "Project not found.")
-    project["role"] = "admin" if user["is_admin"] or project["owner_id"] == user["id"] else member["role"] if member else "guest"
+    project["role"] = role
+    # Requesters are limited to their own tasks; get_task and listings read this setting.
+    db.execute("SELECT set_config('taskline.task_scope',%s,true)", ("own" if role == "requester" else "",))
     project["documents_available"] = document_storage.enabled()
     project["shared_documents_available"] = bool(project["documents_available"] and project.get("documents_enabled") and project["public_intake"])
-    project["documents_enabled"] = bool(project["documents_available"] and project.get("documents_enabled") and project["role"] != "guest")
+    project["documents_enabled"] = bool(project["documents_available"] and project.get("documents_enabled") and role != "requester")
     return project
 
 
@@ -577,8 +592,9 @@ def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None 
     """Report current permission and state checks; mutation endpoints remain authoritative."""
     with connect() as db:
         project = get_project(db, project_id, user)
-        editor = project["role"] != "guest"
-        manager = project["role"] == "admin"
+        role = project["role"]
+        editor = permissions.can_edit(role)
+        manager = role == "admin"
         owner = project["owner_id"] == user["id"]
         own_roster = None
         if project["roster_enabled"] and editor:
@@ -589,16 +605,17 @@ def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None 
             "project_id": project_id, "role": project["role"],
             "is_owner": owner, "is_system_admin": bool(user["is_admin"]),
             "project": {
-                "view": True, "create_top_level_task": True,
+                "view": True, "create_top_level_task": permissions.can_create_task(role),
+                "view_all_tasks": permissions.sees_all_tasks(role),
                 "create_subtask": editor, "import_under_existing_parent": editor,
                 "edit_tasks": editor, "transfer_tasks": editor,
                 "manage_settings_members_tags": manager,
                 "transfer_ownership": bool(owner or user["is_admin"]),
-                "view_roster": bool(project["roster_enabled"]),
+                "view_roster": bool(project["roster_enabled"] and permissions.sees_all_tasks(role)),
                 "view_documents": bool(project.get("documents_enabled") or project.get("shared_documents_available")),
                 "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
                 "edit_other_members_roster": bool(project["roster_enabled"] and manager),
-                "comment_and_attach": True,
+                "comment_and_attach": permissions.can_participate(role),
             },
         }
         if task_id is not None:
@@ -623,7 +640,7 @@ def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None 
                     "set_progress": editor and leaf and mine and status == "doing",
                     "reassign": manager and leaf and status == "doing",
                     "delete": manager and leaf and status in ("done", "rejected"),
-                    "comment_and_attach": True,
+                    "comment_and_attach": permissions.can_participate(role),
                 },
             }
         if roster_target_id is not None:
@@ -647,16 +664,13 @@ def transfer_destinations(project_id: TaskId, user: User):
     """List only projects visible to the caller; transfers require editing both projects."""
     with connect() as db:
         source = get_project(db, project_id, user)
-        rows = db.execute("""SELECT p.id, p.name,
-            CASE WHEN %s OR p.owner_id=%s THEN 'admin' ELSE coalesce(m.role, 'guest') END AS role
-            FROM projects p LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=%s
-            WHERE p.id<>%s AND (p.public_intake OR %s OR m.user_id IS NOT NULL)
-            ORDER BY p.name, p.id""", (user["is_admin"], user["id"], user["id"], project_id,
-                                         user["is_admin"])).fetchall()
-        source_editable = source["role"] != "guest"
+        source_editable = permissions.can_edit(source["role"])
+        rows = db.execute("""SELECT p.id, p.name, r.role FROM projects p
+            CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
+            WHERE p.id<>%s AND r.role IS NOT NULL ORDER BY p.name, p.id""", (user["id"], project_id)).fetchall()
         return {"source_project_id": project_id, "source_editable": source_editable,
-                "destinations": [{**row, "editable": row["role"] != "guest",
-                                  "can_transfer": source_editable and row["role"] != "guest"}
+                "destinations": [{**row, "editable": permissions.can_edit(row["role"]),
+                                  "can_transfer": source_editable and permissions.can_edit(row["role"])}
                                  for row in rows]}
 
 
@@ -738,9 +752,15 @@ def remove_member(project_id: TaskId, member_id: TaskId, user: User):
         db.execute("DELETE FROM project_members WHERE project_id=%s AND user_id=%s", (project_id, member_id))
 
 
+def scope_sql(project="t.project_id", task="t.id"):
+    """Row filter for tasks the current actor may see; a no-op unless get_project marked a requester."""
+    return (" AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR taskline_requester_can_see("
+            + project + "," + task + ",nullif(current_setting('taskline.actor',true),'')::bigint))")
+
+
 def get_task(db, project_id, task_id):
     task = db.execute(
-        "SELECT id, status, assignee_id FROM tasks WHERE project_id = %s AND id = %s",
+        "SELECT id, status, assignee_id FROM tasks t WHERE project_id = %s AND id = %s" + scope_sql(),
         (project_id, task_id),
     ).fetchone()
     if task is None:
@@ -772,11 +792,11 @@ def refresh_due_dates(db, project_id):
     db.execute("SELECT taskline_refresh_due_dates(%s)", (project_id,))
 
 
-def insert_task(db, project_id, parent_id, data):
+def insert_task(db, project_id, parent_id, data, created_by=None):
     return db.execute(
-        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position)
-        VALUES (%s, %s, %s, %s, %s, %s, %s,(SELECT coalesce(max(sort_position),0)+1 FROM tasks WHERE project_id=%s)) RETURNING id""",
-        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date, project_id),
+        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position, created_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s,(SELECT coalesce(max(sort_position),0)+1 FROM tasks WHERE project_id=%s),%s) RETURNING id""",
+        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date, project_id, created_by),
     ).fetchone()
 
 
@@ -844,18 +864,24 @@ def project_workspace(project_id: TaskId, user: User, include_closed: bool = Fal
             ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids,
             t.planned_start, t.due_date, t.started_at, t.ended_at, t.assignee_id, u.name AS assignee_name FROM tasks t
             LEFT JOIN users u ON u.id = t.assignee_id
-            WHERE t.project_id = %s ORDER BY t.sort_position,t.id""",
+            WHERE t.project_id = %s""" + scope_sql() + """ ORDER BY t.sort_position,t.id""",
             (project_id,),
         ).fetchall()
+        visible_ids = {task["id"] for task in tasks}
+        for task in tasks:
+            if task["parent_id"] not in visible_ids:
+                task["parent_id"] = None  # A requester's own request stands alone.
         links = defaultdict(list)
         for edge in db.execute("SELECT first_id, second_id FROM task_relations WHERE project_id=%s ORDER BY first_id, second_id", (project_id,)):
-            links[edge["first_id"]].append(edge["second_id"])
-            links[edge["second_id"]].append(edge["first_id"])
+            if edge["first_id"] in visible_ids and edge["second_id"] in visible_ids:
+                links[edge["first_id"]].append(edge["second_id"])
+                links[edge["second_id"]].append(edge["first_id"])
         for task in tasks:
             task["related_ids"] = links[task["id"]]
         tags = db.execute("SELECT id,name FROM project_tags WHERE project_id=%s ORDER BY name", (project_id,)).fetchall()
-        members = db.execute("""SELECT u.id, u.name, m.role, u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id
-                                WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
+        members = [] if not permissions.sees_all_tasks(project["role"]) else db.execute(
+            """SELECT u.id, u.name, m.role, u.roster_managed FROM users u JOIN project_members m ON m.user_id=u.id
+               WHERE m.project_id=%s ORDER BY u.name, u.id""", (project_id,)).fetchall()
 
     tasks, totals = summarize(tasks)
     if not include_closed:
@@ -917,11 +943,14 @@ def lookup_task_rows(db, project_id, ids):
             ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids
         FROM tasks t JOIN stats ns ON ns.id=t.id JOIN counts c ON c.root_id=t.id
         LEFT JOIN progress p ON p.root_id=t.id LEFT JOIN users u ON u.id=t.assignee_id
-        WHERE t.project_id=%s AND t.id=ANY(%s)""", (project_id, ids, project_id, ids, project_id, ids)).fetchall()
+        WHERE t.project_id=%s AND t.id=ANY(%s)""" + scope_sql() + "", (project_id, ids, project_id, ids, project_id, ids)).fetchall()
     by_id = {row['id']: row for row in rows}
     links = defaultdict(list)
-    for edge in db.execute("""SELECT first_id,second_id FROM task_relations WHERE project_id=%s
-            AND (first_id=ANY(%s) OR second_id=ANY(%s)) ORDER BY first_id,second_id""", (project_id, ids, ids)):
+    for edge in db.execute("""SELECT r.first_id,r.second_id FROM task_relations r WHERE r.project_id=%s
+            AND (r.first_id=ANY(%s) OR r.second_id=ANY(%s))
+            AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=r.first_id AND t.project_id=r.project_id""" + scope_sql() + """)
+            AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=r.second_id AND t.project_id=r.project_id""" + scope_sql() + """)
+            ORDER BY r.first_id,r.second_id""", (project_id, ids, ids)):
         links[edge['first_id']].append(edge['second_id'])
         links[edge['second_id']].append(edge['first_id'])
     for row in rows:
@@ -941,7 +970,7 @@ def search_tasks(project_id: TaskId, user: User, task_id: TaskId | None = None,
                  include_closed: bool = False,
                  offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
                  limit: Annotated[int, Query(ge=1, le=100)] = 25):
-    filters = ["t.project_id=%s"]
+    filters = ["t.project_id=%s", scope_sql()[5:]]
     params = [project_id]
     for condition, value in (
         ("t.id=%s", task_id), ("strpos(lower(t.title),lower(%s))>0", q),
@@ -994,11 +1023,17 @@ def get_task_detail(project_id: TaskId, task_id: TaskId, user: User):
         return lookup_task_rows(db, project_id, [task_id])[0]
 
 
-def create_task_in_db(db, project_id, data, project):
-    if project["role"] == "guest" and data.parent_id is not None:
+def require_task_creator(project, parent_id):
+    if not permissions.can_create_task(project["role"]):
+        raise HTTPException(403, "Project requester access is required to create tasks.")
+    if project["role"] == "requester" and parent_id is not None:
         raise HTTPException(403, "Public submissions must be top-level tasks.")
+
+
+def create_task_in_db(db, project_id, data, project, user_id=None):
+    require_task_creator(project, data.parent_id)
     prepare_parent(db, project_id, data.parent_id)
-    task = insert_task(db, project_id, data.parent_id, data)
+    task = insert_task(db, project_id, data.parent_id, data, user_id)
     refresh_due_dates(db, project_id)
     if data.tag_ids:
         tag_ids = set(data.tag_ids)
@@ -1014,7 +1049,7 @@ def create_task_in_db(db, project_id, data, project):
 def create_task(project_id: TaskId, data: TaskInput, user: User):
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
-        return create_task_in_db(db, project_id, data, project)
+        return create_task_in_db(db, project_id, data, project, user["id"])
 
 
 @app.post("/api/projects/{project_id}/tasks/with-attachments", status_code=201)
@@ -1046,7 +1081,7 @@ def create_task_with_attachments(project_id: TaskId, user: User,
                 raise HTTPException(409, "The creation request key was already used for different content.")
             existing = get_task(db, project_id, prior['task_id'])
             return {"id": existing["id"]}
-        created = create_task_in_db(db, project_id, data, project)
+        created = create_task_in_db(db, project_id, data, project, user["id"])
         for filename, content in attachments:
             db.execute("""INSERT INTO task_attachments(task_id,uploaded_by,filename,size_bytes,content)
                 VALUES(%s,%s,%s,%s,%s)""", (created['id'], user['id'], filename, len(content), content))
@@ -1096,19 +1131,25 @@ def import_tasks(project_id: TaskId, data: TaskImport, user: User):
     ids = {}
     with connect() as db:
         project = get_project(db, project_id, user, lock=True)
-        if project["role"] == "guest" and data.parent_id is not None:
-            raise HTTPException(403, "Public submissions must be top-level tasks.")
+        require_task_creator(project, data.parent_id)
         prepare_parent(db, project_id, data.parent_id)
         for task in ordered:
             parent_id = data.parent_id if task.parent_key is None else ids[task.parent_key]
-            ids[task.key] = insert_task(db, project_id, parent_id, task)["id"]
+            ids[task.key] = insert_task(db, project_id, parent_id, task, user["id"])["id"]
         refresh_due_dates(db, project_id)
     return {"count": len(ids), "ids": ids}
 
 
 def require_task_editor(db, project_id, user):
-    if get_project(db, project_id, user, lock=True)["role"] == "guest":
+    if not permissions.can_edit(get_project(db, project_id, user, lock=True)["role"]):
         raise HTTPException(403, "Project developer access is required.")
+
+
+def require_participant(db, project_id, user):
+    project = get_project(db, project_id, user)
+    if not permissions.can_participate(project["role"]):
+        raise HTTPException(403, "Read-only viewers cannot comment or attach files.")
+    return project
 
 
 def task_transfer_plan(db, project_id, data, user):
@@ -1357,7 +1398,7 @@ def task_discussion(project_id: TaskId, task_id: TaskId, user: User):
 @app.post("/api/projects/{project_id}/tasks/{task_id}/comments", status_code=201)
 def add_comment(project_id: TaskId, task_id: TaskId, comment: CommentInput, user: User):
     with connect() as db:
-        get_project(db, project_id, user)
+        require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
         return db.execute(
             """INSERT INTO task_comments (task_id, author_id, body)
@@ -1369,7 +1410,7 @@ def add_comment(project_id: TaskId, task_id: TaskId, comment: CommentInput, user
 @app.put("/api/projects/{project_id}/tasks/{task_id}/comments/{comment_id}", status_code=204)
 def edit_comment(project_id: TaskId, task_id: TaskId, comment_id: TaskId, data: CommentInput, user: User):
     with connect() as db:
-        get_project(db, project_id, user)
+        require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
         if not db.execute("UPDATE task_comments SET body=%s WHERE id=%s AND task_id=%s AND author_id=%s",
                           (data.body, comment_id, task_id, user["id"])).rowcount:
@@ -1391,7 +1432,7 @@ def replace_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskI
                        file: Annotated[UploadFile, File()]):
     filename, content = read_attachment(file)
     with connect() as db:
-        get_project(db, project_id, user)
+        require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
         if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s
                             WHERE id=%s AND task_id=%s AND uploaded_by=%s""",
@@ -1405,7 +1446,7 @@ def add_attachment(
 ):
     filename, content = read_attachment(file)
     with connect() as db:
-        get_project(db, project_id, user)
+        require_participant(db, project_id, user)
         get_task(db, project_id, task_id)
         return db.execute(
             """INSERT INTO task_attachments (task_id, uploaded_by, filename, size_bytes, content)
@@ -1420,7 +1461,7 @@ def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: Task
         get_project(db, project_id, user)
         attachment = db.execute(
             """SELECT a.filename, a.content FROM task_attachments a JOIN tasks t ON t.id = a.task_id
-            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""",
+            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
             (project_id, task_id, attachment_id),
         ).fetchone()
     if attachment is None:
@@ -1442,7 +1483,7 @@ def preview_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskI
         get_project(db, project_id, user)
         attachment = db.execute(
             """SELECT a.content FROM task_attachments a JOIN tasks t ON t.id = a.task_id
-            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""",
+            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
             (project_id, task_id, attachment_id),
         ).fetchone()
     if attachment is None:
@@ -1567,7 +1608,7 @@ class MemberTarget(BaseModel):
 
 
 class RoleInput(BaseModel):
-    role: Literal["developer", "admin"]
+    role: Literal["developer", "admin", "viewer", "requester"]
 
 
 class TagInput(BaseModel):
@@ -1730,7 +1771,8 @@ def project_history(project_id: TaskId, user: User, task_id: TaskId | None=None,
         get_project(db,project_id,user)
         return db.execute("""SELECT h.*,u.name AS actor FROM task_history h LEFT JOIN users u ON u.id=h.actor_id
                 WHERE project_id=%s AND (%s::bigint IS NULL OR task_id=%s) AND (%s::bigint IS NULL OR h.id<%s)
-                ORDER BY h.id DESC LIMIT %s""",(project_id,task_id,task_id,before,before,limit)).fetchall()
+                AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR taskline_requester_can_see(h.project_id,h.task_id,%s))
+                ORDER BY h.id DESC LIMIT %s""",(project_id,task_id,task_id,before,before,user["id"],limit)).fetchall()
 
 
 @app.get("/api/projects/{project_id}/trend")
@@ -1742,14 +1784,15 @@ def completion_trend(project_id: TaskId, user: User):
                 SELECT to_char(m,'YYYY-MM') AS month,count(DISTINCT h.task_id) AS completed FROM months
                 LEFT JOIN task_history h ON h.project_id=%s AND h.created_at>=m AND h.created_at<m+interval '1 month'
                     AND (h.action='legacy_complete' OR (h.action='status' AND h.detail->>'to'='done'))
-                GROUP BY m ORDER BY m""",(project_id,)).fetchall()
+                    AND (coalesce(current_setting('taskline.task_scope',true),'')<>'own' OR taskline_requester_can_see(h.project_id,h.task_id,%s))
+                GROUP BY m ORDER BY m""",(project_id,user["id"])).fetchall()
 
 
 DASHBOARD_PROJECTS_SQL = """
-    SELECT p.id, p.name, p.description, u.name AS owner_name
+    SELECT p.id, p.name, p.description, u.name AS owner_name, r.role
     FROM projects p LEFT JOIN users u ON u.id=p.owner_id
-    WHERE p.public_intake OR %s OR EXISTS (
-        SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=%s)
+    CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
+    WHERE r.role IS NOT NULL
 """
 
 
@@ -1757,7 +1800,7 @@ DASHBOARD_PROJECTS_SQL = """
 def developer_dashboard(user: User):
     with connect() as db:
         rows = db.execute(f"""
-            WITH visible AS ({DASHBOARD_PROJECTS_SQL}), work AS (
+            WITH visible AS (SELECT * FROM ({DASHBOARD_PROJECTS_SQL}) v WHERE v.role<>'requester'), work AS (
                 SELECT t.* FROM tasks t JOIN visible p ON p.id=t.project_id
                 WHERE t.status='doing' AND t.assignee_id IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
@@ -1773,7 +1816,7 @@ def developer_dashboard(user: User):
             LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=u.id
             LEFT JOIN work t ON t.project_id=p.id AND t.assignee_id=u.id
             ORDER BY t.due_date NULLS LAST,t.id,p.name,p.id
-            """, (user["is_admin"], user["id"])).fetchall()
+            """, (user["id"],)).fetchall()
     people = {}
     participation = defaultdict(set)
     for row in rows:
@@ -1807,6 +1850,7 @@ def dashboard(user: User):
                 SELECT t.id, t.project_id, t.parent_id, t.title, t.status, t.due_date, t.assignee_id,
                     NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id) AS is_leaf
                 FROM tasks t JOIN visible p ON p.id=t.project_id
+                WHERE p.role<>'requester' OR taskline_requester_can_see(t.project_id,t.id,%s)
             ), open_nodes(id, parent_id) AS (
                 SELECT id, parent_id FROM scoped WHERE is_leaf AND status IN ('todo','doing')
                 UNION
@@ -1819,7 +1863,7 @@ def dashboard(user: User):
                 FROM scoped t LEFT JOIN open_nodes o ON o.id=t.id
             )
             SELECT p.id, p.name, p.description, p.owner_name,
-                (SELECT count(*) FROM project_members m WHERE m.project_id=p.id) AS member_count,
+                CASE WHEN p.role='requester' THEN 0 ELSE (SELECT count(*) FROM project_members m WHERE m.project_id=p.id) END AS member_count,
                 count(t.id) FILTER (WHERE t.is_leaf AND t.status='todo') AS todo,
                 count(t.id) FILTER (WHERE t.is_leaf AND t.status='doing') AS doing,
                 count(t.id) FILTER (WHERE t.is_leaf AND t.status='done') AS done,
@@ -1832,8 +1876,8 @@ def dashboard(user: User):
                     'days',t.due_date-current_date) ORDER BY t.due_date,t.id)
                     FILTER (WHERE t.is_leaf AND t.assignee_id=%s AND t.is_open),'[]') AS my_tasks
             FROM visible p LEFT JOIN ranked t ON t.project_id=p.id LEFT JOIN users a ON a.id=t.assignee_id
-            GROUP BY p.id,p.name,p.description,p.owner_name ORDER BY overdue DESC,soon DESC,p.name,p.id
-            """, (user["is_admin"], user["id"], user["id"])).fetchall()
+            GROUP BY p.id,p.name,p.description,p.owner_name,p.role ORDER BY overdue DESC,soon DESC,p.name,p.id
+            """, (user["id"], user["id"], user["id"])).fetchall()
 
 
 class CapacityInput(BaseModel):
@@ -1857,7 +1901,8 @@ def my_availability(user: User):
 @app.get("/api/projects/{project_id}/availability")
 def team_availability(project_id: TaskId, day: date, user: User):
     with connect() as db:
-        get_project(db,project_id,user)
+        if not permissions.sees_all_tasks(get_project(db,project_id,user)["role"]):
+            raise HTTPException(403,"Team availability is not available to requesters.")
         return db.execute("""SELECT u.id,u.name,coalesce(a.capacity,%s) AS capacity FROM project_members m
                 JOIN users u ON u.id=m.user_id LEFT JOIN availability a ON a.user_id=u.id AND a.day=%s
                 WHERE m.project_id=%s ORDER BY u.name,u.id""",(100 if day.weekday()<5 else 0,day,project_id)).fetchall()
@@ -1888,7 +1933,7 @@ def set_project_features(project_id: TaskId, data: ProjectFeatures, user: User):
 
 def roster_project(db, project_id, user):
     project = get_project(db, project_id, user)
-    if not project["roster_enabled"]:
+    if not project["roster_enabled"] or not permissions.sees_all_tasks(project["role"]):
         raise HTTPException(404, "The roster is disabled for this project.")
     return project
 
@@ -1910,7 +1955,7 @@ class RosterMembership(BaseModel):
 
 def require_roster_editor(db, project_id, member_id, user):
     project = roster_project(db, project_id, user)
-    if project["role"] != "admin" and (project["role"] == "guest" or member_id != user["id"]):
+    if project["role"] != "admin" and (project["role"] in ("requester", "viewer") or member_id != user["id"]):
         raise HTTPException(403, "Only administrators can edit another member’s roster.")
 
 

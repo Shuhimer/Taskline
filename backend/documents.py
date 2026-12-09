@@ -15,10 +15,11 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 MAX_DOCUMENT = 10 * 1024 * 1024
 RETAINED_VERSIONS = 3
+AUDIENCE_RANK = {'everyone': 0, 'developer': 1, 'admin': 2}
 log = logging.getLogger(__name__)
 
 
-def require_document_access(db, project_id, user):
+def require_document_access(db, project_id, user, write=False):
     try:
         from .app import get_project
     except ImportError:
@@ -26,6 +27,8 @@ def require_document_access(db, project_id, user):
     project = get_project(db, project_id, user, lock=True)
     if not project.get('documents_enabled'):
         raise HTTPException(404, 'Documents are not available in this project.')
+    if write and project['role'] not in ('admin', 'developer'):
+        raise HTTPException(403, 'Project developer access is required.')
     return project
 
 
@@ -70,7 +73,7 @@ def document_info(db, project_id, document_id, *, role, user_id, include_version
     row = document_row(db, project_id, document_id, role=role)
     if role != 'admin' and row['created_by'] != user_id:
         row.pop('recommended_access_level', None)
-    if role == 'guest':
+    if role == 'requester':
         include_versions = False
         row.pop('shared_version_id', None)
     # Storage keys are never exposed to clients.
@@ -139,9 +142,13 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
         raise HTTPException(422, 'Invalid document request key.')
     # Authorize before consuming or storing the uploaded content.
     with connect() as db:
-        project = require_document_access(db, project_id, user)
+        project = require_document_access(db, project_id, user, write=True)
+        if access_level == 'everyone' and project['role'] != 'admin':
+            raise HTTPException(403, 'Only project administrators can make a document visible to everyone.')
         if document_id is not None:
-            document_row(db, project_id, document_id, role=project['role'])
+            existing = document_row(db, project_id, document_id, role=project['role'])
+            if existing['access_level'] == 'everyone' and project['role'] != 'admin':
+                raise HTTPException(403, 'Only project administrators can replace a document visible to everyone.')
         if task_id is not None and not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
             raise HTTPException(404, 'Task not found.')
     filename, content_type, data = upload_bytes(file)
@@ -160,7 +167,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
     key = 'documents/' + secrets.token_urlsafe(32)
     # Reserve an idempotency intent; release the transaction before storage I/O.
     with connect() as db:
-        project = require_document_access(db, project_id, user)
+        project = require_document_access(db, project_id, user, write=True)
         inserted = db.execute('''INSERT INTO document_upload_intents(project_id,user_id,request_key,fingerprint,state,claim_token,lease_until,storage_key)
             VALUES(%s,%s,%s,%s,'pending',%s,now()+interval '10 minutes',%s) ON CONFLICT DO NOTHING''',
             (project_id,user['id'],request_key,fingerprint,token,key)).rowcount
@@ -181,7 +188,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
     try:
         storage_module().put(key, data)
         with connect() as db:
-            project = require_document_access(db, project_id, user)
+            project = require_document_access(db, project_id, user, write=True)
             intent = db.execute('''SELECT * FROM document_upload_intents WHERE project_id=%s AND user_id=%s AND request_key=%s FOR UPDATE''',
                                 (project_id,user['id'],request_key)).fetchone()
             if not intent or intent['state'] != 'pending' or intent['claim_token'] != token:
@@ -332,7 +339,7 @@ def install_documents(app, connect, User):
                     SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
                 ORDER BY d.updated_at DESC,d.id DESC LIMIT %s OFFSET %s""",
                 (project_id, task_id, task_id, limit + 1, offset)).fetchall()
-            if project['role'] == 'guest':
+            if project['role'] == 'requester':
                 for row in rows:
                     row.pop('shared_version_id', None)
             if project['role'] != 'admin':
@@ -362,8 +369,8 @@ def install_documents(app, connect, User):
     @app.patch('/api/projects/{project_id}/documents/{document_id}')
     def update_document(project_id: int, document_id: int, data: DocumentPatch, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
-            allowed = db.execute('''SELECT id FROM project_documents WHERE project_id=%s AND id=%s
+            project = require_document_access(db,project_id,user,write=True)
+            allowed = db.execute('''SELECT id,access_level FROM project_documents WHERE project_id=%s AND id=%s
                 AND archived_at IS NULL AND (created_by=%s OR %s) FOR UPDATE''',
                 (project_id,document_id,user['id'],project['role']=='admin')).fetchone()
             if not allowed:
@@ -371,6 +378,8 @@ def install_documents(app, connect, User):
             changes = data.model_dump(exclude_unset=True)
             if project['role'] != 'admin' and set(changes) != {'access_level'}:
                 raise HTTPException(403, 'Project administrator access is required.')
+            if project['role'] != 'admin' and AUDIENCE_RANK[changes['access_level']] < AUDIENCE_RANK[allowed['access_level']]:
+                raise HTTPException(403, 'Only project administrators can widen a document audience.')
             clear_share = ',shared_version_id=NULL' if 'access_level' in changes else ''
             db.execute('UPDATE project_documents SET '+','.join(k+'=%s' for k in changes)+clear_share+',updated_at=now() WHERE id=%s', (*changes.values(),document_id))
             return upload_response(db,project_id,document_id,project,user)
@@ -378,7 +387,7 @@ def install_documents(app, connect, User):
     @app.delete('/api/projects/{project_id}/documents/{document_id}', status_code=204)
     def archive_document(project_id: int, document_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'],lock=True)
             if project['role'] != 'admin':
                 raise HTTPException(403, 'Project administrator access is required.')
@@ -389,7 +398,7 @@ def install_documents(app, connect, User):
         with connect() as db:
             project = document_access_module().read_project(db,project_id,user)
             doc = document_row(db,project_id,document_id,role=project['role'])
-            if project['role'] == 'guest' and doc['current_version_id'] != version_id:
+            if project['role'] == 'requester' and doc['current_version_id'] != version_id:
                 raise HTTPException(404, 'Document version not found.')
             version = db.execute('SELECT filename,storage_key FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone()
             if not version:
@@ -399,7 +408,7 @@ def install_documents(app, connect, User):
         with connect() as db:
             project = document_access_module().read_project(db,project_id,user)
             doc = document_row(db,project_id,document_id,role=project['role'])
-            if project['role'] == 'guest' and doc['current_version_id'] != version_id:
+            if project['role'] == 'requester' and doc['current_version_id'] != version_id:
                 raise HTTPException(404, 'Document version not found.')
             if not db.execute('SELECT 1 FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone():
                 raise HTTPException(404, 'Document version not found.')
@@ -408,7 +417,7 @@ def install_documents(app, connect, User):
     @app.put('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
     def link_document_task(project_id: int, document_id: int, task_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'])
             if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
                 raise HTTPException(404, 'Task not found.')
@@ -418,7 +427,7 @@ def install_documents(app, connect, User):
     @app.delete('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
     def unlink_document_task(project_id: int, document_id: int, task_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user)
+            project = require_document_access(db,project_id,user,write=True)
             document_row(db,project_id,document_id,role=project['role'])
             if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
                 raise HTTPException(404, 'Task not found.')

@@ -292,7 +292,7 @@ def install_document_search(app):
         with connect() as db:
             project = read_project(db, project_id, user)
             visibility = visible_sql(project['role'], d='d')
-            historical = "AND v.id=d.current_version_id" if project['role'] == 'guest' else ""
+            historical = "AND v.id=d.current_version_id" if project['role'] == 'requester' else ""
             document = db.execute(f"""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,j.status
                 FROM project_documents d JOIN document_versions v ON v.document_id=d.id
                 LEFT JOIN document_jobs j ON j.version_id=v.id

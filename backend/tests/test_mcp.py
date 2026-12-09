@@ -68,7 +68,7 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
             result.fetchone.return_value = {"id": 42} if "INSERT INTO task_comments" in sql else USER
             return result
         self.db.execute.side_effect = fetchone
-        with patch("backend.app.get_project") as project, patch("backend.app.get_task") as task:
+        with patch("backend.app.get_project", return_value={"role": "developer"}) as project, patch("backend.app.get_task") as task:
             response = await self.rpc("tools/call", {"name": "add_comment", "arguments": {"project_id": 3, "task_id": 4, "body": {"body": "hello"}}})
         self.assertEqual(response.status_code, 200)
         result = response.json()["result"]

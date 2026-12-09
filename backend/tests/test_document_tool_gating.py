@@ -47,7 +47,7 @@ class DocumentToolGatingTest(unittest.TestCase):
         self.assertIn('read_wiki_page', enabled)
         self.assertIn('list_published_wiki_pages', enabled)
         self.assertNotIn('get_wiki_page', enabled)
-        guest = catalog(self.app, self.user, 1, 'guest', document_mode=True)
+        guest = catalog(self.app, self.user, 1, 'requester', document_mode=True)
         self.assertIn('read_wiki_page', guest)
         self.assertNotIn('read_project_wiki', guest)
         self.assertNotIn('get_wiki_page', guest)

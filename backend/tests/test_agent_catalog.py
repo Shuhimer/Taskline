@@ -5,8 +5,8 @@ from backend.app import app
 
 
 class AgentCatalogTest(unittest.TestCase):
-    def test_guest_scope(self):
-        tools = catalog(app, {"is_admin": False, "can_create": False}, 4, "guest")
+    def test_requester_scope(self):
+        tools = catalog(app, {"is_admin": False, "can_create": False}, 4, "requester")
         self.assertIn("project_workspace", tools)
         self.assertIn("add_comment", tools)
         self.assertNotIn("change_task", tools)

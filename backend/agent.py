@@ -106,7 +106,7 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
                 legacy = re.fullmatch(r"/api/projects/\{project_id\}/wiki/published/\{page_id\}", path)
                 published_pages = (re.fullmatch(r"/api/projects/\{project_id\}/wiki/published-pages", path)
                                    or re.fullmatch(r"/api/projects/\{project_id\}/wiki/pages/\{page_id\}/published", path))
-                if not document_mode or method != "get" or not (published_pages or (legacy and role != "guest")):
+                if not document_mode or method != "get" or not (published_pages or (legacy and role != "requester")):
                     continue
             # Documents are opt-in and only bounded, read-only text retrieval is a tool.
             if "/documents" in path and (not document_mode or method != "get" or not (re.fullmatch(r"/api/projects/\{project_id\}/documents/search", path) or re.fullmatch(r"/api/projects/\{project_id\}/documents/\{document_id\}/passages", path))):
@@ -120,9 +120,13 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
                                                         "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
                                                         "transfer_owner", "reassign_task", "delete_task"):
                 continue
-            if role == "guest" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):
+            if role == "requester" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):
                 continue
-            if role == "guest" and name in ("transfer_destinations", "preview_task_transfer"):
+            if role == "viewer" and method != "get":
+                continue
+            if role in ("requester", "viewer") and name in ("transfer_destinations", "preview_task_transfer"):
+                continue
+            if role == "requester" and name in ("team_availability", "developer_dashboard"):
                 continue
             if permissions is not None:
                 if name in ("transfer_owner", "preview_owner_transfer") and not permissions.get("transfer_ownership"):
@@ -144,7 +148,7 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
                 required.append("body")
             if name == "project_workspace":
                 properties["offset"] = {"type": "integer", "minimum": 0}
-            if role == "guest" and name in ("create_task", "import_tasks"):
+            if role == "requester" and name in ("create_task", "import_tasks"):
                 properties["body"]["properties"].pop("parent_id", None)
             tool = {"type": "function", "function": {"name": name, "description": DESCRIPTIONS.get(name, op.get("description") or op["summary"] + " · " + method.upper() + " " + path),
                     "parameters": {"type": "object", "properties": properties, "required": required, "additionalProperties": False}}}

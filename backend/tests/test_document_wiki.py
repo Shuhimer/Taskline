@@ -131,7 +131,8 @@ class WikiTest(unittest.TestCase):
             return ('Overview [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
         with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
         self.assertIn(other, {row['document_id'] for row in seen})
-        self.assertEqual(len(seen), 25)
+        # Each document contributes its opening passages only, so a long file cannot crowd out others.
+        self.assertEqual(sorted(row['document_id'] for row in seen), sorted([self.doc] * 3 + [other]))
 
     def test_revision_history_is_immutable_manager_only_and_source_checked(self):
         admin, member, _ = self.users
@@ -167,7 +168,7 @@ class WikiTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT status,published_revision FROM project_wiki WHERE project_id=%s',(self.project,)).fetchone(), {'status':'draft','published_revision':0})
             self.assertEqual(db.execute('SELECT count(*) AS n FROM wiki_revisions').fetchone()['n'],0)
 
-    def test_uncited_restricted_input_protects_generated_wiki_everywhere(self):
+    def test_administrator_only_documents_never_feed_the_overview(self):
         admin, member, _ = self.users
         with app.connect() as db:
             secret = db.execute("INSERT INTO project_documents(project_id,title,created_by,access_level) VALUES(%s,'Secret',%s,'admin') RETURNING id", (self.project,self.ids[0])).fetchone()['id']
@@ -178,38 +179,35 @@ class WikiTest(unittest.TestCase):
             db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,0,'Secret input')", (version,))
             wiki.enqueue_document(db,self.project,secret,1)
         citation = {'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}
-        with patch.object(wiki,'_generate',return_value=('Derived from both [1]',[citation])): wiki.process_one()
+        seen = []
+        def generate(passages):
+            seen.extend(passages)
+            return ('Derived [1]', [citation])
+        with patch.object(wiki,'_generate',side_effect=generate): wiki.process_one()
+        self.assertNotIn(secret, {row['document_id'] for row in seen})
         page = self.call('', 'GET',user=admin)['page']
-        self.assertEqual(len(page['suggestion_dependencies']),2)
+        self.assertEqual({item['document_id'] for item in page['suggestion_dependencies']}, {self.doc})
         self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=0,expected_suggestion_version=page['suggestion_version']),user=admin)
-        self.call('', 'PATCH',data=wiki.WikiEdit(title='Edited',body='Reviewed derived content [1]',expected_version=1),user=admin)
-        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
+        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Derived [1]')
+        self.assertFalse(self.call('', 'GET',user=admin)['page']['audience_warning'])
+        # Restricting a source afterwards hides the overview from developers and warns the manager.
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
         self.assertIsNone(self.call('', 'GET',user=member)['page'])
-        with self.assertRaises(HTTPException): self.call('/published/{page_id}','GET',page_id=self.project,user=member)
-        with self.assertRaises(HTTPException): self.call('/revisions/{revision}','GET',revision=1,user=member)
+        self.assertTrue(self.call('', 'GET',user=admin)['page']['audience_warning'])
+
+    def test_publishing_is_blocked_when_a_source_is_administrator_only(self):
+        admin, member, _ = self.users
+        self.call('', 'PATCH',data=wiki.WikiEdit(title='Page',body='Text [1]',expected_version=0),user=admin)
         with app.connect() as db:
-            db.execute("UPDATE project_documents SET access_level='developer' WHERE id=%s", (secret,))
-            db.execute('UPDATE projects SET public_intake=true WHERE id=%s', (self.project,))
-        self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Reviewed derived content [1]')
-        with self.assertRaises(HTTPException): self.call('', 'GET',user=self.users[2])
-        sources = self.call('/published/{page_id}','GET',page_id=self.project,user=member)['sources']
-        self.assertEqual({item['document_id'] for item in sources}, {self.doc,secret})
-        with app.connect() as db:
-            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
-        self.assertIsNone(self.call('', 'GET',user=member)['page'])
-        # The secret is still readable to the manager, but no longer an input to
-        # the new suggestion; retaining its old title would drop its protection.
-        self.call('', 'PATCH',data=wiki.WikiEdit(title='Sensitive old title',body='Old [1]',expected_version=2),user=admin)
-        with app.connect() as db:
-            db.execute("UPDATE document_jobs SET status='failed' WHERE version_id=%s", (version,))
-        self.call('/regenerate','POST',user=admin)
-        with patch.object(wiki,'_generate',return_value=('New public [1]',[citation])): wiki.process_one()
-        page = self.call('', 'GET',user=admin)['page']
-        self.assertEqual({d['document_id'] for d in page['suggestion_dependencies']}, {self.doc})
-        self.call('/apply-suggestion','POST',data=wiki.WikiApply(expected_version=3,expected_suggestion_version=page['suggestion_version']),user=admin)
-        self.call('/publish','POST',data=wiki.WikiVersion(expected_version=4),user=admin)
-        page = self.call('', 'GET',user=member)['page']
-        self.assertEqual((page['title'],page['body']), ('Project overview','New public [1]'))
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
+            db.execute("""UPDATE project_wiki SET draft_dependencies=%s::jsonb,citations=%s::jsonb WHERE project_id=%s""",
+                       ('[{"document_id":%d,"version_id":%d,"revision":1,"ordinal":0}]' % (self.doc,self.version),
+                        '[{"document_id":%d,"version_id":%d,"revision":1,"ordinal":0}]' % (self.doc,self.version), self.project))
+        with self.assertRaises(HTTPException) as caught:
+            self.call('/publish','POST',data=wiki.WikiVersion(expected_version=1),user=admin)
+        self.assertEqual(caught.exception.status_code, 409)
 
     def test_legacy_unknown_dependencies_fail_closed(self):
         admin, member, _ = self.users
