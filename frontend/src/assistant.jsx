@@ -78,6 +78,10 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
   </div>
 }
 
+function plainClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented
+}
+
 function citationHref(source) {
   if (source.kind === 'wiki_page') return '/projects/' + source.project_id + '?wiki_page=' + source.page_id + '&wiki_page_revision=' + source.revision
   if (source.kind === 'wiki') return '/projects/' + source.project_id + '?wiki=1&wiki_revision=' + source.revision
@@ -87,7 +91,7 @@ function citationHref(source) {
 
 const WikiMarkdown = lazy(() => import('./wiki-pages').then(module => ({ default: module.WikiMarkdown })))
 
-function WikiCitationDialog({ source, close, trigger }) {
+function WikiCitationDialog({ source, close, trigger, navigate }) {
   const ref = useRef(null)
   const [page, setPage] = useState(null)
   const [error, setError] = useState('')
@@ -115,7 +119,7 @@ function WikiCitationDialog({ source, close, trigger }) {
     {error && <p role="alert" className="error">{error}</p>}
     {page && <><h3>{page.title}</h3>{source.kind === 'wiki_page' ? <Suspense fallback={<p role="status">{tr('Loading source…', '출처를 불러오는 중입니다…', '出典を読み込み中…')}</p>}><WikiMarkdown path={path} body={page.content} /></Suspense> :
       <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.content}</Markdown></div>}
-      <p><a href={citationHref(source)}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
+      <p><a href={citationHref(source)} onClick={event => { if (plainClick(event)) { event.preventDefault(); close(); navigate(citationHref(source)) } }}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
   </dialog>
 }
 
@@ -123,7 +127,7 @@ function receiptText(receipts) {
   return (receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
 }
 
-export function Assistant({ project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
+export function Assistant({ navigate, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
   const [citation, setCitation] = useState(null)
   const [config, setConfig] = useState(null)
   const historyPath = '/agent/history' + (project?.id ? '?project_id=' + project.id : '')
@@ -145,9 +149,10 @@ export function Assistant({ project, applyScreenAction, screen, viewLabel, taskT
   useEffect(() => { store.loadHistory(historyPath); store.schedulePoll(historyPath) }, [historyPath])
 
   function openCitation(event, source) {
-    if (!['wiki_page', 'wiki'].includes(source.kind) || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return
+    if (!plainClick(event)) return
     event.preventDefault()
-    setCitation({source, trigger: event.currentTarget})
+    if (['wiki_page', 'wiki'].includes(source.kind)) setCitation({source, trigger: event.currentTarget})
+    else navigate(citationHref(source))
   }
 
   const recordAction = content => store.recordAction(historyPath, content)
@@ -176,7 +181,7 @@ export function Assistant({ project, applyScreenAction, screen, viewLabel, taskT
         {turn.role==='assistant' && turn.status !== 'pending' && turn.status !== 'failed' ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,
           a: ({href, children}) => {
             const source = (turn.sources || []).find(item => citationHref(item) === href)
-            return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : undefined}>{children}</a>
+            return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : event => { if (href?.startsWith('/projects/') && plainClick(event)) { event.preventDefault(); navigate(href) } }}>{children}</a>
           }}}>{turn.content + (turn.receipts?.length ? '\n\n' + receiptText(turn.receipts) : '')}</Markdown></div> : turn.role === 'assistant' ? null : <p>{turn.content}</p>}
         {!!turn.sources?.length && <div className="agent-sources"><strong>{tr('Sources consulted', '참고 문서', '参照した文書')}</strong><ol>
           {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)} onClick={event => openCitation(event, source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}{source.superseded === true && !['wiki', 'wiki_page'].includes(source.kind) && <> · {tr('Previous version', '이전 버전', '以前のバージョン')}</>}</a></li>)}
@@ -191,7 +196,7 @@ export function Assistant({ project, applyScreenAction, screen, viewLabel, taskT
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}
       </section>)}
-      {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} close={() => setCitation(null)} />}
+      {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} navigate={navigate} close={() => setCitation(null)} />}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
       {error && <p role="alert" className="error">{error}</p>}

@@ -1345,6 +1345,7 @@ function SignedIn({ user, onExpired }) {
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
   const [agentOpen, setAgentOpen] = useState(null)
+  const [linkRevision, setLinkRevision] = useState(0)
   const [tokenOpen, setTokenOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
@@ -1441,6 +1442,22 @@ function SignedIn({ user, onExpired }) {
       setMobileOpen(false)
     })
   }
+  // Open an assistant citation inside the app so the conversation, drafts and pending answers stay mounted.
+  function openLink(href) {
+    const url = new URL(href, window.location.origin)
+    const match = /^\/projects\/([1-9]\d*)\/?$/.exec(url.pathname)
+    const id = match ? Number(match[1]) : null
+    if (url.origin !== window.location.origin || !id || !projects?.some(item => item.id === id)) { window.location.assign(url.href); return }
+    requestLeave(() => {
+      setDeadline(null)
+      setDashboard(false)
+      historyIndex.current += 1
+      history.pushState({ tasklineIndex: historyIndex.current }, '', url.pathname + url.search)
+      setActive(id)
+      setLinkRevision(value => value + 1)
+      setMobileOpen(false)
+    })
+  }
   function openHome() {
     selectProject(null)
     load()
@@ -1482,7 +1499,7 @@ function SignedIn({ user, onExpired }) {
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
-      {project ? <Workspace wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} key={project.id} project={project} user={user} openHome={openHome}
+      {project ? <Workspace key={project.id + ':' + linkRevision} wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
@@ -1493,7 +1510,7 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <Assistant applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
+      {agentOpen !== null && <Assistant navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} />}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
