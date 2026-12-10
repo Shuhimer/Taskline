@@ -13,22 +13,22 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
+    import auth_routes
     import task_updates
     import agent_chat
     import task_files
@@ -288,142 +288,6 @@ def api_token_user(credentials: Annotated[HTTPAuthorizationCredentials | None, D
 
 User = Annotated[dict, Depends(current_user)]
 SessionUser = Annotated[dict, Depends(session_user)]
-
-
-@app.get("/api/health")
-def health():
-    with connect() as db:
-        db.execute("SELECT 1")
-    return {"status": "ok"}
-
-
-@app.get("/api/auth/config")
-def auth_config():
-    return {"auth_mode": sso.auth_mode(), "signup_code_required": bool(os.getenv("SIGNUP_CODE"))}
-
-
-@app.post("/api/auth/register", status_code=201)
-def register(data: Registration, response: Response, request: Request):
-    if sso.auth_mode() != "local":
-        raise HTTPException(404, "Local sign-in is unavailable.")
-    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", data.email):
-        raise HTTPException(422, "Please check the email address.")
-    signup_code = os.getenv("SIGNUP_CODE")
-    if signup_code and not secrets.compare_digest(signup_code.encode(), data.signup_code.encode()):
-        raise HTTPException(403, "The signup code is invalid.")
-    salt = secrets.token_bytes(16)
-    stored = salt.hex() + ":" + password_digest(data.password, salt)
-    with connect() as db:
-        ops.check_register_allowed(db, ops.client_ip(request))
-    try:
-        with connect() as db:
-            user = db.execute(
-                "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s) RETURNING id, name, email, can_create, is_admin, is_viewer",
-                (data.name, data.email, stored),
-            ).fetchone()
-            start_session(db, response, user["id"])
-    except UniqueViolation:
-        raise HTTPException(409, "This email address is already registered.") from None
-    return user
-
-
-@app.post("/api/auth/login")
-def login(data: Credentials, response: Response, request: Request):
-    if sso.auth_mode() != "local":
-        raise HTTPException(404, "Local sign-in is unavailable.")
-    ip = ops.client_ip(request)
-    with connect() as db:
-        ops.check_login_allowed(db, data.email, ip)
-    with connect() as db:
-        user = db.execute(
-            "SELECT id, name, email, password_hash, can_create, is_admin, is_viewer FROM users WHERE email = %s", (data.email,)
-        ).fetchone()
-        stored = user.pop("password_hash", None) if user else None
-        salt, digest = stored.split(":") if stored else ("00" * 16, "0" * 128)
-        matches = secrets.compare_digest(password_digest(data.password, bytes.fromhex(salt)), digest)
-        if user is None or not stored or not matches:
-            ops.record_login(db, data.email, ip, False)
-            db.commit()
-            raise HTTPException(401, "Please check your email address or password.")
-        ops.record_login(db, data.email, ip, True)
-        start_session(db, response, user["id"])
-    return user
-
-
-@app.get("/api/auth/sso/start")
-async def sso_start(request: Request):
-    provider = getattr(request.app.state, "sso_provider", None)
-    if sso.auth_mode() == "local" or provider is None:
-        raise HTTPException(404, "SSO is unavailable.")
-    try:
-        return await provider.start(request)
-    except Exception:
-        logging.getLogger(__name__).exception("SSO authorization failed")
-        raise HTTPException(502, "SSO authorization failed.") from None
-
-
-@app.get("/api/auth/sso/callback")
-async def sso_callback(request: Request):
-    provider = getattr(request.app.state, "sso_provider", None)
-    if sso.auth_mode() == "local" or provider is None:
-        raise HTTPException(404, "SSO is unavailable.")
-    try:
-        profile = await provider.callback(request)
-    except Exception:
-        logging.getLogger(__name__).warning("SSO callback rejected")
-        raise HTTPException(401, "SSO sign-in failed.") from None
-    response = RedirectResponse(url="/", status_code=303, headers={"Cache-Control": "no-store"})
-    with connect() as db:
-        user = identities.resolve_identity(db, profile["issuer"], profile["subject"], profile["name"], profile["email"])
-        start_session(db, response, user["id"])
-    return response
-
-
-@app.get("/api/auth/me")
-def me(user: User):
-    return user
-
-
-@app.post("/api/auth/logout", status_code=204)
-def logout(request: Request):
-    token = request.cookies.get(COOKIE)
-    if token:
-        with connect() as db:
-            db.execute("DELETE FROM sessions WHERE token_hash = %s", (token_digest(token),))
-    response = Response(status_code=204)
-    response.delete_cookie(COOKIE)
-    return response
-
-
-@app.get("/api/auth/token")
-def token_status(user: SessionUser):
-    with connect() as db:
-        token = db.execute(
-            "SELECT expires_at FROM api_tokens WHERE user_id = %s AND expires_at > now()",
-            (user["id"],),
-        ).fetchone()
-    return {"expires_at": token["expires_at"] if token else None}
-
-
-@app.post("/api/auth/token", status_code=201)
-def issue_token(_data: TokenRequest, user: SessionUser, response: Response):
-    token = "tl_" + secrets.token_urlsafe(32)
-    with connect() as db:
-        saved = db.execute(
-            """INSERT INTO api_tokens (user_id, token_hash) VALUES (%s, %s)
-            ON CONFLICT (user_id) DO UPDATE SET
-                token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
-            RETURNING expires_at""",
-            (user["id"], token_digest(token)),
-        ).fetchone()
-    response.headers["Cache-Control"] = "no-store"
-    return {"token": token, "expires_at": saved["expires_at"]}
-
-
-@app.delete("/api/auth/token", status_code=204)
-def revoke_token(user: SessionUser):
-    with connect() as db:
-        db.execute("DELETE FROM api_tokens WHERE user_id = %s", (user["id"],))
 
 
 class MemberInput(BaseModel):
@@ -1517,8 +1381,6 @@ def attachment_bytes(row):
         raise HTTPException(503, "Attachment storage is unavailable.")
 
 
-
-
 if __package__:
     from . import agent, mcp_service
 else:
@@ -1541,11 +1403,6 @@ if __package__:
     from .document_citations import EvidenceSource, valid_sources
 else:
     from document_citations import EvidenceSource, valid_sources
-
-
-
-
-
 
 
 # Register static search routes before the dynamic document ID route.
@@ -1574,3 +1431,4 @@ app.include_router(roster.router_for(sys.modules[__name__]))
 app.include_router(task_files.router_for(sys.modules[__name__]))
 app.include_router(agent_chat.router_for(sys.modules[__name__]))
 app.include_router(task_updates.router_for(sys.modules[__name__]))
+app.include_router(auth_routes.router_for(sys.modules[__name__]))
