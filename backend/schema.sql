@@ -793,3 +793,25 @@ CREATE INDEX IF NOT EXISTS recurring_rules_due ON recurring_rules (next_run_at) 
 CREATE INDEX IF NOT EXISTS recurring_rules_project ON recurring_rules (project_id, id);
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS recurring_rule_id bigint;
 CREATE INDEX IF NOT EXISTS tasks_recurring_rule ON tasks (recurring_rule_id) WHERE recurring_rule_id IS NOT NULL;
+
+-- Indexes on foreign keys used by joins, membership lookups and ON DELETE CASCADE.
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS projects_owner ON projects (owner_id);
+CREATE INDEX IF NOT EXISTS project_members_user ON project_members (user_id);
+CREATE INDEX IF NOT EXISTS tasks_assignee ON tasks (assignee_id) WHERE assignee_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS task_comments_author ON task_comments (author_id);
+CREATE INDEX IF NOT EXISTS task_relations_second ON task_relations (project_id, second_id);
+CREATE INDEX IF NOT EXISTS task_tags_task ON task_tags (project_id, task_id);
+CREATE INDEX IF NOT EXISTS task_creation_requests_project ON task_creation_requests (project_id);
+CREATE INDEX IF NOT EXISTS task_creation_requests_task ON task_creation_requests (task_id);
+CREATE INDEX IF NOT EXISTS agent_history_project ON agent_history (project_id);
+CREATE INDEX IF NOT EXISTS project_visits_project ON project_visits (project_id);
+CREATE INDEX IF NOT EXISTS notifications_project ON notifications (project_id);
+CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets (user_id);
+CREATE INDEX IF NOT EXISTS document_task_links_doc ON document_task_links (project_id, document_id);
+CREATE INDEX IF NOT EXISTS document_upload_intents_user ON document_upload_intents (user_id);
+CREATE INDEX IF NOT EXISTS document_upload_intents_document ON document_upload_intents (document_id);
+CREATE INDEX IF NOT EXISTS wiki_image_links_page ON wiki_image_links (project_id, page_id);
+CREATE INDEX IF NOT EXISTS wiki_image_intents_image ON wiki_image_intents (image_id);
+CREATE INDEX IF NOT EXISTS wiki_image_intents_project ON wiki_image_intents (project_id);
+CREATE INDEX IF NOT EXISTS wiki_images_source_document ON wiki_images (project_id, source_document_id);
