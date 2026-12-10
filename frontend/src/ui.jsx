@@ -1,6 +1,6 @@
 import { t } from './i18n'
-import { Circle, Clock3, CheckCircle2, Ban, X, MessageSquare } from 'lucide-react'
-import { useId, useRef, useLayoutEffect } from 'react'
+import { Circle, Clock3, CheckCircle2, Ban, X, MessageSquare, Ellipsis } from 'lucide-react'
+import { useId, useRef, useLayoutEffect, useState, useEffect } from 'react'
 
 export const statuses = [
   { id: 'todo', label: t("To do"), icon: Circle },
@@ -74,4 +74,28 @@ export function Empty({ icon: Icon, title, text, action }) {
 
 export function AgentButton({ openAgent, expanded }) {
   return <button className="button agent-launch" aria-controls="task-agent-panel" aria-expanded={!!expanded} onClick={openAgent}><MessageSquare size={17} />{t("AI agent")}</button>
+}
+
+// Overflow menu for secondary header actions on narrow screens. items: [{key,label,icon,onClick|href,hidden}]
+export function ActionMenu({ items }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef(null)
+  const id = useId()
+  useEffect(() => {
+    if (!open) return
+    const away = e => { if (root.current && !root.current.contains(e.target)) setOpen(false) }
+    const key = e => { if (e.key === 'Escape') { setOpen(false); root.current?.querySelector('button')?.focus() } }
+    document.addEventListener('pointerdown', away); document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key) }
+  }, [open])
+  const shown = items.filter(item => !item.hidden)
+  if (!shown.length) return null
+  return <div className="actions-more" ref={root}>
+    <button className="button secondary" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Ellipsis size={17} />{t('More', '더보기', 'その他')}</button>
+    {open && <div id={id} className="actions-menu">
+      {shown.map(({ key, label, icon: Icon, onClick, href }) => href
+        ? <a key={key} href={href} download onClick={() => setOpen(false)}>{Icon && <Icon size={16} />}{label}</a>
+        : <button key={key} onClick={() => { setOpen(false); onClick() }}>{Icon && <Icon size={16} />}{label}</button>)}
+    </div>}
+  </div>
 }
