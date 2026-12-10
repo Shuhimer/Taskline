@@ -1068,3 +1068,17 @@ dialog:has(.recurring-panel) { width: min(calc(100% - 1.6rem), 48rem); color: #1
   .rec-item { grid-template-columns: minmax(0, 1fr); }
   .rec-actions { justify-content: flex-start; }
 }
+
+.actions-inline { display: contents; }
+.actions-more { display: none; position: relative; }
+.actions-menu { position: absolute; right: 0; top: calc(100% + .3rem); z-index: 5; min-width: 12rem; display: grid; padding: .3rem; background: #fff; border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 8px 24px #1a233a30; }
+.actions-menu button, .actions-menu a { display: flex; align-items: center; gap: .5rem; padding: .6rem .7rem; border: 0; background: none; border-radius: .35rem; color: #223049; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.actions-menu button:hover, .actions-menu a:hover { background: #eef3fb; }
+@media (max-width: 900px) {
+  .actions-inline { display: none; }
+  .actions-more { display: block; }
+  .topbar .project-actions { flex-wrap: nowrap; }
+}
+@media (max-width: 650px) {
+  .topbar:has(.mobile-nav-toggle) .breadcrumb-home, .topbar:has(.mobile-nav-toggle) .breadcrumb-home + svg { display: none; }
+}

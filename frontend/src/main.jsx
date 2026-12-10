@@ -12,7 +12,7 @@ import { Dashboard, ProjectInsight, TagFilters, tagMatches } from './insights'
 import { MyRequests } from './my-requests'
 import { resetAgentStore } from './agent-store'
 import { CreationSettings, MemberSettings, ProjectLifecycle } from './management'
-import { AgentButton, Brand, Dialog, Empty, IncludeClosed, isClosed } from './ui'
+import { ActionMenu, AgentButton, Brand, Dialog, Empty, IncludeClosed, isClosed } from './ui'
 import { Board, Team, Tree, Wbs, branchInfo } from './boards'
 import { TaskDetails, TaskForm, TransferDialog } from './task-detail'
 import { Assistant, Description, Documents, Roster } from './lazy'
@@ -207,10 +207,25 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         <button className="breadcrumb-home" onClick={openHome}>{t("Home")}</button><ChevronRight size={15} /><h1>{data?.project.name || project.name}</h1>
         <div className="project-actions">
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
-          {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>{t("Project settings")}</button>}
-          {data && <a className="button secondary" href={'/api' + path + '/export/tasks.csv'} download>{t('Export CSV', 'CSV 내보내기', 'CSVを出力')}</a>}
-          {['admin', 'developer'].includes(data?.project.role) && !data.project.archived && <button className="button secondary" onClick={() => setDialog({ kind: 'recurring' })}><Repeat size={15} />{t('Recurring & templates', '반복·템플릿', '繰り返し・テンプレート')}</button>}
-          {!viewerRole && <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>}
+          {(() => {
+            const csv = t('Export CSV', 'CSV 내보내기', 'CSVを出力'), rec = t('Recurring & templates', '반복·템플릿', '繰り返し・テンプレート')
+            const canRecur = ['admin', 'developer'].includes(data?.project.role) && !data.project.archived
+            const secondary = [
+              { key: 'settings', label: t("Project settings"), hidden: data?.project.role !== 'admin', onClick: () => setDialog({ kind: 'members' }) },
+              { key: 'csv', label: csv, hidden: !data, href: '/api' + path + '/export/tasks.csv' },
+              { key: 'recurring', label: rec, icon: Repeat, hidden: !canRecur, onClick: () => setDialog({ kind: 'recurring' }) },
+              { key: 'import', label: t("Import"), hidden: viewerRole || !data, onClick: () => setDialog({ kind: 'import' }) },
+            ]
+            return <>
+              <div className="actions-inline">
+                {!secondary[0].hidden && <button className="button secondary" onClick={secondary[0].onClick}>{secondary[0].label}</button>}
+                {!secondary[1].hidden && <a className="button secondary" href={secondary[1].href} download>{csv}</a>}
+                {!secondary[2].hidden && <button className="button secondary" onClick={secondary[2].onClick}><Repeat size={15} />{rec}</button>}
+                {!viewerRole && <button className="button secondary" disabled={!data} onClick={secondary[3].onClick}>{secondary[3].label}</button>}
+              </div>
+              <ActionMenu items={secondary} />
+            </>
+          })()}
           {!viewerRole && <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>}
         </div>
       </header>
