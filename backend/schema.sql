@@ -397,6 +397,25 @@ CREATE TABLE IF NOT EXISTS document_passages (
 );
 CREATE INDEX IF NOT EXISTS document_passages_search ON document_passages USING gin (to_tsvector('simple', content));
 
+-- External PostgreSQL services may not allow installing optional extensions.
+DO $$
+DECLARE
+    trgm_schema name;
+BEGIN
+    BEGIN
+        CREATE EXTENSION IF NOT EXISTS pg_trgm;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'Skipping optional pg_trgm extension: %', SQLERRM;
+        RETURN;
+    END;
+    SELECT n.nspname INTO trgm_schema FROM pg_extension e
+        JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pg_trgm';
+    IF has_schema_privilege(trgm_schema, 'USAGE') THEN
+        EXECUTE format('CREATE INDEX IF NOT EXISTS document_passages_content_trgm
+            ON document_passages USING gin (lower(content) %I.gin_trgm_ops)', trgm_schema);
+    END IF;
+END $$;
+
 -- Objects are deleted asynchronously after their metadata transaction commits.
 CREATE TABLE IF NOT EXISTS document_object_cleanup (
     storage_key text PRIMARY KEY,

@@ -99,3 +99,42 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
             result = self.client.get(self.base+'/search', params={'q':'common'})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertNotIn(doc, [r['document_id'] for r in result.json()['results']])
+
+    def assert_literal_substring_search(self):
+        with app.connect() as db:
+            db.execute("UPDATE document_passages SET content=%s", ('한국어 핵심요구사항 사례와 perc%sign under_score path\\name rankneedle',))
+            db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,1,'unrelated percXsign underXscore pathname')", (self.docs['everyone'][1],))
+            db.execute("UPDATE project_documents SET title='rankneedle' WHERE id=%s", (self.docs['everyone'][0],))
+            db.execute("UPDATE document_versions SET filename='rankneedle.txt' WHERE id=%s", (self.docs['developer'][1],))
+        for user, levels in ((self.guest, ('everyone',)), (self.developer, ('developer','everyone')),
+                             (self.admin, ('admin','developer','everyone'))):
+            self.actor={'id':user,'is_admin':False}
+            expected={self.docs[level][0] for level in levels}
+            for query in ('심요구', '%', '_', '\\'):
+                with self.subTest(user=user,query=query):
+                    response=self.client.get(self.base+'/search',params={'q':query})
+                    self.assertEqual(response.status_code,200,response.text)
+                    rows=response.json()['results']
+                    self.assertEqual({row['document_id'] for row in rows},expected)
+                    self.assertTrue(all(row['ordinal']==0 for row in rows))
+        self.actor={'id':self.admin,'is_admin':False}
+        rows=self.client.get(self.base+'/search',params={'q':'rankneedle'}).json()['results']
+        self.assertEqual({row['document_id'] for row in rows[:3]}, {self.docs['everyone'][0],self.docs['developer'][0]})
+        self.assertEqual(rows[-1]['document_id'],self.docs['admin'][0])
+        self.assertEqual(len(rows),4)
+        self.assertEqual(len({(row['version_id'],row['ordinal']) for row in rows}),4)
+
+    def test_literal_substrings_without_trigram_index(self):
+        with app.connect() as db:
+            db.execute('DROP INDEX IF EXISTS document_passages_content_trgm')
+        self.assert_literal_substring_search()
+
+    def test_literal_substrings_with_trigram_index(self):
+        with app.connect() as db:
+            installed=db.execute("SELECT to_regclass('document_passages_content_trgm') IS NOT NULL AS installed").fetchone()['installed']
+            available=db.execute("SELECT EXISTS(SELECT 1 FROM pg_available_extensions WHERE name='pg_trgm') AS available").fetchone()['available']
+            can_install=db.execute("SELECT has_database_privilege(current_database(),'CREATE') AS allowed").fetchone()['allowed']
+            if not installed and (not available or not can_install):
+                self.skipTest('pg_trgm extension unavailable or database CREATE not permitted')
+            self.assertTrue(installed, 'Available pg_trgm should be installed with its search index')
+        self.assert_literal_substring_search()

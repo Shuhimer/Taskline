@@ -23,12 +23,12 @@ TASK_SCOPE = (" AND (coalesce(current_setting('taskline.task_scope',true),'')<>'
               "{p},{t},nullif(current_setting('taskline.actor',true),'')::bigint))")
 
 
-def require_document_access(db, project_id, user, write=False):
+def require_document_access(db, project_id, user, write=False, *, lock=False):
     try:
         from .app import get_project
     except ImportError:
         from app import get_project
-    project = get_project(db, project_id, user, lock=True)
+    project = get_project(db, project_id, user, lock=lock)
     if not project.get('documents_enabled'):
         raise HTTPException(404, 'Documents are not available in this project.')
     if write and project['role'] not in ('admin', 'developer'):
@@ -36,14 +36,14 @@ def require_document_access(db, project_id, user, write=False):
     return project
 
 
-def require_document_mutation_access(db, project_id, user):
+def require_document_mutation_access(db, project_id, user, *, lock=True):
     # Lock project first, matching other project writes, then refresh the actor
     # for upload and metadata mutations, including after storage I/O.
-    db.execute('SELECT id FROM projects WHERE id=%s FOR UPDATE', (project_id,))
+    db.execute('SELECT id FROM projects WHERE id=%s ' + ('FOR UPDATE' if lock else 'FOR SHARE'), (project_id,))
     actor = db.execute('SELECT id,is_admin FROM users WHERE id=%s FOR SHARE', (user['id'],)).fetchone()
     if not actor:
         raise HTTPException(404, 'Documents are not available in this project.')
-    return require_document_access(db, project_id, actor, write=True)
+    return require_document_access(db, project_id, actor, write=True, lock=lock)
 
 
 def document_access_module():
@@ -177,7 +177,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
         raise HTTPException(422, 'Invalid document request key.')
     # Authorize before consuming or storing the uploaded content.
     with connect() as db:
-        project = require_document_mutation_access(db, project_id, user)
+        project = require_document_mutation_access(db, project_id, user, lock=False)
         require_upload_policy(db, project_id, document_id, access_level, project)
         if task_id is not None and not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
             raise HTTPException(404, 'Task not found.')
@@ -197,7 +197,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
     key = 'documents/' + secrets.token_urlsafe(32)
     # Reserve an idempotency intent; release the transaction before storage I/O.
     with connect() as db:
-        project = require_document_mutation_access(db, project_id, user)
+        project = require_document_mutation_access(db, project_id, user, lock=False)
         require_upload_policy(db, project_id, document_id, access_level, project, lock=True)
         inserted = db.execute('''INSERT INTO document_upload_intents(project_id,user_id,request_key,fingerprint,state,claim_token,lease_until,storage_key)
             VALUES(%s,%s,%s,%s,'pending',%s,now()+interval '10 minutes',%s) ON CONFLICT DO NOTHING''',
@@ -427,7 +427,7 @@ def install_documents(app, connect, User):
     @app.delete('/api/projects/{project_id}/documents/{document_id}', status_code=204)
     def archive_document(project_id: int, document_id: int, user: User):
         with connect() as db:
-            project = require_document_access(db,project_id,user,write=True)
+            project = require_document_access(db,project_id,user,write=True,lock=True)
             document_row(db,project_id,document_id,role=project['role'],lock=True)
             if project['role'] != 'admin':
                 raise HTTPException(403, 'Project administrator access is required.')

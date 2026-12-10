@@ -229,19 +229,38 @@ def install_document_search(app):
         with connect() as db:
             project = read_project(db, project_id, user)
             visibility = visible_sql(project['role'], d='d')
-            rows = db.execute(f"""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
-                 p.ordinal,p.page,p.content FROM project_documents d
-                 JOIN document_versions v ON v.id=d.current_version_id
-                 JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
-                 JOIN document_passages p ON p.version_id=v.id
-                 WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
-                   AND (%s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
-                   AND (position(lower(%s) in lower(p.content))>0 OR position(lower(%s) in lower(d.title))>0
-                        OR position(lower(%s) in lower(v.filename))>0
-                        OR to_tsvector('simple',p.content) @@ plainto_tsquery('simple',%s))
-                 ORDER BY (position(lower(%s) in lower(d.title))>0 OR position(lower(%s) in lower(v.filename))>0) DESC,
-                          ts_rank_cd(to_tsvector('simple',p.content),plainto_tsquery('simple',%s)) DESC,
-                          d.id,p.ordinal LIMIT %s""", (project_id, task_id, task_id, q, q, q, q, q, q, q, limit)).fetchall()
+            indexed = db.execute("SELECT to_regclass('document_passages_content_trgm') IS NOT NULL AS available").fetchone()['available']
+            params = {'project': project_id, 'task': task_id, 'q': q, 'limit': limit}
+            if indexed:
+                # PostgreSQL LIKE uses backslash as its default escape character.
+                escaped = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+                params['pattern'] = '%' + escaped + '%'
+                substring = 'lower(p.content) LIKE lower(%(pattern)s)'
+            else:
+                substring = 'position(lower(%(q)s) in lower(p.content))>0'
+
+            # Separate metadata hits from passage hits so the latter can use both
+            # GIN indexes. Both branches read the same authorized current versions.
+            rows = db.execute(f"""WITH eligible AS (
+                    SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
+                           (position(lower(%(q)s) in lower(d.title))>0 OR
+                            position(lower(%(q)s) in lower(v.filename))>0) AS metadata_match
+                    FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
+                    JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
+                    WHERE d.project_id=%(project)s AND d.archived_at IS NULL AND ({visibility})
+                    AND (%(task)s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l
+                         WHERE l.document_id=d.id AND l.task_id=%(task)s))
+                ), hits AS (
+                    SELECT e.*,p.ordinal,p.page,p.content FROM eligible e
+                    JOIN document_passages p ON p.version_id=e.version_id WHERE e.metadata_match
+                    UNION ALL
+                    SELECT e.*,p.ordinal,p.page,p.content FROM eligible e
+                    JOIN document_passages p ON p.version_id=e.version_id WHERE NOT e.metadata_match
+                    AND ({substring} OR to_tsvector('simple',p.content) @@ plainto_tsquery('simple',%(q)s))
+                )
+                SELECT document_id,version_id,title,filename,revision,ordinal,page,content FROM hits
+                ORDER BY metadata_match DESC,ts_rank_cd(to_tsvector('simple',content),plainto_tsquery('simple',%(q)s)) DESC,
+                         document_id,ordinal LIMIT %(limit)s""", params).fetchall()
         results = [dict(row) for row in rows]
         try:
             if __package__:
