@@ -7,7 +7,6 @@ import re
 import secrets
 import sys
 import threading
-import time
 from datetime import date
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -26,10 +25,11 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
+    import agent_chat
     import task_files
     import roster
     import dashboards
@@ -1535,224 +1535,11 @@ def agent_status(user: User):
     return agent.status()
 
 
+# Re-exported for the agent_chat module, which reads them from this module.
 if __package__:
     from .document_citations import EvidenceSource, valid_sources
 else:
     from document_citations import EvidenceSource, valid_sources
-
-
-class AgentHistoryEntry(BaseModel):
-    model_config = {"extra": "forbid"}
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=30000)
-    sources: list[EvidenceSource] = Field(default_factory=list, max_length=30)
-
-
-AGENT_PENDING_SECONDS = 120  # a pending reply is failed once its worker has not reported for this long
-AGENT_HEARTBEAT_SECONDS = 20
-AGENT_MAX_CONCURRENT = 2
-AGENT_MAX_PER_MINUTE = 10
-
-
-def agent_history_payload(row, role):
-    payload = row.get("payload") or {}
-    proposals = payload.get("proposals") or []
-    if role in ("viewer", "requester"):
-        # Read-only roles never get write proposals back from the stored conversation.
-        proposals = [item for item in proposals if str(item.get("method", "")).upper() == "GET"]
-    return {"proposals": proposals, "question": payload.get("question"), "tools": payload.get("tools") or [],
-            "receipts": payload.get("receipts") or [], "error": payload.get("error")}
-
-
-@app.get("/api/agent/history")
-def get_agent_history(user: User, project_id: TaskId | None = None):
-    with connect() as db:
-        role = None
-        if project_id is not None:
-            role = get_project(db, project_id, user)["role"]
-        rows = db.execute("""SELECT id,role,content,created_at,sources,status,payload,applied,
-              (status='pending' AND coalesce(heartbeat_at,created_at) < now() - make_interval(secs => %s)) AS timed_out
-            FROM agent_history
-            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
-              AND created_at >= now() - interval '30 days'
-            ORDER BY created_at,id""", (AGENT_PENDING_SECONDS, user["id"], project_id)).fetchall()
-        visible = []
-        for row in rows:
-            verified = valid_sources(db, user["id"], project_id, row["sources"])
-            if verified is not None:
-                row["sources"] = verified
-                if row.pop("timed_out"):
-                    row["status"] = "failed"
-                row.update(agent_history_payload(row, role))
-                row.pop("payload", None)
-                visible.append(row)
-        return visible
-
-
-@app.post("/api/agent/history", status_code=204)
-def add_agent_history(data: AgentHistoryEntry, user: User, project_id: TaskId | None = None):
-    with connect() as db:
-        if project_id is not None:
-            get_project(db, project_id, user)
-        sources = [source.model_dump() for source in data.sources]
-        if sources and (data.role != "assistant" or valid_sources(db, user["id"], project_id, sources) is None):
-            raise HTTPException(422, "Document sources are unavailable.")
-        if sources:
-            db.execute("UPDATE users SET used_document_evidence=true WHERE id=%s AND NOT used_document_evidence", (user["id"],))
-        db.execute("INSERT INTO agent_history(user_id,project_id,role,content,sources) VALUES(%s,%s,%s,%s,%s::jsonb)",
-                   (user["id"], project_id, data.role, data.content, json.dumps(sources)))
-
-
-@app.delete("/api/agent/history", status_code=204)
-def reset_agent_history(user: User, project_id: TaskId | None = None):
-    """Start a fresh conversation: drop this user's stored turns for one scope (a project or the global chat)."""
-    with connect() as db:
-        if project_id is not None:
-            get_project(db, project_id, user)
-        busy = db.execute("""SELECT 1 FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
-            AND status='pending' AND coalesce(heartbeat_at,created_at) >= now() - make_interval(secs => %s) LIMIT 1""",
-            (user["id"], project_id, AGENT_PENDING_SECONDS)).fetchone()
-        if busy:
-            raise HTTPException(409, "Wait for the current answer to finish before starting a new conversation.")
-        db.execute("DELETE FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s", (user["id"], project_id))
-
-
-class AgentApplied(BaseModel):
-    index: int = Field(ge=0, lt=50)
-
-
-@app.post("/api/agent/history/{entry_id}/applied", status_code=204)
-def mark_agent_applied(entry_id: TaskId, data: AgentApplied, user: User):
-    with connect() as db:
-        row = db.execute("""UPDATE agent_history SET applied = CASE WHEN applied @> to_jsonb(%s::int) THEN applied
-            ELSE applied || to_jsonb(%s::int) END WHERE id=%s AND user_id=%s AND role='assistant' RETURNING id""",
-            (data.index, data.index, entry_id, user["id"])).fetchone()
-        if not row:
-            raise HTTPException(404, "Conversation entry not found.")
-
-
-@app.post("/api/agent/chat")
-async def agent_chat(request: Request, data: agent.Chat, user: User):
-    # Client history is untrusted. Only server-stored, currently authorized turns
-    # may be replayed; this remains true if document/model flags later change.
-    with connect() as db:
-        if data.project_id is not None:
-            get_project(db, data.project_id, user)
-        rows = db.execute("""SELECT role,content,sources,payload FROM agent_history
-            WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s AND status='done'
-              AND created_at >= now() - interval '30 days'
-            ORDER BY created_at DESC,id DESC LIMIT 25""", (user['id'], data.project_id)).fetchall()
-        rows.reverse()
-        for row in rows:
-            if row['role'] == 'assistant' and row['payload']:
-                row['content'] = agent_plain_text({'message': row['content'], **row['payload']})
-        if rows and rows[-1]['role'] == 'user' and rows[-1]['content'] == data.message:
-            rows.pop()
-        history = [agent.Turn(role=row['role'], content=row['content'][:6000], sources=row['sources'])
-                   for row in rows if valid_sources(db, user['id'], data.project_id, row['sources']) is not None][-12:]
-        if not document_storage.enabled() and data.history and not any(turn.sources for turn in data.history):
-            used = db.execute("SELECT used_document_evidence FROM users WHERE id=%s", (user["id"],)).fetchone()
-            if used and not used["used_document_evidence"]:
-                history = data.history
-    chat = data.model_copy(update={'history': history})
-    if not data.request_key:
-        return await agent.run_chat(request, chat, user)
-    return await run_stored_chat(request, chat, user)
-
-
-def agent_plain_text(result):
-    proposals = ", ".join(str(item.get("name")) for item in result.get("proposals") or [])
-    receipts = "\n".join(f"{item.get('name')} · {item.get('status')} {item.get('path')}" for item in result.get("receipts") or [])
-    options = " / ".join((result.get("question") or {}).get("options") or [])
-    return "\n".join(part for part in [result.get("message"), options, proposals and "Proposed actions: " + proposals, receipts] if part)[:30000]
-
-
-def agent_stored_result(assistant, role=None):
-    payload = agent_history_payload(assistant, role)
-    return {"message": assistant["content"], "status": assistant["status"], "history_id": assistant["id"],
-            "sources": assistant["sources"], **payload}
-
-
-async def run_stored_chat(request: Request, data: agent.Chat, user):
-    """Persist both turns on the server so a closed tab or navigation never loses the answer."""
-    key = data.request_key
-    def begin():
-        with connect() as db:
-            role = None
-            if data.project_id is not None:
-                role = get_project(db, data.project_id, user)["role"]
-            fresh = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status)
-                VALUES(%s,%s,'user',%s,%s,'done') ON CONFLICT DO NOTHING RETURNING id""",
-                (user["id"], data.project_id, data.message[:30000], key)).fetchone()
-            if fresh:
-                busy = db.execute("""SELECT count(*) FILTER (WHERE status='pending' AND role='assistant'
-                        AND coalesce(heartbeat_at,created_at) > now() - make_interval(secs => %s)) AS running,
-                    count(*) FILTER (WHERE role='user' AND request_key IS NOT NULL AND created_at > now() - interval '1 minute') AS recent
-                    FROM agent_history WHERE user_id=%s AND created_at > now() - interval '1 hour'""",
-                    (AGENT_PENDING_SECONDS, user["id"])).fetchone()
-                if busy["running"] >= AGENT_MAX_CONCURRENT or busy["recent"] > AGENT_MAX_PER_MINUTE:
-                    db.rollback()
-                    raise HTTPException(429, "Too many assistant requests. Wait for the current answers and try again.")
-                assistant = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,heartbeat_at)
-                    VALUES(%s,%s,'assistant','',%s,'pending',now()) RETURNING id""", (user["id"], data.project_id, key)).fetchone()
-                return True, assistant["id"], None, role
-            row = db.execute("""SELECT id,content,sources,status,payload,applied FROM agent_history
-                WHERE user_id=%s AND request_key=%s AND role='assistant'""", (user["id"], key)).fetchone()
-            return False, row["id"] if row else None, row, role
-    first, entry_id, existing, role = await asyncio.to_thread(begin)
-    if not first:
-        if not existing:
-            raise HTTPException(409, "This request key was already used.")
-        return agent_stored_result(existing, role)
-
-    def finish(status, content, payload, sources):
-        with connect() as db:
-            db.execute("UPDATE agent_history SET status=%s,content=%s,payload=%s::jsonb,sources=%s::jsonb WHERE id=%s",
-                       (status, content, json.dumps(jsonable_encoder(payload)), json.dumps(jsonable_encoder(sources)), entry_id))
-
-    def beat():
-        with connect() as db:
-            db.execute("UPDATE agent_history SET heartbeat_at=now() WHERE id=%s AND status='pending'", (entry_id,))
-
-    async def keep_alive():
-        while True:
-            await asyncio.sleep(AGENT_HEARTBEAT_SECONDS)
-            try:
-                await asyncio.to_thread(beat)
-            except Exception:
-                logging.getLogger(__name__).exception("Assistant heartbeat failed")
-
-    async def work():
-        heartbeat = asyncio.ensure_future(keep_alive())
-        try:
-            return await work_inner()
-        finally:
-            heartbeat.cancel()
-
-    async def work_inner():
-        started = time.monotonic()
-        try:
-            result = await agent.run_chat(request, data, user)
-        except HTTPException as failure:
-            await asyncio.to_thread(finish, "failed", "", {"error": str(failure.detail)}, [])
-            raise
-        except Exception:
-            logging.getLogger(__name__).exception("Assistant request failed")
-            await asyncio.to_thread(finish, "failed", "", {"error": "The assistant request failed."}, [])
-            raise
-        payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts")}
-        await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])
-        if time.monotonic() - started > 20:
-            def tell():
-                with connect() as db:
-                    notifications.notify(db, user["id"], "agent_reply", project_id=data.project_id, title=data.message[:120], body=(result.get("message") or "")[:200])
-            await asyncio.to_thread(tell)
-        return {**result, "history_id": entry_id, "status": "done"}
-
-    # The model call runs as its own task: a dropped connection must not cancel it or lose the stored answer.
-    task = asyncio.ensure_future(work())
-    task.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
-    return await asyncio.shield(task)
 
 
 class ProgressInput(BaseModel):
@@ -1956,3 +1743,4 @@ app.include_router(account_recovery.router_for(sys.modules[__name__]))
 app.include_router(dashboards.router_for(sys.modules[__name__]))
 app.include_router(roster.router_for(sys.modules[__name__]))
 app.include_router(task_files.router_for(sys.modules[__name__]))
+app.include_router(agent_chat.router_for(sys.modules[__name__]))
