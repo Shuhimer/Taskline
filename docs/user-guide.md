@@ -208,6 +208,21 @@ Select the circular arrow in the **Reset** column next to a member and confirm t
 
 In edit mode, toggle **Schedule members** below the table. This setting is shared across projects the user participates in. Excluded users are hidden from both view and edit tables and can be included again below; their previous schedules are preserved. Administrators and owners can configure project members, while developers can configure themselves.
 
+## Recurring tasks and templates
+
+Project owners and developers see **Recurring & templates** in the project header (not requesters, viewers, or archived projects).
+
+**Templates** save a task together with all of its subtasks. Under **Templates**, choose a task, name the template, and save. With *Keep the schedule* selected, start and due dates are stored as days from the top task's start date. **Create tasks** applies a template from a start date you choose and shifts every date accordingly. A template holds up to 100 tasks and a project up to 50 templates. You can rename or delete a template if you wrote it or you own the project; a template used by a recurring rule cannot be deleted. To change what a template contains, save the task again as a new template.
+
+**Recurring rules** create tasks automatically. A rule creates either one task (title, description, priority, and a due date a number of days after the start) or the tasks of a template. Choose a schedule such as every week on Monday at 09:00, or select *Cron expression* and enter five fields (minute hour day-of-month month day-of-week; lists, ranges, steps, and month and weekday names work, and when both day-of-month and weekday are given either may match). A schedule may not run more than once an hour. The time zone you pick decides what “09:00” means, including daylight-saving changes, and the form shows the next three run times before you save.
+
+- Tasks are created as the rule's author, unassigned and in *To do*, with today's date (in the rule's time zone) as the start. For a template, the top-level tasks are the ones marked as created by the rule.
+- If the server was down for several periods, only one set of tasks is created and the schedule moves to the next future time.
+- *Skip a run while the previous task is still open* decides what happens when the task from an earlier run is still *To do* or *In progress*. Off (the default): a new task is created every time. On: that run is skipped and the rule shows why.
+- Runs are skipped while the project is archived and continue after it is restored. If the rule's author leaves the project or loses developer access, or its template is deleted, the rule is paused and shows the reason; fix the cause (for example, choose another template) and select **Resume**.
+- **Run now** creates the tasks immediately as you without changing the schedule. **Pause**, **Edit** and **Delete** are available to the rule's author and to project owners; other developers can see rules but not change them. Deleting a rule keeps the tasks it already created.
+- A project can have up to 50 rules. Changes are recorded in the audit log.
+
 ## Project documents
 
 New projects start with documents turned off. In **Project settings → Features**, select **Enable project documents** and save to show the document library and wiki. Turning it off hides both and blocks access through project links and APIs. Turning it back on restores access to retained content under its existing permissions. If the checkbox is unavailable, ask the server operator to configure document storage and enable the document service.

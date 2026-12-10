@@ -756,3 +756,40 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER queue_attachment_object AFTER DELETE OR UPDATE OF storage_key ON task_attachments
     FOR EACH ROW EXECUTE FUNCTION taskline_queue_attachment_object();
+
+-- Task templates and recurring rules.
+CREATE TABLE IF NOT EXISTS task_templates (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    items jsonb NOT NULL,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS task_templates_project ON task_templates (project_id, id);
+
+CREATE TABLE IF NOT EXISTS recurring_rules (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    cron text NOT NULL,
+    timezone text NOT NULL DEFAULT 'UTC',
+    template_id bigint REFERENCES task_templates(id),
+    title text,
+    description text NOT NULL DEFAULT '',
+    priority text NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low')),
+    due_offset_days integer CHECK (due_offset_days BETWEEN 0 AND 3650),
+    skip_if_open boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
+    next_run_at timestamptz NOT NULL,
+    last_run_at timestamptz,
+    last_error text,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (template_id IS NOT NULL OR title IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS recurring_rules_due ON recurring_rules (next_run_at) WHERE enabled;
+CREATE INDEX IF NOT EXISTS recurring_rules_project ON recurring_rules (project_id, id);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS recurring_rule_id bigint;
+CREATE INDEX IF NOT EXISTS tasks_recurring_rule ON tasks (recurring_rule_id) WHERE recurring_rule_id IS NOT NULL;
