@@ -24,10 +24,11 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
+    import project_admin
     import auth_routes
     import task_updates
     import agent_chat
@@ -338,89 +339,6 @@ class CreationPermission(MemberInput):
     allowed: bool
 
 
-@app.get("/api/admin/project-creation")
-def list_creators(user: User):
-    if not user["is_admin"]:
-        raise HTTPException(403, "Administrator access is required.")
-    with connect() as db:
-        return db.execute("SELECT name, email, is_admin, can_create, is_viewer FROM users WHERE is_admin OR can_create OR is_viewer ORDER BY name, id").fetchall()
-
-
-@app.put("/api/admin/administrators")
-def administrator_permission(data: CreationPermission, user: User):
-    with connect() as db:
-        # Serialize administrator changes before checking the actor and remaining admins.
-        db.execute("SELECT pg_advisory_xact_lock(78516432)")
-        actor = db.execute("SELECT is_admin FROM users WHERE id=%s", (user["id"],)).fetchone()
-        if not actor or not actor["is_admin"]:
-            raise HTTPException(403, "System administrator access is required.")
-        target = db.execute("SELECT id, is_admin FROM users WHERE email=%s FOR UPDATE", (data.email,)).fetchone()
-        if not target:
-            raise HTTPException(404, "The registered account was not found.")
-        if target["is_admin"] and not data.allowed and not db.execute(
-            "SELECT 1 FROM users WHERE is_admin AND id<>%s LIMIT 1", (target["id"],)
-        ).fetchone():
-            raise HTTPException(409, "The last system administrator cannot be removed.")
-        ops.audit(db, user["id"], "system_admin_granted" if data.allowed else "system_admin_revoked", target_user_id=target["id"])
-        return db.execute("UPDATE users SET is_admin=%s WHERE id=%s RETURNING id, name, is_admin",
-                          (data.allowed, target["id"])).fetchone()
-
-
-@app.put("/api/admin/viewers")
-def viewer_permission(data: CreationPermission, user: User):
-    """Grant or revoke integrated read-only access to every project."""
-    if not user["is_admin"]:
-        raise HTTPException(403, "System administrator access is required.")
-    with connect() as db:
-        account = db.execute("UPDATE users SET is_viewer=%s WHERE email=%s RETURNING id, name, is_viewer",
-                             (data.allowed, data.email)).fetchone()
-        if not account:
-            raise HTTPException(404, "The registered account was not found.")
-        ops.audit(db, user["id"], "integrated_viewer_granted" if data.allowed else "integrated_viewer_revoked", target_user_id=account["id"])
-        return account
-
-
-@app.put("/api/admin/project-creation")
-def creation_permission(data: CreationPermission, user: User):
-    if not user["is_admin"]:
-        raise HTTPException(403, "Administrator access is required.")
-    with connect() as db:
-        if not data.allowed and db.execute("SELECT 1 FROM users WHERE email=%s AND is_admin", (data.email,)).fetchone():
-            raise HTTPException(409, "System administrators can always create projects.")
-        account = db.execute("UPDATE users SET can_create = %s WHERE email = %s RETURNING id, name, can_create",
-                             (data.allowed, data.email)).fetchone()
-        if not account:
-            raise HTTPException(404, "The registered account was not found.")
-        ops.audit(db, user["id"], "project_creator_granted" if data.allowed else "project_creator_revoked", target_user_id=account["id"])
-        return account
-
-
-@app.get("/api/projects")
-def projects(user: User):
-    with connect() as db:
-        return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
-            r.role, counts.leaf_count, counts.todo, counts.doing
-            FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
-            CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
-            CROSS JOIN LATERAL (
-                SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
-                    count(*) FILTER (WHERE t.status='doing') AS doing
-                FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
-                    (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
-                    AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%s))
-            ) counts
-            WHERE r.role IS NOT NULL
-            ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["id"], user["id"])).fetchall()
-
-
-@app.put("/api/projects/{project_id}/settings", status_code=204)
-def project_settings(project_id: TaskId, data: ProjectInput, user: User):
-    with connect() as db:
-        require_manager(db, project_id, user)
-        db.execute("UPDATE projects SET name=%s, description=%s, public_intake=%s WHERE id=%s",
-                   (data.name, data.description, data.public_intake, project_id))
-
-
 class ProjectFields(BaseModel):
     model_config = {"extra": "forbid"}
     name: Name | None = None
@@ -432,15 +350,6 @@ class ProjectFields(BaseModel):
         if not self.model_fields_set or any(getattr(self, key) is None for key in self.model_fields_set):
             raise ValueError("Provide at least one non-null project field.")
         return self
-
-
-@app.patch("/api/projects/{project_id}/settings", status_code=204)
-def update_project_fields(project_id: TaskId, data: ProjectFields, user: User):
-    fields = data.model_dump(exclude_unset=True)
-    with connect() as db:
-        require_manager(db, project_id, user)
-        db.execute("UPDATE projects SET " + ", ".join(f"{name}=%s" for name in fields) + " WHERE id=%s",
-                   (*fields.values(), project_id))
 
 
 class TaskText(BaseModel):
@@ -455,19 +364,6 @@ def edit_task_text(project_id: TaskId, task_id: TaskId, data: TaskText, user: Us
         get_task(db, project_id, task_id)
         db.execute("UPDATE tasks SET title=%s, description=%s WHERE id=%s",
                    (data.title, data.description, task_id))
-
-
-@app.post("/api/projects", status_code=201)
-def create_project(data: ProjectInput, user: User):
-    if not (user["is_admin"] or user["can_create"]):
-        raise HTTPException(403, "Permission to create projects is required.")
-    with connect() as db:
-        project = db.execute(
-            "INSERT INTO projects (name, description, owner_id, public_intake) VALUES (%s, %s, %s, %s) RETURNING id, name, description, owner_id, public_intake",
-            (data.name, data.description, user["id"], data.public_intake),
-        ).fetchone()
-        db.execute("INSERT INTO project_members (project_id,user_id,role) VALUES (%s, %s, 'admin')", (project["id"], user["id"]))
-        return project
 
 
 def get_project(db, project_id, user, *, lock=False):
@@ -491,109 +387,11 @@ def get_project(db, project_id, user, *, lock=False):
     return project
 
 
-@app.get("/api/projects/{project_id}/capabilities", tags=["Projects"],
-         summary="Inspect the current user's project and task capabilities")
-def project_capabilities(project_id: TaskId, user: User, task_id: TaskId | None = None,
-                         roster_target_id: TaskId | None = None):
-    """Report current permission and state checks; mutation endpoints remain authoritative."""
-    with connect() as db:
-        project = get_project(db, project_id, user)
-        role = project["role"]
-        editor = permissions.can_edit(role)
-        manager = role == "admin"
-        owner = project["owner_id"] == user["id"]
-        own_roster = None
-        if project["roster_enabled"] and editor:
-            own_roster = db.execute("""SELECT u.roster_managed FROM users u JOIN project_members m
-                ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s""",
-                (project_id, user["id"])).fetchone()
-        result = {
-            "project_id": project_id, "role": project["role"],
-            "is_owner": owner, "is_system_admin": bool(user["is_admin"]),
-            "project": {
-                "view": True, "create_top_level_task": permissions.can_create_task(role),
-                "view_all_tasks": permissions.sees_all_tasks(role),
-                "create_subtask": editor, "import_under_existing_parent": editor,
-                "edit_tasks": editor, "transfer_tasks": editor,
-                "manage_settings_members_tags": manager,
-                "transfer_ownership": bool(owner or user["is_admin"]),
-                "view_roster": bool(project["roster_enabled"] and permissions.sees_all_tasks(role)),
-                "view_documents": bool(project.get("documents_enabled") or project.get("shared_documents_available")),
-                "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
-                "edit_other_members_roster": bool(project["roster_enabled"] and manager),
-                "comment_and_attach": permissions.can_participate(role),
-            },
-        }
-        if task_id is not None:
-            task = get_task(db, project_id, task_id)
-            leaf = not has_children(db, project_id, task_id)
-            if not leaf:
-                task = lookup_task_rows(db, project_id, [task_id])[0]
-            status, mine = task["status"], task["assignee_id"] == user["id"]
-            result["task"] = {
-                "id": task_id, "status": status, "is_leaf": leaf,
-                "assigned_to_me": mine,
-                "actions": {
-                    "edit_text_schedule_tags_relationships": editor,
-                    "add_child": editor and (not leaf or status not in ("doing", "rejected")),
-                    "schedule_due_date_is_derived": not leaf,
-                    "transfer": editor,
-                    "claim": editor and leaf and (status == "todo" or (status == "doing" and mine)),
-                    "complete": editor and leaf and mine and status in ("doing", "done"),
-                    "reject": editor and leaf and (status in ("todo", "rejected") or (status == "doing" and mine)),
-                    "release": editor and leaf and (status == "todo" or (status == "doing" and mine)),
-                    "reopen": editor and leaf and status in ("todo", "done", "rejected"),
-                    "set_progress": editor and leaf and mine and status == "doing",
-                    "reassign": manager and leaf and status == "doing",
-                    "delete": manager and leaf and status in ("done", "rejected"),
-                    "comment_and_attach": permissions.can_participate(role),
-                },
-            }
-        if roster_target_id is not None:
-            member = db.execute("""SELECT u.roster_managed FROM users u JOIN project_members m
-                ON m.user_id=u.id WHERE m.project_id=%s AND u.id=%s""",
-                (project_id, roster_target_id)).fetchone()
-            permitted = bool(project["roster_enabled"] and member and
-                             (manager or (editor and roster_target_id == user["id"])))
-            result["roster_target"] = {
-                "user_id": roster_target_id, "is_member": bool(member),
-                "managed": bool(member and member["roster_managed"]),
-                "change_managed": permitted,
-                "edit_schedule": bool(permitted and member["roster_managed"]),
-            }
-        return result
-
-
-@app.get("/api/projects/{project_id}/transfer-destinations", tags=["Projects"],
-         summary="List visible projects and transfer eligibility")
-def transfer_destinations(project_id: TaskId, user: User):
-    """List only projects visible to the caller; transfers require editing both projects."""
-    with connect() as db:
-        source = get_project(db, project_id, user)
-        source_editable = permissions.can_edit(source["role"])
-        rows = db.execute("""SELECT p.id, p.name, r.role FROM projects p
-            CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
-            WHERE p.id<>%s AND r.role IS NOT NULL ORDER BY p.name, p.id""", (user["id"], project_id)).fetchall()
-        return {"source_project_id": project_id, "source_editable": source_editable,
-                "destinations": [{**row, "editable": permissions.can_edit(row["role"]),
-                                  "can_transfer": source_editable and permissions.can_edit(row["role"])}
-                                 for row in rows]}
-
-
 def require_manager(db, project_id, user, *, lock=True):
     project = get_project(db, project_id, user, lock=lock)
     if project["role"] != "admin":
         raise HTTPException(403, "Project administrator access is required.")
     return project
-
-
-@app.put("/api/projects/{project_id}/access")
-def project_access(project_id: TaskId, data: ProjectAccess, user: User):
-    with connect() as db:
-        require_manager(db, project_id, user)
-        ops.audit(db, user["id"], "public_intake_changed", project_id=project_id, public_intake=data.public_intake)
-        return db.execute("UPDATE projects SET public_intake=%s WHERE id=%s RETURNING public_intake",
-                          (data.public_intake, project_id)).fetchone()
 
 
 def configured_directory(request: Request):
@@ -602,63 +400,6 @@ def configured_directory(request: Request):
         provider = directory_provider.load_provider()
         request.app.state.directory_provider = provider
     return provider
-
-
-@app.get("/api/projects/{project_id}/directory", response_model=DirectoryPage)
-def search_directory(project_id: TaskId, request: Request, user: User,
-                     q: Annotated[str, Query(max_length=120)] = "",
-                     department: Annotated[str | None, Query(max_length=512)] = None,
-                     cursor: Annotated[str | None, Query(max_length=512)] = None):
-    with connect() as db:
-        require_manager(db, project_id, user, lock=False)
-        provider = configured_directory(request)
-        try:
-            return DirectoryPage.model_validate(provider.search(db, query=q.strip(), department=department, cursor=cursor))
-        except ValidationError:
-            raise HTTPException(502, "The directory provider returned invalid data.") from None
-
-
-@app.post("/api/projects/{project_id}/members")
-def assign_member(project_id: TaskId, data: MemberRole, request: Request, user: User):
-    with connect() as db:
-        project = require_manager(db, project_id, user)
-        if data.email is not None:
-            member = db.execute("SELECT id, name FROM users WHERE email=%s", (data.email,)).fetchone()
-        else:
-            provider = configured_directory(request)
-            identity = provider.resolve(db, key=data.directory_key)
-            if identity is None:
-                raise HTTPException(404, "The directory entry was not found.")
-            if type(provider) is directory_provider.LocalDirectory:
-                member = db.execute("SELECT id,name FROM users WHERE id=%s", (identity["user_id"],)).fetchone()
-            else:
-                try:
-                    identity = DirectoryIdentity.model_validate(identity)
-                except ValidationError:
-                    raise HTTPException(502, "The directory provider returned invalid data.") from None
-                member = identities.resolve_identity(db, identity.issuer, identity.subject, identity.name, identity.email)
-        if not member:
-            raise HTTPException(404, "The registered account was not found.")
-        if member["id"] == project["owner_id"] and data.role != "admin":
-            raise HTTPException(409, "The owner must retain administrator access.")
-        db.execute("""INSERT INTO project_members (project_id,user_id,role) VALUES (%s,%s,%s)
-                   ON CONFLICT (project_id,user_id) DO UPDATE SET role=excluded.role""",
-                   (project_id, member["id"], data.role))
-        ops.audit(db, user["id"], "member_set", project_id=project_id, target_user_id=member["id"], role=data.role)
-        return {"id": member["id"], "name": member["name"]}
-
-
-@app.delete("/api/projects/{project_id}/members/{member_id}", status_code=204)
-def remove_member(project_id: TaskId, member_id: TaskId, user: User):
-    with connect() as db:
-        project = require_manager(db, project_id, user)
-        if project["owner_id"] == member_id:
-            raise HTTPException(409, "The project owner cannot be removed.")
-        if db.execute("SELECT 1 FROM tasks WHERE project_id=%s AND assignee_id=%s AND status='doing'",
-                      (project_id, member_id)).fetchone():
-            raise HTTPException(409, "Complete or release the active task first.")
-        db.execute("DELETE FROM project_members WHERE project_id=%s AND user_id=%s", (project_id, member_id))
-        ops.audit(db, user["id"], "member_removed", project_id=project_id, target_user_id=member_id)
 
 
 def scope_sql(project="t.project_id", task="t.id"):
@@ -1432,3 +1173,4 @@ app.include_router(task_files.router_for(sys.modules[__name__]))
 app.include_router(agent_chat.router_for(sys.modules[__name__]))
 app.include_router(task_updates.router_for(sys.modules[__name__]))
 app.include_router(auth_routes.router_for(sys.modules[__name__]))
+app.include_router(project_admin.router_for(sys.modules[__name__]))
