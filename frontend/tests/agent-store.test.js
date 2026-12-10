@@ -56,3 +56,20 @@ test('a pending answer is re-read until the server finishes it', async () => {
   assert.equal(store.getState(path).turns[1].content, 'a')
   store.resetAgentStore()
 })
+
+test('reset deletes the stored conversation and keeps it on failure', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history?project_id=5'
+  globalThis.nextReply = { body: [{ id: 1, role: 'user', content: 'Hi', status: 'done' }] }
+  await store.loadHistory(path)
+  store.update(path, { message: 'draft' })
+  globalThis.nextReply = { status: 409, body: { detail: 'Wait for the current answer to finish before starting a new conversation.' } }
+  assert.equal(await store.reset(path), false)
+  assert.equal(store.getState(path).turns.length, 1)
+  assert.match(store.getState(path).error, /Wait/)
+  globalThis.nextReply = { status: 204, body: null }
+  assert.equal(await store.reset(path), true)
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['/api' + path, 'DELETE'])
+  assert.equal(store.getState(path).turns.length, 0)
+  assert.equal(store.getState(path).message, '')
+})

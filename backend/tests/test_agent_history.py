@@ -65,6 +65,24 @@ class HistoryPostgresTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             self.add(self.users[1], 'blocked', self.project)
 
+    def test_reset_only_clears_own_scope_and_waits_for_pending_answers(self):
+        self.add(self.users[0], 'global')
+        self.add(self.users[0], 'first', self.project)
+        self.add(self.users[1], 'other', self.project)
+        app.reset_agent_history(self.users[0], self.project)
+        self.assertEqual(app.get_agent_history(self.users[0], self.project), [])
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[0])], ['global'])
+        self.assertEqual([r['content'] for r in app.get_agent_history(self.users[1], self.project)], ['other'])
+        with app.connect() as db:
+            db.execute("INSERT INTO agent_history(user_id,project_id,role,content,status) VALUES(%s,%s,'assistant','','pending')", (self.ids[0], self.project))
+        with self.assertRaises(HTTPException) as busy:
+            app.reset_agent_history(self.users[0], self.project)
+        self.assertEqual(busy.exception.status_code, 409)
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET heartbeat_at=now()-interval '1 hour', created_at=now()-interval '1 hour' WHERE status='pending'")
+        app.reset_agent_history(self.users[0], self.project)
+        self.assertEqual(app.get_agent_history(self.users[0], self.project), [])
+
     def test_expired_rows_hidden_and_purged(self):
         self.add(self.users[0], 'old')
         with app.connect() as db:

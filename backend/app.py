@@ -1689,6 +1689,20 @@ def add_agent_history(data: AgentHistoryEntry, user: User, project_id: TaskId | 
                    (user["id"], project_id, data.role, data.content, json.dumps(sources)))
 
 
+@app.delete("/api/agent/history", status_code=204)
+def reset_agent_history(user: User, project_id: TaskId | None = None):
+    """Start a fresh conversation: drop this user's stored turns for one scope (a project or the global chat)."""
+    with connect() as db:
+        if project_id is not None:
+            get_project(db, project_id, user)
+        busy = db.execute("""SELECT 1 FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
+            AND status='pending' AND coalesce(heartbeat_at,created_at) >= now() - make_interval(secs => %s) LIMIT 1""",
+            (user["id"], project_id, AGENT_PENDING_SECONDS)).fetchone()
+        if busy:
+            raise HTTPException(409, "Wait for the current answer to finish before starting a new conversation.")
+        db.execute("DELETE FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s", (user["id"], project_id))
+
+
 class AgentApplied(BaseModel):
     index: int = Field(ge=0, lt=50)
 

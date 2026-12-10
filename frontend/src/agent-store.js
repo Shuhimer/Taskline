@@ -101,6 +101,19 @@ export async function send(path, { text, projectId, screen, applyChanges, onScre
   }
 }
 
+export async function reset(path) {
+  try {
+    await api(path, { method: 'DELETE' })
+  } catch (failure) {
+    update(path, { error: failure.message })
+    return false
+  }
+  clearTimeout(polls.get(path))
+  polls.delete(path)
+  update(path, { turns: [], error: '', loadError: '', busy: false, message: '' })
+  return true
+}
+
 export async function recordAction(path, content) {
   update(path, current => ({ turns: [...current.turns, { role: 'assistant', content, status: 'done' }] }))
   try { await api(path, { method: 'POST', body: { role: 'assistant', content: content.slice(0, 30000), sources: [] } }) }

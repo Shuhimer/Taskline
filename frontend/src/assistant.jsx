@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { MessageSquare, X } from 'lucide-react'
+import { MessageSquare, RotateCcw, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api } from './api'
@@ -165,7 +165,10 @@ export function Assistant({ navigate, project, applyScreenAction, screen, viewLa
     <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
       {elsewhere > 0 && <small className="muted" role="status">{tr('Another conversation is still answering.', '다른 대화에서 응답을 생성 중입니다.', '別の会話で回答を生成中です。')}</small>}
       <small>{[project?.name, viewLabel, screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
-      <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></header>
+      <div className="agent-header-actions">
+        <button type="button" className="button secondary" disabled={!turns.length || busy} onClick={() => { if (window.confirm(tr('Delete this conversation and start a new one?', '이 대화를 삭제하고 새 대화를 시작할까요?', 'この会話を削除して新しい会話を始めますか？'))) store.reset(historyPath) }}>
+          <RotateCcw size={15} /> {tr('New conversation', '새 대화', '新しい会話')}</button>
+        <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></div></header>
     <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
       {config && !config.enabled && <p className="agent-unavailable" role="status">{tr("You can start a conversation once an administrator configures the AI connection.")}</p>}
       {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => store.loadHistory(historyPath, { force: true })}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
