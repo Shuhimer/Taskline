@@ -610,6 +610,7 @@ dialog:has(.task-entry-form) .dialog-heading { position: sticky; top: -1.2rem; z
 .metrics div{display:grid;gap:.25rem;background:#f1f5f9;padding:.75rem;border-radius:.45rem;}
 .metrics strong{font-size:1.3rem;}
 .trend {display:flex;gap:.4rem;overflow-x:auto;align-items:end;padding:.5rem 0;}
+.trend:focus-visible {outline:2px solid var(--accent);outline-offset:2px;border-radius:.3rem;}
 .trend>div{display:grid;text-align:center;gap:.22rem;min-width:3rem;flex:1;font-variant-numeric:tabular-nums;}
 .trend i{display:block;background:#477794;border-radius:.2rem .2rem 0 0;}
 .history li{overflow-wrap:anywhere;margin:.45rem 0;}
@@ -1006,7 +1007,7 @@ table.roster-wide { min-width: calc(10rem + var(--days) * 1.45rem); }
 
 /* Notifications, requests and project lifecycle */
 .notification-link { display: flex; align-items: center; gap: .5rem; }
-.notification-count { margin-left: auto; min-width: 1.35rem; padding: 0 .4rem; border-radius: 999px; background: #e5484d; color: #fff; font-size: .75rem; line-height: 1.35rem; text-align: center; }
+.notification-count { margin-left: auto; min-width: 1.35rem; padding: 0 .4rem; border-radius: 999px; background: #c62d33; color: #fff; font-size: .75rem; line-height: 1.35rem; text-align: center; }
 .notification-panel { min-width: 0; width: 100%; }
 dialog:has(.notification-panel) { width: min(calc(100% - 1.6rem), 40rem); color: #192237; }
 .notification-actions { display: flex; justify-content: flex-end; margin-bottom: .75rem; }

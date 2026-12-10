@@ -23,7 +23,7 @@ Start planning and complex implementation with Sol. When escalating to Astra, pr
 ## Taskline workflow
 
 - This configuration is a development Codex harness. The service's AI assistant configuration and API tools are managed in `backend/agent.py` and `.env.example`.
-- The coordinator first defines the requested scope and completion criteria. Check UI behavior in `frontend/src`, API permissions and state transitions in `backend/app.py`, data integrity in `backend/schema.sql`, and user-visible behavior in `docs/user-guide.md`.
+- The coordinator first defines the requested scope and completion criteria. Check UI behavior in `frontend/src`, API permissions and state transitions in the route modules under `backend/` (for example `task_routes.py`, `project_admin.py`), with shared helpers in `backend/app.py`, data integrity in `backend/schema.sql`, and user-visible behavior in `docs/user-guide.md`.
 - For example, handle CSV copy changes directly or assign them to implementation. If parent task progress and dashboard numbers differ, algorithms traces the derivation rules. If a permission change affects both UI and API contracts, planning defines scope and validation scenarios.
 - With dependencies installed, run `./scripts/check` from the repository root for backend and frontend tests and the production build. Follow the README and user guide for local setup.
 - Verify actual behavior along changed paths. Check permissions with different roles and private projects, tree aggregation with parent, child, and closed states, and UI at the requested screen size along normal interaction paths. Run PostgreSQL or browser checks separately when needed; containers are optional.

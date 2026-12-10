@@ -677,6 +677,20 @@ def attachments_external():
     return os.getenv("TASKLINE_ATTACHMENTS_EXTERNAL", "").lower() == "true"
 
 
+def check_attachment_access(project_id, task_id, user):
+    """Refuse callers who may not attach to this task before any object is uploaded."""
+    if attachments_external():
+        with connect() as db:
+            require_participant(db, project_id, user)
+            get_task(db, project_id, task_id)
+
+
+def check_task_creation_access(project_id, data, user):
+    if attachments_external():
+        with connect() as db:
+            require_task_creator(get_project(db, project_id, user), data.parent_id)
+
+
 def stage_attachment(content):
     """Return (content, storage_key, head) for an INSERT/UPDATE; external objects are queued for cleanup until committed."""
     if not attachments_external():

@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, StringConstraints, model_validator
 
 MAX_DOCUMENT = 10 * 1024 * 1024
 RETAINED_VERSIONS = 3

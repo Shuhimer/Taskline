@@ -66,7 +66,7 @@ def router_for(main):
     @router.get("/api/projects/{project_id}/export/tasks.csv", tags=["Projects"])
     def export_tasks(project_id: TaskId, user: User):
         with main.connect() as db:
-            project = main.get_project(db, project_id, user)
+            main.get_project(db, project_id, user)
             rows = db.execute("""SELECT t.id,t.parent_id,t.title,t.description,t.priority,t.status,t.planned_start,t.due_date,
                     t.manual_progress,u.name AS assignee FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id
                 WHERE t.project_id=%s""" + main.scope_sql() + " ORDER BY t.sort_position,t.id", (project_id,)).fetchall()

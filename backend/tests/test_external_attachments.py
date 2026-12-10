@@ -80,6 +80,17 @@ class ExternalAttachmentTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             document_storage.get(second)
 
+    def test_unauthorized_upload_stores_no_object(self):
+        from fastapi import HTTPException
+        with app.connect() as db:
+            uid = db.execute("INSERT INTO users(name,email,password_hash) VALUES('x','x@example.test','x') RETURNING id").fetchone()['id']
+        outsider = {'id': uid, 'name': 'x', 'email': 'x@example.test', 'is_admin': False}
+        with self.assertRaises(HTTPException):
+            app.add_attachment(self.project, self.task, outsider, self.upload(PNG))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.queue(), [])
+        self.assertEqual([p for p in Path(self.dir.name).rglob('*') if p.is_file()], [])
+
     def test_failed_storage_leaves_no_row(self):
         with mock.patch.object(document_storage, 'put', side_effect=OSError('down')):
             with self.assertRaises(app.HTTPException) as caught:

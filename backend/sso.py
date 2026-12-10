@@ -7,7 +7,6 @@ import secrets
 from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth
-from fastapi import HTTPException
 from starlette.responses import RedirectResponse
 
 
