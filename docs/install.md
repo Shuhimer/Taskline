@@ -155,3 +155,7 @@ Document levels are scoped to project access: Everyone, Developer (default), and
 Existing wiki drafts, suggestions, published pages, and revision history created before source-dependency tracking have unknown source permissions and are hidden, including from administrators. A project administrator can regenerate a suggestion from current accessible sources, review and apply it, then republish; new versions track all model inputs.
 
 User-authored wiki pages are separate from the generated project overview. Project members can draft pages; authors and effective administrators can publish, while publication to all project-accessible users requires an administrator. Uploaded or document-derived wiki images use private project storage and are checked on every read. Back up their objects with the database; keeping a stable link does not bypass later access changes.
+
+## Recurring tasks
+
+Recurring rules run inside the API process: every minute it creates the tasks of rules that are due. With several API instances each rule is claimed by only one of them, so nothing is created twice. Time zones use the system time zone database (the `tzdata` package is in `backend/requirements.txt`). No extra worker or configuration is needed.

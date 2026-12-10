@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createRoot } from 'react-dom/client'
 import {
   BarChart3, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, ClipboardList, Folder, FolderOpen, GitBranch, Menu,
-  CalendarDays, Home, LayoutGrid, Plus, Search, UsersRound, X,
+  CalendarDays, Repeat, Home, LayoutGrid, Plus, Search, UsersRound, X,
 } from 'lucide-react'
 import { textMatcher } from './search'
 import { api } from './api'
@@ -20,6 +20,7 @@ import { TaskList } from './task-list'
 import { NewProject, Sidebar } from './sidebar'
 import { TokenDialog } from './account'
 import { AuthScreen } from './auth'
+import { RecurringDialog } from './recurring'
 import './styles.css'
 
 
@@ -190,6 +191,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {!deadline && dialog?.kind === 'detail' && !current && <Dialog title={t("View tasks")} close={closeDialog}><p>{t("Task not found.")}</p></Dialog>}
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
+          {dialog?.kind === 'recurring' && <RecurringDialog path={path} tasks={data.tasks} close={closeDialog} onChanged={refresh} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
@@ -207,6 +209,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           <AgentButton expanded={agentOpen} openAgent={openAgent} />
           {data?.project.role === 'admin' && <button className="button secondary" onClick={() => setDialog({ kind: 'members' })}>{t("Project settings")}</button>}
           {data && <a className="button secondary" href={'/api' + path + '/export/tasks.csv'} download>{t('Export CSV', 'CSV 내보내기', 'CSVを出力')}</a>}
+          {['admin', 'developer'].includes(data?.project.role) && !data.project.archived && <button className="button secondary" onClick={() => setDialog({ kind: 'recurring' })}><Repeat size={15} />{t('Recurring & templates', '반복·템플릿', '繰り返し・テンプレート')}</button>}
           {!viewerRole && <button className="button secondary" disabled={!data} onClick={() => setDialog({ kind: 'import' })}>{t("Import")}</button>}
           {!viewerRole && <button className="button primary" disabled={!data} onClick={() => newTask(null)}><Plus size={16} />{t(" New task")}</button>}
         </div>
