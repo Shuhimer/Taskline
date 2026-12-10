@@ -196,7 +196,7 @@ export function ProjectInsight({path,data,openTask}) {
       </section>
       <section><h3>{tr("Completions over the past 13 months")}</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">{tr("Loading completion trend.")}</p>}
         {rows.length>1 && <div className="trend-summary"><strong>{tr("This month")} {rows.at(-1).completed}{tr("","건","件")}</strong><span>{tr("Last month")} {rows.at(-2).completed}{tr("","건","件")}</span></div>}
-        <div className="trend" aria-label={tr("Tasks completed per month")}>{rows.map(r=><div key={r.month} title={r.month+tr(" · completed ")+r.completed+tr("","건","件")}><span>{r.completed}</span><i style={{height:(r.completed/max*58)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
+        <div className="trend" role="group" tabIndex={0} aria-label={tr("Tasks completed per month")}>{rows.map(r=><div key={r.month} title={r.month+tr(" · completed ")+r.completed+tr("","건","件")}><span>{r.completed}</span><i style={{height:(r.completed/max*58)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
       </section>
       <section><h3>{tr("Top-level group progress")}<small>{groups.length}{tr("","개","件")}</small></h3>
         {groups.length ? <ul className="overview-list">{groups.map(task=><li key={task.id}>

@@ -155,6 +155,7 @@ def router_for(main):
                 digest.update(len(part).to_bytes(8, 'big'))
                 digest.update(part)
         fingerprint = digest.hexdigest()
+        main.check_task_creation_access(project_id, data, user)   # before anything is written to object storage
         staged = [main.stage_attachment(content) for _, content in attachments]
         with main.connect() as db:
             project = main.get_project(db, project_id, user, lock=True)

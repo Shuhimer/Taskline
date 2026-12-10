@@ -159,3 +159,7 @@ User-authored wiki pages are separate from the generated project overview. Proje
 ## Recurring tasks
 
 Recurring rules run inside the API process: every minute it creates the tasks of rules that are due. With several API instances each rule is claimed by only one of them, so nothing is created twice. Time zones use the system time zone database (the `tzdata` package is in `backend/requirements.txt`). No extra worker or configuration is needed.
+
+## Web server headers
+
+The bundled nginx image compresses JSON/CSS/JS, caches `/assets/` for a year (files are content-hashed) and serves `index.html` with `no-cache`. It also sends `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and a Content-Security-Policy on the app page. It does not send `Strict-Transport-Security`: TLS terminates at your proxy or load balancer, so set HSTS there.

@@ -22,6 +22,7 @@ def router_for(main):
     def replace_attachment(project_id: main.TaskId, task_id: main.TaskId, attachment_id: main.TaskId, user: main.User,
                            file: Annotated[UploadFile, File()]):
         filename, content = main.read_attachment(file)
+        main.check_attachment_access(project_id, task_id, user)   # before anything is written to object storage
         stored, key, head = main.stage_attachment(content)
         with main.connect() as db:
             main.require_participant(db, project_id, user)
@@ -38,6 +39,7 @@ def router_for(main):
         project_id: main.TaskId, task_id: main.TaskId, user: main.User, file: Annotated[UploadFile, File()],
     ):
         filename, content = main.read_attachment(file)
+        main.check_attachment_access(project_id, task_id, user)   # before anything is written to object storage
         stored, key, head = main.stage_attachment(content)
         with main.connect() as db:
             main.require_participant(db, project_id, user)
