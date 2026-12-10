@@ -1,9 +1,7 @@
 import asyncio
 import hashlib
-import io
 import json
 import logging
-import warnings
 import os
 import re
 import secrets
@@ -14,10 +12,8 @@ from datetime import date
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 import psycopg
-from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -30,10 +26,11 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
 
 if __package__:
-    from . import roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
+    import task_files
     import roster
     import dashboards
     import directory_provider
@@ -1519,91 +1516,6 @@ def attachment_bytes(row):
         raise HTTPException(503, "Attachment storage is unavailable.")
 
 
-@app.put("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}", status_code=204)
-def replace_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User,
-                       file: Annotated[UploadFile, File()]):
-    filename, content = read_attachment(file)
-    stored, key, head = stage_attachment(content)
-    with connect() as db:
-        require_participant(db, project_id, user)
-        get_task(db, project_id, task_id)
-        if not db.execute("""UPDATE task_attachments SET filename=%s, size_bytes=%s, content=%s, storage_key=%s, head=%s
-                            WHERE id=%s AND task_id=%s AND uploaded_by=%s""",
-                          (filename, len(content), stored, key, head, attachment_id, task_id, user["id"])).rowcount:
-            raise HTTPException(404, "Replaceable attachment not found.")
-        commit_attachment(db, key)
-
-
-@app.post("/api/projects/{project_id}/tasks/{task_id}/attachments", status_code=201)
-def add_attachment(
-    project_id: TaskId, task_id: TaskId, user: User, file: Annotated[UploadFile, File()],
-):
-    filename, content = read_attachment(file)
-    stored, key, head = stage_attachment(content)
-    with connect() as db:
-        require_participant(db, project_id, user)
-        get_task(db, project_id, task_id)
-        created = db.execute(
-            """INSERT INTO task_attachments (task_id, uploaded_by, filename, size_bytes, content, storage_key, head)
-            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (task_id, user["id"], filename, len(content), stored, key, head),
-        ).fetchone()
-        commit_attachment(db, key)
-        return created
-
-
-@app.get("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}")
-def download_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User):
-    with connect() as db:
-        get_project(db, project_id, user)
-        attachment = db.execute(
-            """SELECT a.filename, a.content, a.storage_key FROM task_attachments a JOIN tasks t ON t.id = a.task_id
-            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
-            (project_id, task_id, attachment_id),
-        ).fetchone()
-    if attachment is None:
-        raise HTTPException(404, "Attachment not found.")
-    return Response(
-        content=attachment_bytes(attachment), media_type="application/octet-stream",
-        headers={
-            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment["filename"], safe=""),
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, no-store",
-        },
-    )
-
-
-@app.get("/api/projects/{project_id}/tasks/{task_id}/attachments/{attachment_id}/preview")
-def preview_attachment(project_id: TaskId, task_id: TaskId, attachment_id: TaskId, user: User,
-                       size: Literal["thumb", "full"] = "full"):
-    with connect() as db:
-        get_project(db, project_id, user)
-        attachment = db.execute(
-            """SELECT a.content, a.storage_key FROM task_attachments a JOIN tasks t ON t.id = a.task_id
-            WHERE t.project_id = %s AND t.id = %s AND a.id = %s""" + scope_sql(),
-            (project_id, task_id, attachment_id),
-        ).fetchone()
-    if attachment is None:
-        raise HTTPException(404, "Attachment not found.")
-    try:
-        # Decode and re-encode only bounded raster images. Never serve uploaded bytes inline.
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(attachment_bytes(attachment)), formats=("PNG", "JPEG", "GIF", "WEBP")) as image:
-                if image.width * image.height > 20_000_000:
-                    raise ValueError("Image too large")
-                image.seek(0)
-                image.load()
-                oriented = ImageOps.exif_transpose(image)
-                oriented.thumbnail((240, 160) if size == "thumb" else (2048, 2048))
-                output = io.BytesIO()
-                oriented.convert("RGBA" if "A" in oriented.getbands() or "transparency" in oriented.info else "RGB").save(output, format="PNG")
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise HTTPException(404, "Preview unavailable.")
-    return Response(content=output.getvalue(), media_type="image/png", headers={
-        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-    })
 
 
 if __package__:
@@ -2043,3 +1955,4 @@ app.include_router(lifecycle.router_for(sys.modules[__name__]))
 app.include_router(account_recovery.router_for(sys.modules[__name__]))
 app.include_router(dashboards.router_for(sys.modules[__name__]))
 app.include_router(roster.router_for(sys.modules[__name__]))
+app.include_router(task_files.router_for(sys.modules[__name__]))
