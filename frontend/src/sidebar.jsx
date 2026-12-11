@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { t } from './i18n'
 import { AccessSelect } from './management'
 import { ThemePicker } from './theme-picker'
-import { Home, BarChart3, Plus, ChevronRight, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
+import { Home, BarChart3, Plus, ChevronRight, ChevronUp, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
 import { NotificationButton } from './notifications'
 import { LanguagePicker } from './language-picker'
 import { Avatar, Brand, Dialog } from './ui'
@@ -41,6 +41,36 @@ export function NewProject({ close, onCreate }) {
   )
 }
 
+function AccountMenu({ user, logout, openStatus, openTwoStep, openToken }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef(null)
+  const trigger = useRef(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const away = event => { if (!root.current?.contains(event.target)) setOpen(false) }
+    const key = event => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() } }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key) }
+  }, [open])
+  const choose = action => () => { setOpen(false); action() }
+  return <div className="sidebar-footer account" ref={root}>
+    {open && <div className="account-menu" id="account-menu" role="group" aria-label={t('Account', '계정', 'アカウント')}>
+      <div className="account-prefs"><LanguagePicker /><ThemePicker /></div>
+      {user.is_admin && <button className="sidebar-tool" onClick={choose(openStatus)}><Activity size={18} />{t(" System status", " 시스템 상태", " システム状態")}</button>}
+      {openTwoStep && <button className="sidebar-tool" onClick={choose(openTwoStep)}><ShieldCheck size={18} />{t(" Two-step verification", " 2단계 인증", " 2段階認証")}</button>}
+      <button className="sidebar-tool" onClick={choose(openToken)}><KeyRound size={18} />{t(" API token")}</button>
+      <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} />{t(" API documentation")}</a>
+      <button className="sidebar-tool account-signout" onClick={choose(logout)}><LogOut size={18} />{t("Sign out")}</button>
+    </div>}
+    <button type="button" ref={trigger} className="profile account-trigger" aria-expanded={open} aria-controls="account-menu" onClick={() => setOpen(!open)}>
+      <Avatar name={user.name} id={user.id} />
+      <span className="profile-name"><strong>{user.name}</strong><span title={user.email}>{user.email}</span></span>
+      <ChevronUp size={16} aria-hidden="true" className={open ? 'open' : ''} />
+    </button>
+  </div>
+}
+
 export function Sidebar({ openLink, dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, openTwoStep, openStatus, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
@@ -62,19 +92,7 @@ export function Sidebar({ openLink, dashboard, openDashboard, projects, projectI
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <LanguagePicker />
-          <ThemePicker />
-          {user.is_admin && <button className="sidebar-tool" onClick={openStatus}><Activity size={18} />{t(" System status", " 시스템 상태", " システム状態")}</button>}
-          {openTwoStep && <button className="sidebar-tool" onClick={openTwoStep}><ShieldCheck size={18} />{t(" Two-step verification", " 2단계 인증", " 2段階認証")}</button>}
-          <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} />{t(" API token")}</button>
-          <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} />{t(" API documentation")}</a>
-          <div className="profile">
-            <Avatar name={user.name} id={user.id} />
-            <div className="profile-name"><strong>{user.name}</strong><span title={user.email}>{user.email}</span></div>
-            <button className="nav-add" type="button" onClick={logout} title={t("Sign out")} aria-label={t("Sign out")}><LogOut size={17} /></button>
-          </div>
-        </div>
+        <AccountMenu user={user} logout={logout} openStatus={openStatus} openTwoStep={openTwoStep} openToken={openToken} />
       </aside>
     </>
   )

@@ -323,8 +323,8 @@ For administrators configuring company sign-in or a member directory, see [Inter
 
 ## Two-step verification
 
-Turn it on from **Two-step verification** in the sidebar: confirm your password, add the key to an authenticator app, and enter the code. Save the 10 recovery codes shown once; each works one time if you lose your phone. At sign-in you enter the app's code after your password. To turn it off you need your password and a code. If you lose both the app and the recovery codes, ask an administrator to reset it. The option appears only when your administrator has enabled it.
+Turn it on from the account menu (click your name at the bottom of the sidebar) → **Two-step verification**: confirm your password, add the key to an authenticator app, and enter the code. Save the 10 recovery codes shown once; each works one time if you lose your phone. At sign-in you enter the app's code after your password. To turn it off you need your password and a code. If you lose both the app and the recovery codes, ask an administrator to reset it. The option appears only when your administrator has enabled it.
 
 ## Dark mode
 
-Taskline follows your device's light or dark setting. To choose yourself, use the **Color theme** menu in the sidebar (or on the sign-in page): System, Light or Dark. The choice is remembered in this browser only.
+Taskline follows your device's light or dark setting. To choose yourself, use the **Color theme** menu in the account menu at the bottom of the sidebar (or on the sign-in page): System, Light or Dark. The choice is remembered in this browser only.

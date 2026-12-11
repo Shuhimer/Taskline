@@ -193,7 +193,7 @@ scripts/restore taskline-20260101-020000.dump
 
 Users in local-account mode can protect their sign-in with an authenticator app (TOTP, RFC 6238). It is off until you set `TASKLINE_SECRET_KEY` to a long random value (for example `openssl rand -hex 32`); the key encrypts the stored secrets. Keep it with your other secrets and back it up: if it changes or is lost, nobody who enabled two-step verification can sign in until an administrator resets them (**Management → Reset two-step verification**).
 
-- Users turn it on from the sidebar (**Two-step verification**), confirm their password, add the key to an app and enter a code. They get 10 single-use recovery codes, shown once.
+- Users turn it on from the account menu (**Two-step verification**), confirm their password, add the key to an app and enter a code. They get 10 single-use recovery codes, shown once.
 - Wrong codes are limited per sign-in attempt (5) and per account (10 in 15 minutes). A code cannot be used twice.
 - A password reset does not remove two-step verification. SSO modes leave this to the identity provider.
 - If `TASKLINE_SECRET_KEY` is removed while accounts still use two-step verification, those sign-ins fail with a service error rather than skipping the check.
