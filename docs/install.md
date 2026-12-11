@@ -163,3 +163,13 @@ Recurring rules run inside the API process: every minute it creates the tasks of
 ## Web server headers
 
 The bundled nginx image compresses JSON/CSS/JS, caches `/assets/` for a year (files are content-hashed) and serves `index.html` with `no-cache`. It also sends `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and a Content-Security-Policy on the app page. It does not send `Strict-Transport-Security`: TLS terminates at your proxy or load balancer, so set HSTS there.
+
+## External notifications (webhook and e-mail)
+
+Notifications appear inside Taskline. Operators can also let users receive them by Slack-compatible webhook or e-mail. Both are off by default.
+
+- `TASKLINE_NOTIFY_WEBHOOKS=true` lets users register a webhook address in **Notifications → Delivery settings**. Only public `https://` addresses are accepted; private, loopback and link-local addresses are refused, redirects are not followed, and the address is resolved once per delivery so it cannot be switched to an internal host. (`TASKLINE_WEBHOOK_ALLOW_PRIVATE=true` lifts this for local testing only.)
+- `TASKLINE_SMTP_HOST` (with `TASKLINE_SMTP_PORT`, `TASKLINE_SMTP_SECURITY`, `TASKLINE_SMTP_USER`, `TASKLINE_SMTP_PASSWORD`, `TASKLINE_SMTP_FROM`) enables e-mail to the user's account address.
+- `TASKLINE_PUBLIC_URL` is the address used for links in messages.
+
+Messages contain only the task title and a link, never descriptions or comment text. Deliveries are queued in the database and retried after 1 minute, 5 minutes, 30 minutes and 2 hours before being given up. Webhook addresses are stored as plain text in the database because they act as secrets; the settings screen only shows the end of the address.

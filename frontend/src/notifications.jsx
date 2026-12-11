@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { api } from './api'
 import { t as tr } from './i18n'
+import { ExternalNotificationSettings } from './external-notifications'
 
 const POLL_MS = 60000
 
@@ -25,6 +26,7 @@ export function NotificationButton({ openLink, Dialog }) {
   const [items, setItems] = useState(null)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
+  const [settings, setSettings] = useState(false)
 
   const refresh = useCallback(async (list = false) => {
     try {
@@ -54,12 +56,12 @@ export function NotificationButton({ openLink, Dialog }) {
   }
 
   return <>
-    <button type="button" className="project-link notification-link" onClick={() => { setOpen(true); refresh(true) }}>
+    <button type="button" className="project-link notification-link" onClick={() => { setOpen(true); setSettings(false); refresh(true) }}>
       <Bell size={17} />{tr('Notifications', '알림', '通知')}{unread > 0 && <span className="notification-count" aria-label={unread + tr(' unread', '건 읽지 않음', '件未読')}>{unread > 99 ? '99+' : unread}</span>}
     </button>
     {open && <Dialog title={tr('Notifications', '알림', '通知')} close={() => setOpen(false)}>
-      <div className="notification-panel">
-        <div className="notification-actions"><button type="button" className="button secondary" disabled={!unread} onClick={markAll}>{tr('Mark all as read', '모두 읽음으로 표시', 'すべて既読にする')}</button></div>
+      {settings ? <ExternalNotificationSettings back={() => setSettings(false)} /> : <div className="notification-panel">
+        <div className="notification-actions"><button type="button" className="button secondary" onClick={() => setSettings(true)}>{tr('Delivery settings', '전달 설정', '配信設定')}</button><button type="button" className="button secondary" disabled={!unread} onClick={markAll}>{tr('Mark all as read', '모두 읽음으로 표시', 'すべて既読にする')}</button></div>
         {error && <p role="alert" className="error">{error}</p>}
         {!items && !error && <p role="status" className="muted">{tr('Loading…', '불러오는 중…', '読み込み中…')}</p>}
         {items && !items.length && <p className="muted">{tr('No notifications yet.', '아직 알림이 없습니다.', '通知はまだありません。')}</p>}
@@ -71,7 +73,7 @@ export function NotificationButton({ openLink, Dialog }) {
             </button>
           </li>)}
         </ul>
-      </div>
+      </div>}
     </Dialog>}
   </>
 }

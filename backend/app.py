@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
@@ -42,6 +42,7 @@ else:
     import document_access
     import identities
     import lifecycle
+    import external_notifications
     import notifications
     import ops
     import permissions
@@ -187,11 +188,12 @@ async def lifespan(_app):
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
     cleanup = asyncio.create_task(agent_history_cleanup())
     reminders = asyncio.create_task(notifications.reminder_loop(connect))
+    deliveries = asyncio.create_task(external_notifications.delivery_loop(connect))
     recurring_tasks = asyncio.create_task(recurring.scheduler_loop(sys.modules[__name__]))
     try:
         yield
     finally:
-        for background in (cleanup, reminders, recurring_tasks):
+        for background in (cleanup, reminders, deliveries, recurring_tasks):
             background.cancel()
             try:
                 await background
@@ -773,6 +775,7 @@ app.include_router(document_wiki.router_for(sys.modules[__name__]))
 app.include_router(wiki_images.router_for(sys.modules[__name__]))
 app.include_router(wiki_pages.router_for(sys.modules[__name__]))
 app.include_router(notifications.router_for(sys.modules[__name__]))
+app.include_router(external_notifications.router_for(sys.modules[__name__]))
 app.include_router(lifecycle.router_for(sys.modules[__name__]))
 app.include_router(account_recovery.router_for(sys.modules[__name__]))
 app.include_router(dashboards.router_for(sys.modules[__name__]))

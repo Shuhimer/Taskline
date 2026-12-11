@@ -860,3 +860,38 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS taskline_rev ON users;
 CREATE TRIGGER taskline_rev AFTER UPDATE OF name, roster_managed ON users FOR EACH ROW EXECUTE FUNCTION taskline_rev_by_user();
+
+-- Optional external delivery of notifications (webhook / e-mail); see backend/external_notifications.py.
+CREATE TABLE IF NOT EXISTS notification_channels (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('webhook','email')),
+    target text,
+    enabled boolean NOT NULL DEFAULT true,
+    kinds text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, kind)
+);
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    notification_id bigint NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    channel_id bigint NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','skipped')),
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (notification_id, channel_id)
+);
+CREATE INDEX IF NOT EXISTS notification_deliveries_due ON notification_deliveries (next_attempt_at, id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS notification_deliveries_channel ON notification_deliveries (channel_id);
+
+CREATE OR REPLACE FUNCTION taskline_queue_deliveries() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO notification_deliveries(notification_id, channel_id)
+    SELECT NEW.id, c.id FROM notification_channels c
+    WHERE c.user_id=NEW.user_id AND c.enabled AND (cardinality(c.kinds)=0 OR NEW.kind = ANY(c.kinds));
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS taskline_queue_deliveries ON notifications;
+CREATE TRIGGER taskline_queue_deliveries AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION taskline_queue_deliveries();
