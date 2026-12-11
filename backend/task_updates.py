@@ -8,7 +8,7 @@ from typing import Annotated
 from typing import Literal
 from fastapi import APIRouter
 
-EXPORTS = ['MemberTarget', 'OrderInput', 'ProgressInput', 'RoleInput', 'TagInput', 'check_owner_transfer', 'create_tag', 'delete_project_tag', 'delete_task', 'member_role', 'order_task', 'preview_owner_transfer', 'project_member', 'reassign_task', 'rename_tag', 'set_progress', 'tag_task', 'transfer_owner', 'untag_task', 'visit_project']
+EXPORTS = ['MemberTarget', 'reassign_in', 'tag_in', 'OrderInput', 'ProgressInput', 'RoleInput', 'TagInput', 'check_owner_transfer', 'create_tag', 'delete_project_tag', 'delete_task', 'member_role', 'order_task', 'preview_owner_transfer', 'project_member', 'reassign_task', 'rename_tag', 'set_progress', 'tag_task', 'transfer_owner', 'untag_task', 'visit_project']
 
 
 def router_for(main):
@@ -125,17 +125,31 @@ def router_for(main):
             raise HTTPException(422,"Select a member assigned to the project.")
 
 
+    def reassign_in(db, project_id, task_id, member_id, user):
+        task=main.get_task(db,project_id,task_id)
+        project_member(db,project_id,member_id)
+        if task["status"]!="doing" or main.has_children(db,project_id,task_id):
+            raise HTTPException(409,"Only active leaf tasks can be reassigned.")
+        db.execute("UPDATE tasks SET assignee_id=%s WHERE id=%s",(member_id,task_id))
+        main.notifications.notify(db, member_id, "assigned", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                             title=main.notifications.task_people(db, task_id)["title"])
+
+
+    def tag_in(db, project_id, task_id, tag_id, user, remove=False):
+        main.get_task(db,project_id,task_id)
+        if not db.execute("SELECT 1 FROM project_tags WHERE project_id=%s AND id=%s",(project_id,tag_id)).fetchone():
+            raise HTTPException(404,"Project tag not found.")
+        if remove:
+            db.execute("DELETE FROM task_tags WHERE project_id=%s AND task_id=%s AND tag_id=%s",(project_id,task_id,tag_id))
+        else:
+            db.execute("INSERT INTO task_tags VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(project_id,task_id,tag_id))
+
+
     @router.put("/api/projects/{project_id}/tasks/{task_id}/assignee", status_code=204)
     def reassign_task(project_id: main.TaskId, task_id: main.TaskId, data: MemberTarget, user: main.User):
         with main.connect() as db:
             main.require_manager(db,project_id,user)
-            task=main.get_task(db,project_id,task_id)
-            project_member(db,project_id,data.user_id)
-            if task["status"]!="doing" or main.has_children(db,project_id,task_id):
-                raise HTTPException(409,"Only active leaf tasks can be reassigned.")
-            db.execute("UPDATE tasks SET assignee_id=%s WHERE id=%s",(data.user_id,task_id))
-            main.notifications.notify(db, data.user_id, "assigned", actor_id=user["id"], project_id=project_id, task_id=task_id,
-                                 title=main.notifications.task_people(db, task_id)["title"])
+            reassign_in(db,project_id,task_id,data.user_id,user)
 
 
     @router.delete("/api/projects/{project_id}/tasks/{task_id}", status_code=204)

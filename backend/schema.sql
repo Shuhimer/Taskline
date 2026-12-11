@@ -183,8 +183,10 @@ ALTER TABLE task_history ADD COLUMN IF NOT EXISTS transaction_id bigint NOT NULL
 
 CREATE OR REPLACE FUNCTION taskline_history(pid bigint, tid bigint, kind text, changes jsonb)
 RETURNS void LANGUAGE sql AS $$
+    -- Deleting a project cascades to its tasks; their history rows must not reference the vanished project.
     INSERT INTO task_history(project_id,task_id,actor_id,action,detail)
-    VALUES(pid,tid,nullif(current_setting('taskline.actor',true),'')::bigint,kind,changes);
+    SELECT pid,tid,nullif(current_setting('taskline.actor',true),'')::bigint,kind,changes
+    WHERE EXISTS (SELECT 1 FROM projects WHERE id=pid);
 $$;
 
 CREATE OR REPLACE FUNCTION taskline_audit_task() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -815,3 +817,114 @@ CREATE INDEX IF NOT EXISTS wiki_image_links_page ON wiki_image_links (project_id
 CREATE INDEX IF NOT EXISTS wiki_image_intents_image ON wiki_image_intents (image_id);
 CREATE INDEX IF NOT EXISTS wiki_image_intents_project ON wiki_image_intents (project_id);
 CREATE INDEX IF NOT EXISTS wiki_images_source_document ON wiki_images (project_id, source_document_id);
+
+-- Per-project change counter. The workspace poll compares it (inside an ETag) to answer 304 without rebuilding the task list.
+CREATE TABLE IF NOT EXISTS project_revisions (project_id bigint PRIMARY KEY, rev bigint NOT NULL DEFAULT 1);
+
+CREATE OR REPLACE FUNCTION taskline_bump_project(pid bigint) RETURNS void LANGUAGE sql AS $$
+    INSERT INTO project_revisions(project_id,rev) VALUES(pid,1)
+    ON CONFLICT (project_id) DO UPDATE SET rev=project_revisions.rev+1
+$$;
+
+CREATE OR REPLACE FUNCTION taskline_rev_by_project() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM taskline_bump_project(CASE WHEN TG_OP='DELETE' THEN (to_jsonb(OLD)->>'project_id')::bigint ELSE (to_jsonb(NEW)->>'project_id')::bigint END);
+    RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION taskline_rev_by_task() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE pid bigint;
+BEGIN
+    SELECT project_id INTO pid FROM tasks WHERE id=CASE WHEN TG_OP='DELETE' THEN OLD.task_id ELSE NEW.task_id END;
+    IF pid IS NOT NULL THEN PERFORM taskline_bump_project(pid); END IF;
+    RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION taskline_rev_by_user() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM taskline_bump_project(project_id) FROM project_members WHERE user_id=NEW.id;
+    RETURN NULL;
+END $$;
+
+DO $$
+DECLARE t text;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['tasks','task_tags','task_relations','project_tags','project_members'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS taskline_rev ON %I', t);
+        EXECUTE format('CREATE TRIGGER taskline_rev AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION taskline_rev_by_project()', t);
+    END LOOP;
+    FOREACH t IN ARRAY ARRAY['task_comments','task_attachments'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS taskline_rev ON %I', t);
+        EXECUTE format('CREATE TRIGGER taskline_rev AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION taskline_rev_by_task()', t);
+    END LOOP;
+END $$;
+DROP TRIGGER IF EXISTS taskline_rev ON users;
+CREATE TRIGGER taskline_rev AFTER UPDATE OF name, roster_managed ON users FOR EACH ROW EXECUTE FUNCTION taskline_rev_by_user();
+
+-- Optional external delivery of notifications (webhook / e-mail); see backend/external_notifications.py.
+CREATE TABLE IF NOT EXISTS notification_channels (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('webhook','email')),
+    target text,
+    enabled boolean NOT NULL DEFAULT true,
+    kinds text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, kind)
+);
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    notification_id bigint NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    channel_id bigint NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','skipped')),
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (notification_id, channel_id)
+);
+CREATE INDEX IF NOT EXISTS notification_deliveries_due ON notification_deliveries (next_attempt_at, id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS notification_deliveries_channel ON notification_deliveries (channel_id);
+
+CREATE OR REPLACE FUNCTION taskline_queue_deliveries() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO notification_deliveries(notification_id, channel_id)
+    SELECT NEW.id, c.id FROM notification_channels c
+    WHERE c.user_id=NEW.user_id AND c.enabled AND (cardinality(c.kinds)=0 OR NEW.kind = ANY(c.kinds));
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS taskline_queue_deliveries ON notifications;
+CREATE TRIGGER taskline_queue_deliveries AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION taskline_queue_deliveries();
+
+-- Last successful run of each background loop, for the readiness check and the administrator status panel.
+CREATE TABLE IF NOT EXISTS job_heartbeats (
+    name text PRIMARY KEY,
+    interval_seconds integer NOT NULL,
+    last_success_at timestamptz,
+    last_error text,
+    last_error_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Optional two-step verification (TOTP); see backend/totp.py.
+CREATE TABLE IF NOT EXISTS user_totp (
+    user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret_enc text NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    last_step bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS user_recovery_codes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash text NOT NULL,
+    used_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS user_recovery_codes_user ON user_recovery_codes (user_id);
+CREATE TABLE IF NOT EXISTS mfa_challenges (
+    token_hash text PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mfa_challenges_user ON mfa_challenges (user_id);

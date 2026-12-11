@@ -113,8 +113,8 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
             if "/documents" in path and (not document_mode or method != "get" or not (re.fullmatch(r"/api/projects/\{project_id\}/documents/search", path) or re.fullmatch(r"/api/projects/\{project_id\}/documents/\{document_id\}/passages", path))):
                 continue
             name = op["operationId"].split("_api_")[0]
-            if name in ("preview_attachment", "create_task_with_attachments", "project_settings"):
-                continue  # Binary I/O belongs to the client. Tools use partial project settings updates.
+            if name in ("preview_attachment", "create_task_with_attachments", "project_settings", "bulk_change"):
+                continue  # Binary I/O belongs to the client. Tools use partial project settings updates; bulk edits stay a user action.
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
             if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",

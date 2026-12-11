@@ -76,6 +76,10 @@ To find a card that disappeared from Kanban, select **Done** or **Rejected** in 
 
 If a search has no results, use **Reset filters** to return to the full list.
 
+### Bulk edit
+
+Tick several tasks in **All tasks** and choose **Bulk edit** to start, release, complete, reject or reopen them, assign them (project administrators), add or remove a tag, or set a due date for up to 200 tasks at once. The change is applied to all of them or to none: if any task cannot be changed, the dialog lists which ones and why, and nothing is modified.
+
 ## Comments and attachments
 
 Select a task title on a card or list to open details. Enter a comment and select **Post comment**. Under **Attachments**, choose a file and select **Attach**; select its name to download it. Each file may be up to 10 MiB. PNG, JPEG, GIF, and WebP attachments can be previewed in task details when their decoded size is at most 20 million pixels. The preview uses a re-encoded first frame; the original remains available for download.
@@ -89,6 +93,10 @@ Change progress at the top. Check tags, task relationships, and attachments on t
 Signed-in team members can comment and attach files even when they are not assigned. Completed and rejected tasks are available in the same way through **All tasks**.
 
 Kanban and All tasks search titles, descriptions, assignees, task numbers, and immediate parent names. For example, entering an assignee and a keyword finds tasks matching both words.
+
+### Mentioning people
+
+Type `@` in a comment and pick a name to notify someone who can see the task, even if they are not its creator or assignee. Only people who can see the task are offered; a requester can be mentioned only on their own request.
 
 ## Checking progress
 
@@ -145,6 +153,16 @@ The **Dashboard** on the left aggregates projects in the same access scope as Ho
 Review overall unclaimed, in-progress, and overdue counts at the top, then identify the projects in the table below.
 
 Task details show the latest 10 changes; select **Show full history** for older entries. An assignee can change progress on in-progress work at the top, and project owners and administrators can change its assignee there. Selections save immediately. Task name and description save when you leave the field or close the detail dialog. If saving fails, the dialog keeps your input so you can retry. Comment authors can edit comments and uploaders can replace attachments. History records creation and deletion, status, progress, assignee, order, hierarchy and related links, schedule, tags, comments, and attachments. For existing data, completed tasks with an end time appear in the trend. Comment and attachment badges total the current task and all descendants.
+
+## Editing the same task at the same time
+
+If you are not typing in the title, description or dates, the form follows changes other people save. If someone saves a field while you are editing it, your save is refused with a notice instead of overwriting their change. Choose **Use latest** to load their version, or **Keep mine** to save your text over it.
+
+## Shared views and keyboard shortcuts
+
+The address bar follows the tab, tag filter and, in **All tasks**, the status filter, so you can send a link to exactly what you are looking at. **Saved views** keeps named combinations of these filters in your browser for each project.
+
+Shortcuts work when you are not typing in a field or in a dialog: `/` searches tasks, `n` creates a task, `g` then `b`, `l`, `t` or `w` jumps to the board, All tasks, tree or Gantt chart, and `?` lists them.
 
 ## Working across projects
 
@@ -302,3 +320,11 @@ The **MCP server URL** reflects the service address in the current browser. Open
 For REST API, MCP, and Codex connection instructions, see the [integrations guide](integrations.md).
 
 For administrators configuring company sign-in or a member directory, see [Internal sign-in and directory integration](internal-directory.md).
+
+## Two-step verification
+
+Turn it on from **Two-step verification** in the sidebar: confirm your password, add the key to an authenticator app, and enter the code. Save the 10 recovery codes shown once; each works one time if you lose your phone. At sign-in you enter the app's code after your password. To turn it off you need your password and a code. If you lose both the app and the recovery codes, ask an administrator to reset it. The option appears only when your administrator has enabled it.
+
+## Dark mode
+
+Taskline follows your device's light or dark setting. To choose yourself, use the **Color theme** menu in the sidebar (or on the sign-in page): System, Light or Dark. The choice is remembered in this browser only.

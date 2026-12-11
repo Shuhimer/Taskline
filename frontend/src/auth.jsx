@@ -4,6 +4,8 @@ import { api } from './api'
 import { LanguagePicker } from './language-picker'
 import { GitBranch, LayoutGrid, CheckCircle2 } from 'lucide-react'
 import { Brand } from './ui'
+import { ThemePicker } from './theme-picker'
+import { MfaForm } from './two-step'
 
 export function ResetPassword() {
   const [error, setError] = useState('')
@@ -42,6 +44,7 @@ export function SignInScreen({ onAuth }) {
   const [authMode, setAuthMode] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [challenge, setChallenge] = useState(null)
   useEffect(() => { api('/auth/config').then((config) => { setRequiresCode(config.signup_code_required); setAuthMode(config.auth_mode || 'local') }).catch(failure => setError(failure.message)) }, [])
 
   async function submit(event) {
@@ -50,7 +53,8 @@ export function SignInScreen({ onAuth }) {
     setBusy(true)
     setError('')
     try {
-      onAuth(await api(signup ? '/auth/register' : '/auth/login', { method: 'POST', body }))
+      const result = await api(signup ? '/auth/register' : '/auth/login', { method: 'POST', body })
+      if (result.mfa_required) setChallenge(result.challenge); else onAuth(result)
     } catch (failure) {
       setError(failure.message)
     } finally {
@@ -74,7 +78,8 @@ export function SignInScreen({ onAuth }) {
       </section>
       <section className="auth-form-wrap">
         <LanguagePicker />
-        <form className="auth-form form" onSubmit={submit}>
+        <ThemePicker />
+        {challenge ? <MfaForm challenge={challenge} onAuth={onAuth} cancel={() => setChallenge(null)} /> : <form className="auth-form form" onSubmit={submit}>
           <h2>{signup ? t("Create account") : t("Sign in")}</h2>
           <p className="muted">{signup ? t("Join your team's workspace.") : t("Sign in to your team's workspace.")}</p>
           {authMode === 'local' && <>
@@ -92,7 +97,7 @@ export function SignInScreen({ onAuth }) {
           {!authMode && !error && <p role="status">{t('Loading sign-in options…', '로그인 설정을 불러오는 중입니다…', 'ログイン設定を読み込み中…')}</p>}
           {error && authMode !== 'local' && <p className="error" role="alert">{error}</p>}
           {!authMode && error && <button type="button" className="button secondary" onClick={() => window.location.reload()}>{t('Try again')}</button>}
-        </form>
+        </form>}
       </section>
     </main>
   )

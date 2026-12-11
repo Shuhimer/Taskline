@@ -19,8 +19,15 @@ import { Assistant, Description, Documents, Roster } from './lazy'
 import { TaskList } from './task-list'
 import { NewProject, Sidebar } from './sidebar'
 import { TokenDialog } from './account'
+import { TwoStepDialog } from './two-step'
+import { SystemStatusDialog } from './system-status'
+import { BulkDialog } from './bulk'
+import { SavedViews } from './saved-views'
+import { ShortcutHelp, useShortcuts } from './shortcuts'
+import { readViewParams, writeViewParams } from './view-params'
 import { AuthScreen } from './auth'
 import { RecurringDialog } from './recurring'
+import './theme.css'
 import './styles.css'
 
 
@@ -36,14 +43,14 @@ const tabItems = [
 
 function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : 'board' })
+  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : readViewParams(location.search).tab || 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
   const [wbsDetails, setWbsDetails] = useState(null)
-  const [tagIds,setTagIds] = useState([])
+  const [tagIds,setTagIds] = useState(() => readViewParams(location.search).tagIds || [])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
-  const [taskFilter, setTaskFilter] = useState('')
-  const [leafOnly, setLeafOnly] = useState(false)
+  const [taskFilter, setTaskFilter] = useState(() => readViewParams(location.search).status || '')
+  const [leafOnly, setLeafOnly] = useState(() => !!readViewParams(location.search).leafOnly)
   const settingsCloseGuard = useRef(null)
   const [dialog, setDialog] = useState(() => {
     const id = deadline?.id || Number(new URLSearchParams(location.search).get('task'))
@@ -54,28 +61,35 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const [busyId, setBusyId] = useState(null)
   const [transferIds, setTransferIds] = useState(null)
   const [transferRevision, setTransferRevision] = useState(0)
+  const [bulkIds, setBulkIds] = useState(null)
   const revision = useRef(0)
+  const workspaceTag = useRef(null)
   const actionInFlight = useRef(false)
   const path = '/projects/' + project.id
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ fresh } = {}) => {
     const request = ++revision.current
     try {
-      const workspace = await api(path + '?include_closed=true')
+      const meta = {}
+      const workspace = await api(path + '?include_closed=true', { meta, fresh })
       if (request === revision.current) {
-        setData(workspace)
+        // An identical response (same ETag) needs no state update, which spares re-rendering large task lists.
+        if (!meta.etag || meta.etag !== workspaceTag.current) setData(workspace)
+        workspaceTag.current = meta.etag
         setLoadError('')
       }
     } catch (failure) {
       if (request !== revision.current) return
       if (failure.status === 401) onExpired()
-      else { if ([403, 404].includes(failure.status)) setData(null); setLoadError(failure.message) }
+      else { if ([403, 404].includes(failure.status)) { setData(null); workspaceTag.current = null } setLoadError(failure.message) }
     }
   }, [path, onExpired])
 
   useEffect(() => {
     refresh()
-    const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 12000)
+    let polls = 0
+    // Every ~5 minutes skip revalidation and reload fully, as a safety net for any input the ETag does not track.
+    const timer = window.setInterval(() => { if (!document.hidden) refresh({ fresh: ++polls % 25 === 0 }) }, 12000)
     window.addEventListener('focus', refresh)
     window.addEventListener('taskline-change', refresh)
     return () => {
@@ -141,7 +155,27 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const requesterRole = data?.project.role === 'requester'
   const guest = requesterRole || data?.project.role === 'viewer'
+  const canEditTasks = ['admin', 'developer'].includes(data?.project.role) && !data?.project.archived
   useEffect(() => { if (requesterRole) setTab(current => current === 'board' ? 'requests' : current) }, [requesterRole])
+  useEffect(() => {
+    if (!data || deadline) return
+    const url = writeViewParams(new URL(location.href), { tab, tagIds: selectedTags, status: taskFilter, leafOnly })
+    if (url.href !== location.href) history.replaceState(history.state, '', url)
+  }, [data, deadline, tab, selectedTags.join(','), taskFilter, leafOnly])
+  const [helpOpen, setHelpOpen] = useState(false)
+  useShortcuts({
+    enabled: Boolean(data) && !deadline,
+    search: () => {
+      const focusSearch = () => document.querySelector('.main-area input[type=search]')?.focus()
+      if (tab === 'tasks') focusSearch(); else { openTasks(); setTimeout(focusSearch, 150) }
+    },
+    newTask: () => { if (!viewerRole) newTask(null) },
+    goTo: id => id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id)),
+    help: () => setHelpOpen(true),
+  })
+  const applyView = view => wikiNavigation.requestLeave(() => {
+    setTab(view.tab || 'board'); setTagIds(view.tagIds || []); setTaskFilter(view.status || ''); setLeafOnly(!!view.leafOnly)
+  })
   const locationParams = new URLSearchParams(location.search)
   const viewerRole = data?.project.role === 'viewer'
   const actor = { ...user, guest, viewer: viewerRole }
@@ -195,6 +229,9 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
+          {helpOpen && <ShortcutHelp close={() => setHelpOpen(false)} />}
+          {bulkIds && <BulkDialog path={path} taskIds={bulkIds} tasksById={byId} members={data.members} tags={data.tags} isManager={data.project.role === 'admin'} close={() => setBulkIds(null)}
+            done={async count => { setBulkIds(null); setTransferRevision(revision => revision + 1); setNotice({ message: t(`Changed ${count} tasks.`, `${count}개 태스크를 변경했습니다.`, `${count}件のタスクを変更しました。`) }); await refresh() }} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
@@ -241,6 +278,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
+          {['board', 'tasks', 'tree', 'wbs', 'team'].includes(tab) && <SavedViews projectId={project.id} current={{ tab, tagIds: selectedTags, status: taskFilter, leafOnly }} apply={applyView} />}
           {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
@@ -255,7 +293,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {tab === 'requests' && <MyRequests tasks={visibleTasks} openTask={openTask} newTask={newTask} canCreate={!viewerRole} />}
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList user={user} onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
-            busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
+            busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} onBulk={canEditTasks ? setBulkIds : null} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <React.Suspense fallback={null}><Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/></React.Suspense>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
             <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
@@ -329,6 +367,8 @@ function SignedIn({ user, onExpired }) {
   const [agentOpen, setAgentOpen] = useState(null)
   const [linkRevision, setLinkRevision] = useState(0)
   const [tokenOpen, setTokenOpen] = useState(false)
+  const [statusOpen, setStatusOpen] = useState(false)
+  const [twoStepOpen, setTwoStepOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
   const sessionRequests = useRef(null)
@@ -477,7 +517,7 @@ function SignedIn({ user, onExpired }) {
         document.getElementById('workspace-content')?.focus()
       }}>{t("Skip to content")}</a>
       <Sidebar openLink={openLink} dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
-        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={() => requestLeave(logout)}
+        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} openStatus={() => setStatusOpen(true)} openTwoStep={() => setTwoStepOpen(true)} user={user} logout={() => requestLeave(logout)}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
@@ -496,6 +536,8 @@ function SignedIn({ user, onExpired }) {
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></React.Suspense>}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
+      {twoStepOpen && <TwoStepDialog close={() => setTwoStepOpen(false)} />}
+      {statusOpen && <SystemStatusDialog close={() => setStatusOpen(false)} />}
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )

@@ -9,7 +9,10 @@ export function TaskSaveProvider({ registry, children }) {
 
 // Each task editor keeps its own latest values and serializes writes. A close
 // waits for all writes, including changes made while a request was pending.
-export function TaskAutoSaveForm({ children, submit }) {
+// `current` holds the server's latest field values. While the form is untouched it follows them, so a
+// polled change from someone else shows up; `submit(values, base)` receives the values the editor started
+// from so the server can reject a save that would overwrite a newer change.
+export function TaskAutoSaveForm({ children, submit, current, reload }) {
   const registry = useContext(TaskSaveContext)
   const form = useRef(null)
   const dirty = useRef(false)
@@ -20,6 +23,34 @@ export function TaskAutoSaveForm({ children, submit }) {
   const [note, setNote] = useState(null)
   const [resetVersion, setResetVersion] = useState(0)
   const saved = useRef(null)
+  const tracking = Boolean(current)
+  const currentRef = useRef(current)
+  currentRef.current = current
+  const force = useRef(false)
+  const [conflict, setConflict] = useState(false)
+  const [applyVersion, setApplyVersion] = useState(0)
+  const applyLatest = () => {
+    const latest = currentRef.current
+    if (!latest || !form.current) return
+    for (const [name, value] of Object.entries(latest)) {
+      const field = form.current.elements.namedItem(name)
+      if (field) field.value = value ?? ''
+    }
+    saved.current = { ...latest }
+  }
+  const currentKey = current ? JSON.stringify(current) : ''
+  useEffect(() => {
+    if (!current || dirty.current || pending.current || !saved.current) return
+    applyLatest()
+  }, [currentKey])
+  useEffect(() => {
+    if (!applyVersion) return
+    dirty.current = false
+    revision.current += 1
+    applyLatest()
+    setConflict(false)
+    setNote(null)
+  }, [applyVersion])
   useLayoutEffect(() => {
     if (!saved.current) saved.current = Object.fromEntries(new FormData(form.current))
     else if (resetVersion) {
@@ -53,12 +84,16 @@ export function TaskAutoSaveForm({ children, submit }) {
     setNote({ text: t('Saving…') })
     pending.current = (async () => {
       try {
-        await submitRef.current(values)
+        const base = force.current || !tracking ? null : saved.current
+        force.current = false
+        await submitRef.current(values, base)
+        setConflict(false)
         saved.current = values
         if (revision.current === version) dirty.current = false
         setNote({ text: t('Saved.') })
         return true
       } catch (failure) {
+        setConflict(failure.status === 409 && tracking)
         setNote({ error: true, text: failure.message })
         return false
       }
@@ -85,7 +120,10 @@ export function TaskAutoSaveForm({ children, submit }) {
     void flushRef.current()
   }}>
     <React.Fragment key={resetVersion}>{children}</React.Fragment>
-    {note && <small role={note.error ? 'alert' : 'status'}>{note.text}{note.error && <>
+    {note && <small role={note.error ? 'alert' : 'status'}>{note.text}{note.error && (conflict ? <>
+      <button type="button" data-task-save-action className="date-link" onClick={async () => { await reload?.(); setApplyVersion(version => version + 1) }}>{t('Use latest', '최신 내용 불러오기', '最新の内容を読み込む')}</button>
+      <button type="button" data-task-save-action className="date-link" onClick={() => { force.current = true; void flushRef.current() }}>{t('Keep mine', '내 내용으로 저장', '自分の内容で保存')}</button>
+    </> : <>
       <button type="submit" data-task-save-action className="date-link">{t('Retry', '다시 시도', '再試行')}</button>
       <button type="button" data-task-save-action className="date-link" onClick={() => {
         dirty.current = false
@@ -93,6 +131,6 @@ export function TaskAutoSaveForm({ children, submit }) {
         setNote(null)
         setResetVersion(version => version + 1)
       }}>{t('Discard edits', '수정 내용 버리기', '変更を破棄')}</button>
-    </>}</small>}
+    </>)}</small>}
   </form>
 }

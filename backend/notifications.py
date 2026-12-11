@@ -1,6 +1,7 @@
 """In-app notifications: assignments, comments, request status changes and deadline reminders."""
 import asyncio
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Query
@@ -17,6 +18,49 @@ def notify(db, user_id, kind, *, actor_id=None, project_id=None, task_id=None, t
     db.execute("""INSERT INTO notifications(user_id,kind,project_id,task_id,actor_id,title,body,dedupe_key)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
         (user_id, kind, project_id, task_id, actor_id, title[:300], body[:500], dedupe_key))
+
+
+MENTION = re.compile(r"@\[([^\]\n]{1,120})\]\(mention:(\d{1,18})\)")
+
+
+def plain_text(body):
+    """The comment as people read it: mention tokens become @Name."""
+    return MENTION.sub(lambda m: "@" + m.group(1), body)
+
+
+def like_pattern(query):
+    return "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def mentionable(db, project_id, task_id, query="", limit=8):
+    """People who may be mentioned on a task: those who can see it (requesters only see their own requests)."""
+    return db.execute("""WITH pool AS (
+            SELECT user_id AS id FROM project_members WHERE project_id=%s
+            UNION SELECT owner_id FROM projects WHERE id=%s
+            UNION SELECT created_by FROM tasks WHERE id=%s
+            UNION SELECT id FROM users WHERE is_admin)
+        SELECT u.id, u.name FROM pool JOIN users u ON u.id=pool.id
+        WHERE u.name ILIKE %s ESCAPE '\\' AND taskline_project_role(%s,u.id) IS NOT NULL
+          AND (taskline_project_role(%s,u.id) <> 'requester' OR (%s,%s) IN (SELECT project_id,id FROM taskline_own_tasks(u.id)))
+        ORDER BY u.name, u.id LIMIT %s""",
+        (project_id, project_id, task_id, like_pattern(query), project_id, project_id, project_id, task_id, limit)).fetchall()
+
+
+def resolve_mentions(db, project_id, task_id, body):
+    """Canonicalise mention tokens against the database and return (body, mentioned user ids).
+
+    A token whose user cannot see the task is reduced to plain @Name so nobody is notified or exposed."""
+    found = {int(m.group(2)) for m in MENTION.finditer(body)}
+    if not found:
+        return body, []
+    allowed = {row["id"]: row["name"] for row in db.execute(
+        """SELECT u.id, u.name FROM users u WHERE u.id = ANY(%s) AND taskline_project_role(%s,u.id) IS NOT NULL
+           AND (taskline_project_role(%s,u.id) <> 'requester' OR (%s,%s) IN (SELECT project_id,id FROM taskline_own_tasks(u.id)))""",
+        (list(found), project_id, project_id, project_id, task_id)).fetchall()}
+    def rewrite(m):
+        uid = int(m.group(2))
+        return f"@[{allowed[uid]}](mention:{uid})" if uid in allowed else "@" + m.group(1)
+    return MENTION.sub(rewrite, body), sorted(allowed)
 
 
 def task_people(db, task_id):
@@ -40,7 +84,7 @@ def send_deadline_reminders(db):
         ON CONFLICT DO NOTHING""")
 
 
-async def reminder_loop(connect):
+async def reminder_loop(connect, beat=None):
     # Wait before the first pass so startup stays quick and several instances do not all run at once.
     await asyncio.sleep(60)
     while True:
@@ -50,8 +94,12 @@ async def reminder_loop(connect):
                     if db.execute("SELECT pg_try_advisory_xact_lock(78516433) AS ok").fetchone()["ok"]:
                         send_deadline_reminders(db)
             await asyncio.to_thread(run)
+            if beat:
+                await asyncio.to_thread(beat, "deadline_reminders", REMINDER_INTERVAL_SECONDS)
         except Exception:
             logging.getLogger(__name__).exception("Failed to send deadline reminders")
+            if beat:
+                await asyncio.to_thread(beat, "deadline_reminders", REMINDER_INTERVAL_SECONDS, "failed")
         await asyncio.sleep(REMINDER_INTERVAL_SECONDS)
 
 

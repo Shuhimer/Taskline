@@ -12,7 +12,7 @@
 .wiki-pages-layout > nav ul { list-style: none; padding: 0; margin: 0; }
 .wiki-pages-layout > nav li { margin: .15rem 0; }
 .wiki-pages-layout > nav li button { display: block; width: 100%; padding: .5rem .6rem; border-radius: .4rem; text-align: left; overflow-wrap: anywhere; }
-.wiki-pages-layout > nav li button[aria-current="page"] { background: #fff0e9; color: #a7341b; font-weight: 700; text-decoration: none; }
+.wiki-pages-layout > nav li button[aria-current="page"] { background: var(--c-b-fff0e9); color: var(--c-t-a7341b); font-weight: 700; text-decoration: none; }
 .wiki-pages-layout ul { padding-left: 1.25rem; }
 .wiki-pages-layout li { margin: .4rem 0; overflow-wrap: anywhere; }
 .wiki-pages-page, .wiki-pages-editor, .wiki-pages-publish { display: grid; gap: .8rem; min-width: 0; }
@@ -21,11 +21,11 @@
 .wiki-pages-markdown pre { overflow: auto; }
 .wiki-pages-image { display: block; max-width: 100%; padding: 0; background: none; border: 0; cursor: zoom-in; }
 .wiki-pages-image img { display: block; max-width: 100%; max-height: 28rem; object-fit: contain; }
-.wiki-pages-lightbox[open] { position: fixed; z-index: 1000; width: min(96vw, 90rem); height: min(92vh, 60rem); max-height: 92vh; padding: 3rem 1rem 1rem; background: #181d26; }
+.wiki-pages-lightbox[open] { position: fixed; z-index: 1000; width: min(96vw, 90rem); height: min(92vh, 60rem); max-height: 92vh; padding: 3rem 1rem 1rem; background: var(--c-b-181d26); }
 .wiki-pages-lightbox img { width: 100%; height: 100%; object-fit: contain; }
 .wiki-pages-lightbox-close { position: absolute; top: .5rem; right: .7rem; border: 0; border-radius: .3rem; padding: .3rem .7rem; font-size: 1.5rem; cursor: pointer; }
 @media (max-width: 700px) { .wiki-pages-layout { grid-template-columns: 1fr; } }
-.wiki-pages-conflict { display: grid; gap: .7rem; padding: 1rem; background: #fff8e8; border: 1px solid #d0a64a; border-radius: .6rem; }
+.wiki-pages-conflict { display: grid; gap: .7rem; padding: 1rem; background: var(--c-b-fff8e8); border: 1px solid var(--c-o-d0a64a); border-radius: .6rem; }
 .wiki-pages-conflict > div:first-of-type { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .wiki-pages-conflict section { min-width: 0; padding: .7rem; background: white; border: 1px solid var(--border); border-radius: .4rem; }
 .wiki-pages-conflict pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

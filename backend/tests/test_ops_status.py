@@ -1,0 +1,104 @@
+"""PostgreSQL tests: readiness, job heartbeats and the administrator status."""
+import os
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+import psycopg
+from fastapi import HTTPException
+
+from backend import app, ops
+
+
+@unittest.skipUnless(os.getenv("TASKLINE_TEST_DATABASE_URL"), "requires PostgreSQL test database")
+class StatusTest(unittest.TestCase):
+    def setUp(self):
+        self.schema = 'status_' + uuid.uuid4().hex
+        self.url = os.environ['TASKLINE_TEST_DATABASE_URL']
+        self.env = mock.patch.dict(os.environ, {'DATABASE_URL': self.url, 'PGOPTIONS': f'-c search_path={self.schema}'})
+        with psycopg.connect(self.url, autocommit=True) as db:
+            db.execute(f'CREATE SCHEMA {self.schema}')
+        self.env.start()
+        with app.connect() as db:
+            db.execute(Path(app.__file__).with_name('schema.sql').read_text())
+        ops._beat_written.clear()
+
+    def tearDown(self):
+        self.env.stop()
+        with psycopg.connect(self.url, autocommit=True) as db:
+            db.execute(f'DROP SCHEMA {self.schema} CASCADE')
+
+    def jobs(self):
+        with app.connect() as db:
+            return ops.job_status(db)
+
+    def test_start_up_grace_then_stale(self):
+        self.assertTrue(all(job['ok'] for job in self.jobs().values()))
+        with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 100000):
+            self.assertFalse(any(job['ok'] for job in self.jobs().values()))
+
+    def test_heartbeat_marks_a_job_healthy_and_records_errors(self):
+        ops.beat(app.connect, 'recurring_scheduler', 60)
+        with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 100000):
+            jobs = self.jobs()
+        self.assertTrue(jobs['recurring_scheduler']['ok'])
+        self.assertFalse(jobs['cleanup']['ok'])
+        ops.beat(app.connect, 'recurring_scheduler', 60, 'boom')
+        self.assertEqual(self.jobs()['recurring_scheduler']['last_error'], 'boom')
+
+    def test_old_success_is_overdue(self):
+        ops.beat(app.connect, 'recurring_scheduler', 60)
+        with app.connect() as db:
+            db.execute("UPDATE job_heartbeats SET last_success_at=now()-interval '1 hour'")
+        self.assertFalse(self.jobs()['recurring_scheduler']['ok'])
+
+    def test_successful_beats_are_throttled(self):
+        ops.beat(app.connect, 'cleanup', 3600)
+        with app.connect() as db:
+            db.execute("UPDATE job_heartbeats SET last_success_at=now()-interval '1 hour'")
+        ops.beat(app.connect, 'cleanup', 3600)  # within a minute of the previous write: skipped
+        self.assertGreaterEqual(self.jobs()['cleanup']['age_seconds'], 3600)
+
+    def test_ready_endpoint_and_admin_panel(self):
+        route = next(r for r in app.auth_routes.router_for(app).routes if r.path == '/api/health/ready')
+        self.assertEqual(route.endpoint()['status'], 'ok')
+        with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 100000):
+            response = route.endpoint()
+        self.assertEqual(response.status_code, 503)
+        panel = next(r for r in app.lifecycle.router_for(app).routes if r.path == '/api/admin/system')
+        with self.assertRaises(HTTPException):
+            panel.endpoint({'id': 1, 'is_admin': False})
+        result = panel.endpoint({'id': 1, 'is_admin': True})
+        self.assertEqual(set(result), {'jobs', 'deliveries', 'recurring_rules_with_errors'})
+
+
+    def test_retention_is_configurable_with_floors(self):
+        self.assertEqual(ops.retention_days('X_UNSET_RETENTION', 90, 1), 90)
+        with mock.patch.dict(os.environ, {'X_R': '400'}):
+            self.assertEqual(ops.retention_days('X_R', 730, 30), 400)
+        with mock.patch.dict(os.environ, {'X_R': '3'}):
+            self.assertEqual(ops.retention_days('X_R', 730, 30), 30)
+        with mock.patch.dict(os.environ, {'X_R': 'abc'}):
+            self.assertEqual(ops.retention_days('X_R', 730, 30), 730)
+
+    def test_purge_honours_audit_retention(self):
+        with app.connect() as db:
+            db.execute("INSERT INTO audit_log(action,detail,created_at) VALUES('old','{}'::jsonb,now()-interval '100 days'),('new','{}'::jsonb,now()-interval '5 days')")
+        with mock.patch.dict(os.environ, {'TASKLINE_AUDIT_RETENTION_DAYS': '60'}), app.connect() as db:
+            ops.purge(db)
+            self.assertEqual([r['action'] for r in db.execute("SELECT action FROM audit_log").fetchall()], ['new'])
+
+
+class RequestIdTest(unittest.TestCase):
+    def test_generated_and_echoed_ids(self):
+        from fastapi.testclient import TestClient
+        client = TestClient(app.app)
+        generated = client.get('/api/auth/config').headers['x-request-id']
+        self.assertRegex(generated, r'^[0-9a-f]{32}$')
+        self.assertEqual(client.get('/api/auth/config', headers={'X-Request-ID': 'trace-abc_123'}).headers['x-request-id'], 'trace-abc_123')
+        self.assertNotEqual(client.get('/api/auth/config', headers={'X-Request-ID': 'bad id!\n'}).headers['x-request-id'], 'bad id!')
+
+
+if __name__ == '__main__':
+    unittest.main()

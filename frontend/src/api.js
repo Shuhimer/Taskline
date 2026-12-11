@@ -1,12 +1,14 @@
 import { t, locale } from './i18n.js'
 
-export async function api(path, { method = 'GET', body, signal } = {}) {
+// `meta`, when given, receives the response's ETag so pollers can skip work for an unchanged response.
+export async function api(path, { method = 'GET', body, signal, meta, fresh } = {}) {
   const multipart = body instanceof FormData
   const response = await fetch('/api' + path, {
-    method, signal,
+    method, signal, ...(fresh ? { cache: 'reload' } : {}),
     headers: { 'Accept-Language': locale, ...(body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined || multipart ? body : JSON.stringify(body),
   })
+  if (meta) meta.etag = response.headers.get('etag')
   if (response.status === 204) return null
   const data = await response.json().catch(() => null)
   if (!response.ok || data === null) {
@@ -14,7 +16,7 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
       ? data.detail.map(issue => [...(issue.loc || []).filter(part => part !== 'body'), issue.msg].join(': ')).join('\n')
       : typeof data?.detail === 'string' ? data.detail : null
     throw Object.assign(new Error(detail || t("The request failed. Check your input and the server status.")), {
-      status: response.status,
+      status: response.status, failures: Array.isArray(data?.failures) ? data.failures : undefined,
     })
   }
   return data

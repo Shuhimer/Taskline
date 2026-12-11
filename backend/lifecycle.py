@@ -110,6 +110,17 @@ def router_for(main):
             main.require_manager(db, project_id, user, lock=False)
             return audit_rows(db, "a.project_id=%s", (project_id,), before, limit)
 
+    @router.get("/api/admin/system")
+    def system_status(user: User):
+        if not user["is_admin"]:
+            raise HTTPException(403, "System administrator access is required.")
+        with main.connect() as db:
+            jobs = ops.job_status(db)
+            deliveries = db.execute("""SELECT count(*) FILTER (WHERE status='pending') AS pending,
+                count(*) FILTER (WHERE status='failed' AND created_at > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
+            rules = db.execute("SELECT count(*) AS n FROM recurring_rules WHERE enabled AND last_error IS NOT NULL").fetchone()["n"]
+        return {"jobs": jobs, "deliveries": deliveries, "recurring_rules_with_errors": rules}
+
     @router.get("/api/metrics", include_in_schema=False)
     def metrics(request: Request):
         token = os.getenv("TASKLINE_METRICS_TOKEN", "")

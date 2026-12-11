@@ -5,6 +5,7 @@ import { t, locale } from './i18n'
 import { ArrowDown, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
 import { ScheduleFields, TaskRelations } from './management'
 import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
+import { CommentBody, MentionTextarea } from './mentions'
 import { TaskControls, History } from './insights'
 import { ActionButtons, branchInfo } from './boards'
 import { AgentButton, Avatar, Dialog, Progress, TaskStatus, priorityLabels, taskCode } from './ui'
@@ -218,14 +219,14 @@ export function Comments({ user, thread }) {
         <ul className="comment-list">{discussion.comments.map((comment) => (
           <li key={comment.id}><Avatar name={comment.author_name} id={comment.author_id} /><div>
             <div className="comment-meta"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{commentDate.format(new Date(comment.created_at))}</time></div>
-            <p>{comment.body}</p>
+            <CommentBody body={comment.body} />
             {comment.author_id === user.id && <details><summary>{t("Edit comment", "댓글 수정", "コメントを編集")}</summary><TaskAutoSaveForm submit={async v=>{
               await api(path+'/comments/'+comment.id,{method:'PUT',body:{body:v.body}}); await load(); await refresh()
-            }}><textarea name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></TaskAutoSaveForm></details>}
+            }}><MentionTextarea base={path} name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></TaskAutoSaveForm></details>}
           </div></li>
         ))}</ul>)}
       <form className="form comment-form" onSubmit={(event) => submit(event, 'comments')}>
-        <textarea name="body" aria-label={t("Comment")} placeholder={t("Leave a comment.")} required maxLength="2000" rows="2" />
+        <MentionTextarea base={path} name="body" aria-label={t("Comment")} placeholder={t("Leave a comment. Type @ to mention someone.", "댓글을 남겨 주세요. @로 사람을 언급할 수 있습니다.", "コメントを入力してください。@で人をメンションできます。")} required maxLength="2000" rows="2" />
         <button className="button primary" disabled={!!busy}>{t("Post comment")}</button>
       </form>
     </section>
@@ -291,8 +292,10 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         <div><dt>{t("Due date")}</dt><dd>{task.due_date || t("Not set")}{task.overdue && t(' · Overdue')}</dd></div></>}
       </dl>
       {!user.guest && <div className="detail-schedule">
-        <TaskAutoSaveForm submit={async values => {
-          await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body: { planned_start: values.planned_start || null, due_date: values.due_date || null } })
+        <TaskAutoSaveForm current={{ planned_start: task.planned_start || '', due_date: task.due_date || '' }} reload={refresh} submit={async (values, base) => {
+          const body = { planned_start: values.planned_start || null, due_date: values.due_date || null }
+          if (base) Object.assign(body, { has_base: true, base_planned_start: base.planned_start || null, base_due_date: base.due_date || null })
+          await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body })
           await refresh()
         }}><ScheduleFields task={task} /></TaskAutoSaveForm>
         {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
@@ -302,8 +305,9 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
         <Description className="detail-description">{task.description || t("No description provided.")}</Description>
-        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm submit={async v=>{
-          await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
+        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm current={{ title: task.title, description: task.description }} reload={refresh} submit={async (v, base)=>{
+          const body = base ? { ...v, base_title: base.title, base_description: base.description } : v
+          await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body}); await refresh()
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></TaskAutoSaveForm></details>}
         <Attachments user={user} thread={thread} />

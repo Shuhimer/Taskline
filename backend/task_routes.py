@@ -4,7 +4,10 @@ from datetime import date
 from fastapi import File
 from fastapi import Form
 from fastapi import HTTPException
+from fastapi import Header
 from fastapi import Query
+from fastapi import Response
+from fastapi.encoders import jsonable_encoder
 from fastapi import UploadFile
 from pydantic import ValidationError
 from typing import Annotated
@@ -14,7 +17,7 @@ import json
 import re
 from fastapi import APIRouter
 
-EXPORTS = ['add_comment', 'change_task', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'transfer_tasks', 'unlink_tasks']
+EXPORTS = ['add_comment', 'change_task', 'change_task_in', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
 
 
 def router_for(main):
@@ -24,14 +27,34 @@ def router_for(main):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            if data.base_title is not None and data.base_description is not None:
+                # Browsers submit textareas with \n line endings; compare on that basis.
+                changed = db.execute(
+                    "UPDATE tasks SET title=%s, description=%s WHERE id=%s AND title=%s AND replace(description, E'\\r\\n', E'\\n')=%s",
+                    (data.title, data.description, task_id, data.base_title, data.base_description.replace("\r\n", "\n").strip())).rowcount
+                if not changed:
+                    raise HTTPException(409, "Someone else changed this task first.")
+                return
             db.execute("UPDATE tasks SET title=%s, description=%s WHERE id=%s",
                        (data.title, data.description, task_id))
 
 
     @router.get("/api/projects/{project_id}")
-    def project_workspace(project_id: main.TaskId, user: main.User, include_closed: bool = False):
+    def project_workspace(project_id: main.TaskId, user: main.User, include_closed: bool = False,
+                          response: Response = None, if_none_match: Annotated[str | None, Header()] = None):
         with main.connect() as db:
             project = main.get_project(db, project_id, user)
+            etag_headers = None
+            if response is not None:
+                # Everything the response shows comes from rows that bump project_revisions, plus the project
+                # row and the caller's role (hashed here), and the date (overdue flags).
+                row = db.execute("SELECT rev FROM project_revisions WHERE project_id=%s", (project_id,)).fetchone()
+                key = json.dumps([row["rev"] if row else 0, user["id"], include_closed, date.today().isoformat(),
+                                  jsonable_encoder(project)], sort_keys=True)
+                etag = 'W/"' + hashlib.sha1(key.encode()).hexdigest() + '"'
+                etag_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+                if if_none_match and etag in [value.strip() for value in if_none_match.split(",")]:
+                    return Response(status_code=304, headers=etag_headers)
             tasks = db.execute(
                 """SELECT t.id, t.parent_id, t.title, t.description, t.priority, t.status,
                 t.group_hue, t.manual_progress, t.sort_position,
@@ -62,7 +85,11 @@ def router_for(main):
         tasks, totals = main.summarize(tasks)
         if not include_closed:
             tasks = [task for task in tasks if task["status"] in ("todo", "doing")]
-        return {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
+        result = {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
+        if response is None:  # called directly (tests, internal callers)
+            return result
+        response.headers.update(etag_headers)
+        return result
 
 
     @router.get("/api/projects/{project_id}/tasks")
@@ -323,10 +350,15 @@ def router_for(main):
 
 
     @router.put("/api/projects/{project_id}/tasks/{task_id}/schedule")
-    def schedule_task(project_id: main.TaskId, task_id: main.TaskId, data: main.TaskSchedule, user: main.User):
+    def schedule_task(project_id: main.TaskId, task_id: main.TaskId, data: main.ScheduleUpdate, user: main.User):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            if getattr(data, 'has_base', False):
+                current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
+                has_children = main.has_children(db, project_id, task_id)
+                if current["planned_start"] != data.base_planned_start or (not has_children and current["due_date"] != data.base_due_date):
+                    raise HTTPException(409, "Someone else changed this task first.")
             if main.has_children(db, project_id, task_id):
                 return db.execute(
                     "UPDATE tasks SET planned_start = %s WHERE id = %s RETURNING planned_start, due_date",
@@ -342,49 +374,54 @@ def router_for(main):
             return result
 
 
+    def change_task_in(db, project_id, task_id, action, user):
+        """Apply a status action to one task inside the caller's transaction."""
+        task = main.get_task(db, project_id, task_id)
+        if main.has_children(db, project_id, task_id):
+            raise HTTPException(409, "Only leaf task status can be changed.")
+
+        status, owner = task["status"], task["assignee_id"]
+        if action == "claim":
+            if status == "todo":
+                status, owner = "doing", user["id"]
+            elif status != "doing" or owner != user["id"]:
+                raise HTTPException(409, "This task is already assigned or completed.")
+        elif action == "complete":
+            if owner != user["id"] or status not in ("doing", "done"):
+                raise HTTPException(409, "You can only complete tasks you claimed.")
+            status = "done"
+        elif action == "reject":
+            if status == "todo" or (status == "doing" and owner == user["id"]):
+                status, owner = "rejected", None
+            elif status != "rejected":
+                raise HTTPException(409, "You can only reject unassigned tasks or tasks you are working on.")
+        elif action == "reopen":
+            if status not in ("done", "rejected", "todo"):
+                raise HTTPException(409, "This task is already in progress.")
+            status, owner = "todo", None
+        elif status == "doing" and owner == user["id"]:
+            status, owner = "todo", None
+        elif status != "todo":
+            raise HTTPException(409, "You can only release tasks you are working on.")
+
+        if status == task["status"]:
+            return task
+        main.notifications.notify(db, main.notifications.task_people(db, task_id)["created_by"], "status_changed", actor_id=user["id"], project_id=project_id,
+                             task_id=task_id, title=main.notifications.task_people(db, task_id)["title"], body=status)
+        return db.execute(
+            """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
+                WHEN %s = 'todo' THEN NULL ELSE started_at END,
+            ended_at = CASE WHEN %s IN ('done', 'rejected') THEN now() ELSE NULL END,
+            manual_progress = CASE WHEN %s='done' THEN 100 ELSE 0 END, status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
+            (status, status, status, status, status, owner, task_id),
+        ).fetchone()
+
+
     @router.patch("/api/projects/{project_id}/tasks/{task_id}")
     def change_task(project_id: main.TaskId, task_id: main.TaskId, data: main.TaskAction, user: main.User):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
-            task = main.get_task(db, project_id, task_id)
-            if main.has_children(db, project_id, task_id):
-                raise HTTPException(409, "Only leaf task status can be changed.")
-
-            status, owner = task["status"], task["assignee_id"]
-            if data.action == "claim":
-                if status == "todo":
-                    status, owner = "doing", user["id"]
-                elif status != "doing" or owner != user["id"]:
-                    raise HTTPException(409, "This task is already assigned or completed.")
-            elif data.action == "complete":
-                if owner != user["id"] or status not in ("doing", "done"):
-                    raise HTTPException(409, "You can only complete tasks you claimed.")
-                status = "done"
-            elif data.action == "reject":
-                if status == "todo" or (status == "doing" and owner == user["id"]):
-                    status, owner = "rejected", None
-                elif status != "rejected":
-                    raise HTTPException(409, "You can only reject unassigned tasks or tasks you are working on.")
-            elif data.action == "reopen":
-                if status not in ("done", "rejected", "todo"):
-                    raise HTTPException(409, "This task is already in progress.")
-                status, owner = "todo", None
-            elif status == "doing" and owner == user["id"]:
-                status, owner = "todo", None
-            elif status != "todo":
-                raise HTTPException(409, "You can only release tasks you are working on.")
-
-            if status == task["status"]:
-                return task
-            main.notifications.notify(db, main.notifications.task_people(db, task_id)["created_by"], "status_changed", actor_id=user["id"], project_id=project_id,
-                                 task_id=task_id, title=main.notifications.task_people(db, task_id)["title"], body=status)
-            return db.execute(
-                """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
-                    WHEN %s = 'todo' THEN NULL ELSE started_at END,
-                ended_at = CASE WHEN %s IN ('done', 'rejected') THEN now() ELSE NULL END,
-                manual_progress = CASE WHEN %s='done' THEN 100 ELSE 0 END, status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
-                (status, status, status, status, status, owner, task_id),
-            ).fetchone()
+            return change_task_in(db, project_id, task_id, data.action, user)
 
 
     @router.get("/api/projects/{project_id}/tasks/{task_id}/discussion")
@@ -416,15 +453,21 @@ def router_for(main):
         with main.connect() as db:
             main.require_participant(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            body, mentioned = main.notifications.resolve_mentions(db, project_id, task_id, comment.body)
+            if len(body) > 2000:
+                raise HTTPException(422, "The comment is too long.")
             created = db.execute(
                 """INSERT INTO task_comments (task_id, author_id, body)
                 VALUES (%s, %s, %s) RETURNING id""",
-                (task_id, user["id"], comment.body),
+                (task_id, user["id"], body),
             ).fetchone()
             people = main.notifications.task_people(db, task_id)
-            for target in {people["created_by"], people["assignee_id"]}:
+            for target in mentioned:
+                main.notifications.notify(db, target, "mention", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                                          title=people["title"], body=main.notifications.plain_text(body))
+            for target in {people["created_by"], people["assignee_id"]} - set(mentioned):
                 main.notifications.notify(db, target, "comment", actor_id=user["id"], project_id=project_id, task_id=task_id,
-                                     title=people["title"], body=comment.body)
+                                     title=people["title"], body=main.notifications.plain_text(body))
             return created
 
 
@@ -433,9 +476,27 @@ def router_for(main):
         with main.connect() as db:
             main.require_participant(db, project_id, user)
             main.get_task(db, project_id, task_id)
-            if not db.execute("UPDATE task_comments SET body=%s WHERE id=%s AND task_id=%s AND author_id=%s",
-                              (data.body, comment_id, task_id, user["id"])).rowcount:
+            previous = db.execute("SELECT body FROM task_comments WHERE id=%s AND task_id=%s AND author_id=%s FOR UPDATE",
+                                  (comment_id, task_id, user["id"])).fetchone()
+            if previous is None:
                 raise HTTPException(404, "Editable comment not found.")
+            body, mentioned = main.notifications.resolve_mentions(db, project_id, task_id, data.body)
+            if len(body) > 2000:
+                raise HTTPException(422, "The comment is too long.")
+            db.execute("UPDATE task_comments SET body=%s WHERE id=%s", (body, comment_id))
+            already = {int(m.group(2)) for m in main.notifications.MENTION.finditer(previous["body"])}
+            title = main.notifications.task_people(db, task_id)["title"]
+            for target in set(mentioned) - already:
+                main.notifications.notify(db, target, "mention", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                                          title=title, body=main.notifications.plain_text(body))
+
+    @router.get("/api/projects/{project_id}/tasks/{task_id}/mentionable")
+    def task_mentionable(project_id: main.TaskId, task_id: main.TaskId, user: main.User,
+                         q: Annotated[str, Query(max_length=60)] = ""):
+        with main.connect() as db:
+            main.require_participant(db, project_id, user)
+            main.get_task(db, project_id, task_id)
+            return main.notifications.mentionable(db, project_id, task_id, q.strip())
 
     main.__dict__.update({name: value for name, value in locals().items() if name in EXPORTS})
     return router

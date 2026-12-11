@@ -184,8 +184,10 @@ async def scheduler_loop(main):
     while True:
         try:
             await asyncio.to_thread(run_due, main)
+            await asyncio.to_thread(main.heartbeat, "recurring_scheduler", SCHEDULER_INTERVAL_SECONDS)
         except Exception:
             logging.getLogger(__name__).exception("Recurring task scheduler failed")
+            await asyncio.to_thread(main.heartbeat, "recurring_scheduler", SCHEDULER_INTERVAL_SECONDS, "failed")
         await asyncio.sleep(SCHEDULER_INTERVAL_SECONDS)
 
 

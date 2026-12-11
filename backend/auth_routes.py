@@ -1,4 +1,5 @@
 """Health, sign-up, sign-in, SSO, session and API token routes."""
+from fastapi.responses import JSONResponse
 from fastapi import HTTPException
 from fastapi import Request
 from fastapi import Response
@@ -20,6 +21,16 @@ def router_for(main):
         with main.connect() as db:
             db.execute("SELECT 1")
         return {"status": "ok"}
+
+
+    @router.get("/api/health/ready")
+    def ready():
+        """Database reachable and every background loop reporting; for load balancers and orchestrators."""
+        with main.connect() as db:
+            jobs = main.ops.job_status(db)
+        healthy = all(job["ok"] for job in jobs.values())
+        body = {"status": "ok" if healthy else "degraded", "jobs": {name: job["ok"] for name, job in jobs.items()}}
+        return body if healthy else JSONResponse(body, status_code=503)
 
 
     @router.get("/api/auth/config")
@@ -71,6 +82,10 @@ def router_for(main):
                 db.commit()
                 raise HTTPException(401, "Please check your email address or password.")
             main.ops.record_login(db, data.email, ip, True)
+            if main.totp.enabled_for(db, user["id"]):
+                if not main.totp.available():
+                    raise HTTPException(503, "Two-step verification needs TASKLINE_SECRET_KEY to be configured.")
+                return {"mfa_required": True, "challenge": main.totp.start_challenge(db, user["id"])}
             main.start_session(db, response, user["id"])
         return user
 

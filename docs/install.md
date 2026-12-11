@@ -90,7 +90,7 @@ Replace the example email with the registered account. Refresh the page as that 
 
 ## Verify and stop
 
-For Compose, check service status with `docker compose ps` and confirm that the [health check](http://localhost:8080/api/health) returns `{"status":"ok"}`. Inspect logs with `docker compose logs api`. The local development health check is [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health). API documentation is available at `/api/docs` on either address.
+For Compose, check service status with `docker compose ps` and confirm that the [health check](http://localhost:8080/api/health) returns `{"status":"ok"}`. `GET /api/health/ready` additionally checks that the background loops (housekeeping, deadline reminders, external notification delivery, recurring tasks) have reported recently and answers 503 when one is overdue; use it for load balancer or orchestrator probes. System administrators see the same information under **System status** in the sidebar. Every response carries an `X-Request-ID` header (a valid incoming one is reused), which `TASKLINE_JSON_LOGS` also writes. Inspect logs with `docker compose logs api`. The local development health check is [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health). API documentation is available at `/api/docs` on either address.
 
 Run `docker compose down` to stop Compose services. PostgreSQL data and attachments remain in the named `taskline-data` volume for the next run. `docker compose down -v` deletes that volume and its data. Stop local development servers with Ctrl+C in each terminal; data remains in local PostgreSQL.
 
@@ -120,6 +120,8 @@ Both Compose files load optional API environment variables from `.env`, or from 
 | `TASKLINE_TRUST_PROXY` | When `true`, sign-in throttling uses the `X-Forwarded-For` address set by the bundled Nginx (Compose default). Leave it unset unless a trusted reverse proxy overwrites that header; behind another load balancer, make Nginx see the real client address first. |
 | `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, and queued document jobs. |
 | `TASKLINE_JSON_LOGS` | `true` logs one JSON line per request (method, route template, status, milliseconds) on the `taskline.request` logger. |
+| `TASKLINE_AUDIT_RETENTION_DAYS` | Days to keep the audit log (default 730, minimum 30). |
+| `TASKLINE_NOTIFICATION_RETENTION_DAYS` | Days to keep in-app notifications (default 90, minimum 1). |
 
 The API also keeps an audit log of permission, membership, ownership, project-archive and export events, and removes sign-in attempts after a day, notifications after 90 days, and audit entries after two years. The CI workflow runs `pip-audit` and `npm audit` as a non-blocking `audit` job.
 
@@ -163,3 +165,35 @@ Recurring rules run inside the API process: every minute it creates the tasks of
 ## Web server headers
 
 The bundled nginx image compresses JSON/CSS/JS, caches `/assets/` for a year (files are content-hashed) and serves `index.html` with `no-cache`. It also sends `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and a Content-Security-Policy on the app page. It does not send `Strict-Transport-Security`: TLS terminates at your proxy or load balancer, so set HSTS there.
+
+## External notifications (webhook and e-mail)
+
+Notifications appear inside Taskline. Operators can also let users receive them by Slack-compatible webhook or e-mail. Both are off by default.
+
+- `TASKLINE_NOTIFY_WEBHOOKS=true` lets users register a webhook address in **Notifications → Delivery settings**. Only public `https://` addresses are accepted; private, loopback and link-local addresses are refused, redirects are not followed, and the address is resolved once per delivery so it cannot be switched to an internal host. (`TASKLINE_WEBHOOK_ALLOW_PRIVATE=true` lifts this for local testing only.)
+- `TASKLINE_SMTP_HOST` (with `TASKLINE_SMTP_PORT`, `TASKLINE_SMTP_SECURITY`, `TASKLINE_SMTP_USER`, `TASKLINE_SMTP_PASSWORD`, `TASKLINE_SMTP_FROM`) enables e-mail to the user's account address.
+- `TASKLINE_PUBLIC_URL` is the address used for links in messages.
+
+Messages contain only the task title and a link, never descriptions or comment text. Deliveries are queued in the database and retried after 1 minute, 5 minutes, 30 minutes and 2 hours before being given up. Webhook addresses are stored as plain text in the database because they act as secrets; the settings screen only shows the end of the address.
+
+## Backup and restore
+
+Back up two things together: the PostgreSQL database and, if you enabled them, the object storage that holds documents and external attachments (`TASKLINE_DOCUMENT_STORAGE`, `TASKLINE_ATTACHMENTS_EXTERNAL`). Restore both from the same moment, or attachments and documents may be missing or orphaned.
+
+With the bundled Compose database:
+
+```sh
+scripts/backup                 # writes taskline-YYYYMMDD-HHMMSS.dump
+scripts/restore taskline-20260101-020000.dump
+```
+
+`scripts/restore` asks for confirmation, stops the API, replaces the database contents, and starts the API again, which applies the schema migration. For an external database use your provider's snapshots or `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`, stop all API and worker instances while restoring, and run the migration command afterwards. Test a restore into a scratch database regularly; an untested backup is not a backup. Sessions, API tokens and webhook addresses are part of the database, so protect the dump files like the database itself.
+
+## Two-step verification
+
+Users in local-account mode can protect their sign-in with an authenticator app (TOTP, RFC 6238). It is off until you set `TASKLINE_SECRET_KEY` to a long random value (for example `openssl rand -hex 32`); the key encrypts the stored secrets. Keep it with your other secrets and back it up: if it changes or is lost, nobody who enabled two-step verification can sign in until an administrator resets them (**Management → Reset two-step verification**).
+
+- Users turn it on from the sidebar (**Two-step verification**), confirm their password, add the key to an app and enter a code. They get 10 single-use recovery codes, shown once.
+- Wrong codes are limited per sign-in attempt (5) and per account (10 in 15 minutes). A code cannot be used twice.
+- A password reset does not remove two-step verification. SSO modes leave this to the identity provider.
+- If `TASKLINE_SECRET_KEY` is removed while accounts still use two-step verification, those sign-ins fail with a service error rather than skipping the check.

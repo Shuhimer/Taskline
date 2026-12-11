@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, identities, lifecycle, notifications, ops, permissions, sso
+    from . import bulk, totp, recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
@@ -42,6 +42,9 @@ else:
     import document_access
     import identities
     import lifecycle
+    import bulk
+    import totp
+    import external_notifications
     import notifications
     import ops
     import permissions
@@ -80,6 +83,13 @@ class ProjectInput(BaseModel):
 class TaskSchedule(BaseModel):
     planned_start: date | None = None
     due_date: date | None = None
+
+
+class ScheduleUpdate(TaskSchedule):
+    # Values the editor started from; when has_base is true the save fails with 409 if someone changed them first.
+    has_base: bool = False
+    base_planned_start: date | None = None
+    base_due_date: date | None = None
 
 
 class TaskFields(TaskSchedule):
@@ -161,13 +171,23 @@ def purge_agent_history():
         ops.purge(db)
 
 
+def heartbeat(name, interval, error=None):
+    """Background loops report here; failures to record never disturb the loop."""
+    try:
+        ops.beat(connect, name, interval, error)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not record a heartbeat for %s", name)
+
+
 async def agent_history_cleanup():
     while True:
         await asyncio.sleep(3600)
         try:
             await asyncio.to_thread(purge_agent_history)
+            await asyncio.to_thread(heartbeat, "cleanup", 3600)
         except Exception:
             logging.getLogger(__name__).exception("Failed to purge expired agent history")
+            await asyncio.to_thread(heartbeat, "cleanup", 3600, "purge failed")
 
 
 @asynccontextmanager
@@ -179,12 +199,13 @@ async def lifespan(_app):
             migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
     cleanup = asyncio.create_task(agent_history_cleanup())
-    reminders = asyncio.create_task(notifications.reminder_loop(connect))
+    reminders = asyncio.create_task(notifications.reminder_loop(connect, heartbeat))
+    deliveries = asyncio.create_task(external_notifications.delivery_loop(connect, heartbeat))
     recurring_tasks = asyncio.create_task(recurring.scheduler_loop(sys.modules[__name__]))
     try:
         yield
     finally:
-        for background in (cleanup, reminders, recurring_tasks):
+        for background in (cleanup, reminders, deliveries, recurring_tasks):
             background.cancel()
             try:
                 await background
@@ -358,6 +379,8 @@ class ProjectFields(BaseModel):
 class TaskText(BaseModel):
     title: Name
     description: Description
+    base_title: Name | None = None
+    base_description: str | None = None
 
 
 def get_project(db, project_id, user, *, lock=False):
@@ -764,6 +787,7 @@ app.include_router(document_wiki.router_for(sys.modules[__name__]))
 app.include_router(wiki_images.router_for(sys.modules[__name__]))
 app.include_router(wiki_pages.router_for(sys.modules[__name__]))
 app.include_router(notifications.router_for(sys.modules[__name__]))
+app.include_router(external_notifications.router_for(sys.modules[__name__]))
 app.include_router(lifecycle.router_for(sys.modules[__name__]))
 app.include_router(account_recovery.router_for(sys.modules[__name__]))
 app.include_router(dashboards.router_for(sys.modules[__name__]))
@@ -775,3 +799,5 @@ app.include_router(auth_routes.router_for(sys.modules[__name__]))
 app.include_router(project_admin.router_for(sys.modules[__name__]))
 app.include_router(task_routes.router_for(sys.modules[__name__]))
 app.include_router(recurring.router_for(sys.modules[__name__]))
+app.include_router(bulk.router_for(sys.modules[__name__]))
+app.include_router(totp.router_for(sys.modules[__name__]))
