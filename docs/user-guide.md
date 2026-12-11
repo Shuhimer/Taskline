@@ -158,6 +158,12 @@ Task details show the latest 10 changes; select **Show full history** for older 
 
 If you are not typing in the title, description or dates, the form follows changes other people save. If someone saves a field while you are editing it, your save is refused with a notice instead of overwriting their change. Choose **Use latest** to load their version, or **Keep mine** to save your text over it.
 
+## Shared views and keyboard shortcuts
+
+The address bar follows the tab, tag filter and, in **All tasks**, the status filter, so you can send a link to exactly what you are looking at. **Saved views** keeps named combinations of these filters in your browser for each project.
+
+Shortcuts work when you are not typing in a field or in a dialog: `/` searches tasks, `n` creates a task, `g` then `b`, `l`, `t` or `w` jumps to the board, All tasks, tree or Gantt chart, and `?` lists them.
+
 ## Working across projects
 
 - In **Dashboard → My tasks**, review your incomplete tasks in due-date order, with undated tasks last. Select a title to open details.

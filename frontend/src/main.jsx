@@ -20,6 +20,9 @@ import { TaskList } from './task-list'
 import { NewProject, Sidebar } from './sidebar'
 import { TokenDialog } from './account'
 import { BulkDialog } from './bulk'
+import { SavedViews } from './saved-views'
+import { ShortcutHelp, useShortcuts } from './shortcuts'
+import { readViewParams, writeViewParams } from './view-params'
 import { AuthScreen } from './auth'
 import { RecurringDialog } from './recurring'
 import './styles.css'
@@ -37,14 +40,14 @@ const tabItems = [
 
 function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
-  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : 'board' })
+  const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : readViewParams(location.search).tab || 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
   const [wbsDetails, setWbsDetails] = useState(null)
-  const [tagIds,setTagIds] = useState([])
+  const [tagIds,setTagIds] = useState(() => readViewParams(location.search).tagIds || [])
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [includeClosed, setIncludeClosed] = useState(false)
-  const [taskFilter, setTaskFilter] = useState('')
-  const [leafOnly, setLeafOnly] = useState(false)
+  const [taskFilter, setTaskFilter] = useState(() => readViewParams(location.search).status || '')
+  const [leafOnly, setLeafOnly] = useState(() => !!readViewParams(location.search).leafOnly)
   const settingsCloseGuard = useRef(null)
   const [dialog, setDialog] = useState(() => {
     const id = deadline?.id || Number(new URLSearchParams(location.search).get('task'))
@@ -151,6 +154,25 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const guest = requesterRole || data?.project.role === 'viewer'
   const canEditTasks = ['admin', 'developer'].includes(data?.project.role) && !data?.project.archived
   useEffect(() => { if (requesterRole) setTab(current => current === 'board' ? 'requests' : current) }, [requesterRole])
+  useEffect(() => {
+    if (!data || deadline) return
+    const url = writeViewParams(new URL(location.href), { tab, tagIds: selectedTags, status: taskFilter, leafOnly })
+    if (url.href !== location.href) history.replaceState(history.state, '', url)
+  }, [data, deadline, tab, selectedTags.join(','), taskFilter, leafOnly])
+  const [helpOpen, setHelpOpen] = useState(false)
+  useShortcuts({
+    enabled: Boolean(data) && !deadline,
+    search: () => {
+      const focusSearch = () => document.querySelector('.main-area input[type=search]')?.focus()
+      if (tab === 'tasks') focusSearch(); else { openTasks(); setTimeout(focusSearch, 150) }
+    },
+    newTask: () => { if (!viewerRole) newTask(null) },
+    goTo: id => id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id)),
+    help: () => setHelpOpen(true),
+  })
+  const applyView = view => wikiNavigation.requestLeave(() => {
+    setTab(view.tab || 'board'); setTagIds(view.tagIds || []); setTaskFilter(view.status || ''); setLeafOnly(!!view.leafOnly)
+  })
   const locationParams = new URLSearchParams(location.search)
   const viewerRole = data?.project.role === 'viewer'
   const actor = { ...user, guest, viewer: viewerRole }
@@ -204,6 +226,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
+          {helpOpen && <ShortcutHelp close={() => setHelpOpen(false)} />}
           {bulkIds && <BulkDialog path={path} taskIds={bulkIds} tasksById={byId} members={data.members} tags={data.tags} isManager={data.project.role === 'admin'} close={() => setBulkIds(null)}
             done={async count => { setBulkIds(null); setTransferRevision(revision => revision + 1); setNotice({ message: t(`Changed ${count} tasks.`, `${count}개 태스크를 변경했습니다.`, `${count}件のタスクを変更しました。`) }); await refresh() }} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
@@ -252,6 +275,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
+          {['board', 'tasks', 'tree', 'wbs', 'team'].includes(tab) && <SavedViews projectId={project.id} current={{ tab, tagIds: selectedTags, status: taskFilter, leafOnly }} apply={applyView} />}
           {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
