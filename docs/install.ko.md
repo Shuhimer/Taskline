@@ -150,3 +150,20 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 - `TASKLINE_PUBLIC_URL`은 메시지 속 링크에 쓰는 주소입니다.
 
 메시지에는 태스크 제목과 링크만 들어가며 설명이나 댓글 내용은 포함되지 않습니다. 전송은 DB 대기열에 쌓이고, 실패하면 1분, 5분, 30분, 2시간 뒤에 다시 시도한 뒤 포기합니다. 웹훅 주소는 비밀값이지만 DB에 평문으로 저장되며, 설정 화면에는 주소의 끝부분만 표시됩니다.
+
+## 상태 확인, 보관 기간, 백업과 복구
+
+`GET /api/health/ready`는 DB 연결과 함께 백그라운드 작업(정리, 마감 알림, 외부 알림 전달, 반복 작업)이 최근에 동작했는지 확인하며, 하나라도 지연되면 503을 반환합니다. 로드 밸런서나 오케스트레이터의 점검에 사용하세요. 시스템 관리자는 사이드바의 **시스템 상태**에서 같은 정보를 볼 수 있습니다. 모든 응답에는 `X-Request-ID` 헤더가 붙고(유효한 요청 값은 그대로 사용), `TASKLINE_JSON_LOGS=true`이면 로그에도 기록됩니다.
+
+감사 로그는 기본 730일(최소 30일, `TASKLINE_AUDIT_RETENTION_DAYS`), 앱 내 알림은 기본 90일(최소 1일, `TASKLINE_NOTIFICATION_RETENTION_DAYS`) 보관합니다.
+
+PostgreSQL 데이터베이스와, 문서·외부 첨부를 켠 경우 객체 저장소(`TASKLINE_DOCUMENT_STORAGE`, `TASKLINE_ATTACHMENTS_EXTERNAL`)를 **함께** 백업하세요. 복구도 같은 시점의 두 백업으로 해야 첨부와 문서가 누락되거나 고아가 되지 않습니다.
+
+번들 Compose 데이터베이스는 다음 명령을 사용합니다.
+
+```sh
+scripts/backup                 # taskline-YYYYMMDD-HHMMSS.dump 생성
+scripts/restore taskline-20260101-020000.dump
+```
+
+`scripts/restore`는 확인을 받은 뒤 API를 멈추고 데이터베이스 내용을 교체하고 API를 다시 시작하며, 이때 스키마 마이그레이션이 적용됩니다. 외부 데이터베이스는 제공자의 스냅샷이나 `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`를 사용하고, 복구하는 동안 모든 API와 워커 인스턴스를 멈춘 뒤 마이그레이션 명령을 실행하세요. 복구 테스트는 별도 DB에서 주기적으로 하세요. 세션, API 토큰, 웹훅 주소도 DB에 들어 있으므로 덤프 파일은 데이터베이스와 같은 수준으로 보호해야 합니다.

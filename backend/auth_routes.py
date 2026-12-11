@@ -1,4 +1,5 @@
 """Health, sign-up, sign-in, SSO, session and API token routes."""
+from fastapi.responses import JSONResponse
 from fastapi import HTTPException
 from fastapi import Request
 from fastapi import Response
@@ -20,6 +21,16 @@ def router_for(main):
         with main.connect() as db:
             db.execute("SELECT 1")
         return {"status": "ok"}
+
+
+    @router.get("/api/health/ready")
+    def ready():
+        """Database reachable and every background loop reporting; for load balancers and orchestrators."""
+        with main.connect() as db:
+            jobs = main.ops.job_status(db)
+        healthy = all(job["ok"] for job in jobs.values())
+        body = {"status": "ok" if healthy else "degraded", "jobs": {name: job["ok"] for name, job in jobs.items()}}
+        return body if healthy else JSONResponse(body, status_code=503)
 
 
     @router.get("/api/auth/config")

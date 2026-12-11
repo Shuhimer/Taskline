@@ -84,7 +84,7 @@ def send_deadline_reminders(db):
         ON CONFLICT DO NOTHING""")
 
 
-async def reminder_loop(connect):
+async def reminder_loop(connect, beat=None):
     # Wait before the first pass so startup stays quick and several instances do not all run at once.
     await asyncio.sleep(60)
     while True:
@@ -94,8 +94,12 @@ async def reminder_loop(connect):
                     if db.execute("SELECT pg_try_advisory_xact_lock(78516433) AS ok").fetchone()["ok"]:
                         send_deadline_reminders(db)
             await asyncio.to_thread(run)
+            if beat:
+                await asyncio.to_thread(beat, "deadline_reminders", REMINDER_INTERVAL_SECONDS)
         except Exception:
             logging.getLogger(__name__).exception("Failed to send deadline reminders")
+            if beat:
+                await asyncio.to_thread(beat, "deadline_reminders", REMINDER_INTERVAL_SECONDS, "failed")
         await asyncio.sleep(REMINDER_INTERVAL_SECONDS)
 
 

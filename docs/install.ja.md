@@ -150,3 +150,20 @@ Wiki の提案を自動生成するには `TASKLINE_WIKI_ENABLED=true`、`TASKLI
 - `TASKLINE_PUBLIC_URL` はメッセージ内のリンクに使うアドレスです。
 
 メッセージにはタスク名とリンクだけが含まれ、説明やコメント本文は含まれません。配信は DB のキューに積まれ、失敗すると 1 分・5 分・30 分・2 時間後に再試行し、その後は諦めます。Webhook アドレスは秘密情報ですが DB には平文で保存され、設定画面には末尾だけが表示されます。
+
+## ヘルスチェック、保存期間、バックアップ、復元
+
+`GET /api/health/ready` は DB 接続に加えて、バックグラウンドジョブ（クリーンアップ、期限リマインダー、外部通知の配信、繰り返しタスク）が最近動作したかを確認し、1つでも遅延していれば 503 を返します。ロードバランサーやオーケストレーターの監視に使えます。システム管理者はサイドバーの **システム状態** で同じ情報を確認できます。すべてのレスポンスに `X-Request-ID` ヘッダーが付き（有効なリクエスト値はそのまま使用）、`TASKLINE_JSON_LOGS=true` ならログにも記録されます。
+
+監査ログは既定で 730 日（最小 30 日、`TASKLINE_AUDIT_RETENTION_DAYS`）、アプリ内通知は既定で 90 日（最小 1 日、`TASKLINE_NOTIFICATION_RETENTION_DAYS`）保存します。
+
+PostgreSQL データベースと、文書や外部添付を有効にしている場合はオブジェクトストレージ（`TASKLINE_DOCUMENT_STORAGE`、`TASKLINE_ATTACHMENTS_EXTERNAL`）を**一緒に**バックアップしてください。復元も同じ時点の両方で行わないと、添付や文書が欠けたり孤立したりします。
+
+同梱の Compose データベースでは次のコマンドを使います。
+
+```sh
+scripts/backup                 # taskline-YYYYMMDD-HHMMSS.dump を作成
+scripts/restore taskline-20260101-020000.dump
+```
+
+`scripts/restore` は確認の後、API を停止してデータベースの内容を置き換え、API を再起動します。このときスキーマのマイグレーションが適用されます。外部データベースでは、プロバイダーのスナップショットまたは `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner` を使い、復元中はすべての API とワーカーを停止して、その後にマイグレーションコマンドを実行してください。復元テストは別の DB で定期的に行ってください。セッション、API トークン、Webhook アドレスも DB に含まれるため、ダンプファイルは DB と同じレベルで保護してください。

@@ -895,3 +895,13 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS taskline_queue_deliveries ON notifications;
 CREATE TRIGGER taskline_queue_deliveries AFTER INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION taskline_queue_deliveries();
+
+-- Last successful run of each background loop, for the readiness check and the administrator status panel.
+CREATE TABLE IF NOT EXISTS job_heartbeats (
+    name text PRIMARY KEY,
+    interval_seconds integer NOT NULL,
+    last_success_at timestamptz,
+    last_error text,
+    last_error_at timestamptz,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);

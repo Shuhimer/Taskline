@@ -19,6 +19,7 @@ import { Assistant, Description, Documents, Roster } from './lazy'
 import { TaskList } from './task-list'
 import { NewProject, Sidebar } from './sidebar'
 import { TokenDialog } from './account'
+import { SystemStatusDialog } from './system-status'
 import { BulkDialog } from './bulk'
 import { SavedViews } from './saved-views'
 import { ShortcutHelp, useShortcuts } from './shortcuts'
@@ -364,6 +365,7 @@ function SignedIn({ user, onExpired }) {
   const [agentOpen, setAgentOpen] = useState(null)
   const [linkRevision, setLinkRevision] = useState(0)
   const [tokenOpen, setTokenOpen] = useState(false)
+  const [statusOpen, setStatusOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [error, setError] = useState('')
   const sessionRequests = useRef(null)
@@ -512,7 +514,7 @@ function SignedIn({ user, onExpired }) {
         document.getElementById('workspace-content')?.focus()
       }}>{t("Skip to content")}</a>
       <Sidebar openLink={openLink} dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
-        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} user={user} logout={() => requestLeave(logout)}
+        openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} openStatus={() => setStatusOpen(true)} user={user} logout={() => requestLeave(logout)}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
@@ -531,6 +533,7 @@ function SignedIn({ user, onExpired }) {
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></React.Suspense>}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
+      {statusOpen && <SystemStatusDialog close={() => setStatusOpen(false)} />}
       {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )

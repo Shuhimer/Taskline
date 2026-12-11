@@ -170,13 +170,23 @@ def purge_agent_history():
         ops.purge(db)
 
 
+def heartbeat(name, interval, error=None):
+    """Background loops report here; failures to record never disturb the loop."""
+    try:
+        ops.beat(connect, name, interval, error)
+    except Exception:
+        logging.getLogger(__name__).exception("Could not record a heartbeat for %s", name)
+
+
 async def agent_history_cleanup():
     while True:
         await asyncio.sleep(3600)
         try:
             await asyncio.to_thread(purge_agent_history)
+            await asyncio.to_thread(heartbeat, "cleanup", 3600)
         except Exception:
             logging.getLogger(__name__).exception("Failed to purge expired agent history")
+            await asyncio.to_thread(heartbeat, "cleanup", 3600, "purge failed")
 
 
 @asynccontextmanager
@@ -188,8 +198,8 @@ async def lifespan(_app):
             migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
     cleanup = asyncio.create_task(agent_history_cleanup())
-    reminders = asyncio.create_task(notifications.reminder_loop(connect))
-    deliveries = asyncio.create_task(external_notifications.delivery_loop(connect))
+    reminders = asyncio.create_task(notifications.reminder_loop(connect, heartbeat))
+    deliveries = asyncio.create_task(external_notifications.delivery_loop(connect, heartbeat))
     recurring_tasks = asyncio.create_task(recurring.scheduler_loop(sys.modules[__name__]))
     try:
         yield

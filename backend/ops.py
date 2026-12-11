@@ -2,7 +2,9 @@
 import json
 import logging
 import os
+import re
 import time
+import uuid
 from collections import defaultdict
 
 from fastapi import HTTPException, Request
@@ -13,6 +15,47 @@ IP_MAX_FAILURES = 30
 REGISTER_MAX_PER_HOUR = 10
 
 request_log = logging.getLogger("taskline.request")
+STARTED = time.monotonic()
+_beat_written = {}
+HEARTBEAT_WRITE_SECONDS = 60
+
+
+def beat(connect, name, interval, error=None):
+    """Record that a background loop ran (or failed). Successes are written at most once a minute per loop."""
+    now = time.monotonic()
+    if error is None and now - _beat_written.get(name, -HEARTBEAT_WRITE_SECONDS) < HEARTBEAT_WRITE_SECONDS:
+        return
+    _beat_written[name] = now
+    with connect() as db:
+        if error is None:
+            db.execute("""INSERT INTO job_heartbeats(name,interval_seconds,last_success_at) VALUES(%s,%s,now())
+                ON CONFLICT (name) DO UPDATE SET interval_seconds=EXCLUDED.interval_seconds, last_success_at=now(), updated_at=now()""", (name, interval))
+        else:
+            db.execute("""INSERT INTO job_heartbeats(name,interval_seconds,last_error,last_error_at) VALUES(%s,%s,%s,now())
+                ON CONFLICT (name) DO UPDATE SET last_error=EXCLUDED.last_error, last_error_at=now(), updated_at=now()""", (name, interval, error[:200]))
+
+
+JOBS = {"cleanup": 3600, "deadline_reminders": 3600, "notification_delivery": 15, "recurring_scheduler": 60}
+
+
+def job_status(db):
+    """Per job: seconds since the last success and whether that is overdue (three intervals, at least five minutes)."""
+    rows = {r["name"]: r for r in db.execute("SELECT name,interval_seconds,last_error,last_error_at,"
+                                             "extract(epoch FROM now()-last_success_at) AS age FROM job_heartbeats").fetchall()}
+    result = {}
+    for name, interval in JOBS.items():
+        row = rows.get(name)
+        limit = max(3 * interval, 300)
+        if row is None or row["age"] is None:
+            ok = time.monotonic() - STARTED < max(limit, 600)  # not reported yet: fine during start-up only
+            age = None
+        else:
+            age = float(row["age"])
+            ok = age <= limit
+        result[name] = {"ok": ok, "age_seconds": None if age is None else round(age), "interval_seconds": interval,
+                        "last_error": row["last_error"] if row else None,
+                        "last_error_at": row["last_error_at"] if row else None}
+    return result
 
 
 def audit(db, actor_id, action, *, project_id=None, target_user_id=None, **detail):
@@ -52,12 +95,20 @@ def check_register_allowed(db, ip):
     db.execute("INSERT INTO auth_attempts(kind,identity,success) VALUES('register',%s,true)", (ip,))
 
 
+def retention_days(name, default, minimum):
+    """Retention from the environment; invalid or too-small values fall back to the default / minimum."""
+    try:
+        return max(int(os.getenv(name, default)), minimum)
+    except ValueError:
+        return default
+
+
 def purge(db):
     db.execute("DELETE FROM auth_attempts WHERE created_at < now() - interval '1 day'")
     db.execute("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'")
     db.execute("DELETE FROM notification_deliveries WHERE status<>'pending' AND created_at < now() - interval '14 days'")
-    db.execute("DELETE FROM notifications WHERE created_at < now() - interval '90 days'")
-    db.execute("DELETE FROM audit_log WHERE created_at < now() - interval '2 years'")
+    db.execute("DELETE FROM notifications WHERE created_at < now() - make_interval(days=>%s)", (retention_days("TASKLINE_NOTIFICATION_RETENTION_DAYS", 90, 1),))
+    db.execute("DELETE FROM audit_log WHERE created_at < now() - make_interval(days=>%s)", (retention_days("TASKLINE_AUDIT_RETENTION_DAYS", 730, 30),))
     db.execute("DELETE FROM project_revisions r WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=r.project_id)")
 
 
@@ -98,13 +149,16 @@ metrics = Metrics()
 async def observe_requests(request: Request, call_next):
     started = time.perf_counter()
     status = 500
+    supplied = request.headers.get("x-request-id", "")
+    request_id = supplied if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", supplied) else uuid.uuid4().hex
     try:
         response = await call_next(request)
         status = response.status_code
+        response.headers["X-Request-ID"] = request_id
         return response
     finally:
         elapsed = time.perf_counter() - started
         route = getattr(request.scope.get("route"), "path", None) or "unmatched"
         metrics.observe(request.method, route, status, elapsed)
         if os.getenv("TASKLINE_JSON_LOGS", "").lower() == "true":
-            request_log.info(json.dumps({"method": request.method, "route": route, "status": status, "ms": round(elapsed * 1000, 1)}))
+            request_log.info(json.dumps({"id": request_id, "method": request.method, "route": route, "status": status, "ms": round(elapsed * 1000, 1)}))

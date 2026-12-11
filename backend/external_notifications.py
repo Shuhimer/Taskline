@@ -212,9 +212,11 @@ async def delivery_loop(connect, beat=None):
         try:
             await asyncio.to_thread(run_once, connect)
             if beat:
-                beat("notification_delivery")
+                await asyncio.to_thread(beat, "notification_delivery", POLL_SECONDS)
         except Exception:
             logging.getLogger(__name__).exception("Failed to deliver external notifications")
+            if beat:
+                await asyncio.to_thread(beat, "notification_delivery", POLL_SECONDS, "failed")
         await asyncio.sleep(POLL_SECONDS)
 
 
