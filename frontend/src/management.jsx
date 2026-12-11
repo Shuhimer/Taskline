@@ -95,6 +95,28 @@ function PasswordResetIssue() {
   </section>
 }
 
+function TwoStepReset() {
+  const [email, setEmail] = useState('')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  async function reset(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    try { await api('/admin/totp-reset', { method: 'POST', body: { email: email.trim() } }); setMessage(tr('Two-step verification was turned off for that account.', '해당 계정의 2단계 인증을 해제했습니다.', 'そのアカウントの2段階認証を無効にしました。')) } catch (failure) { setError(failure.message) }
+  }
+  return <section aria-label={tr('Reset two-step verification', '2단계 인증 초기화', '2段階認証のリセット')}>
+    <h3>{tr('Reset two-step verification', '2단계 인증 초기화', '2段階認証のリセット')}</h3>
+    <p className="muted">{tr('For a user who lost both their authenticator and recovery codes. Confirm who they are first.', '인증 앱과 복구 코드를 모두 잃은 사용자를 위한 기능입니다. 먼저 본인 여부를 확인하세요.', '認証アプリとリカバリーコードの両方を失った人向けです。先に本人確認をしてください。')}</p>
+    <form className="form creation-grant" onSubmit={reset}>
+      <label>{tr('Registered account email')}<input type="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>
+      <button className="button secondary">{tr('Reset', '초기화', 'リセット')}</button>
+    </form>
+    {error && <p role="alert" className="error">{error}</p>}
+    {message && <p role="status">{message}</p>}
+  </section>
+}
+
 const roleLabel = role => ({ admin: tr("Project owner","프로젝트 소유자","プロジェクトオーナー"), developer: tr("Developer","개발자","開発者"), viewer: tr("Viewer","뷰어","閲覧者"), requester: tr("Requester","요청자","依頼者") })[role] || role
 
 export function CreationSettings({ close, user }) {
@@ -145,6 +167,7 @@ export function CreationSettings({ close, user }) {
         <button className="button primary" disabled={busy}>{tr("Grant permission")}</button>
       </form>
       <PasswordResetIssue />
+      <TwoStepReset />
       <AuditLog />
       <h3>{tr("Accounts with global permissions")} {accounts && <small>{accounts.length}{tr("","명","人")}</small>}</h3>
       {accounts ? <table className="settings-members creation-accounts">

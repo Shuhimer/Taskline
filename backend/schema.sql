@@ -905,3 +905,26 @@ CREATE TABLE IF NOT EXISTS job_heartbeats (
     last_error_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Optional two-step verification (TOTP); see backend/totp.py.
+CREATE TABLE IF NOT EXISTS user_totp (
+    user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret_enc text NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    last_step bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS user_recovery_codes (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash text NOT NULL,
+    used_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS user_recovery_codes_user ON user_recovery_codes (user_id);
+CREATE TABLE IF NOT EXISTS mfa_challenges (
+    token_hash text PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mfa_challenges_user ON mfa_challenges (user_id);

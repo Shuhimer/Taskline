@@ -82,6 +82,10 @@ def router_for(main):
                 db.commit()
                 raise HTTPException(401, "Please check your email address or password.")
             main.ops.record_login(db, data.email, ip, True)
+            if main.totp.enabled_for(db, user["id"]):
+                if not main.totp.available():
+                    raise HTTPException(503, "Two-step verification needs TASKLINE_SECRET_KEY to be configured.")
+                return {"mfa_required": True, "challenge": main.totp.start_challenge(db, user["id"])}
             main.start_session(db, response, user["id"])
         return user
 

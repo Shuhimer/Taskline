@@ -188,3 +188,12 @@ scripts/restore taskline-20260101-020000.dump
 ```
 
 `scripts/restore` asks for confirmation, stops the API, replaces the database contents, and starts the API again, which applies the schema migration. For an external database use your provider's snapshots or `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`, stop all API and worker instances while restoring, and run the migration command afterwards. Test a restore into a scratch database regularly; an untested backup is not a backup. Sessions, API tokens and webhook addresses are part of the database, so protect the dump files like the database itself.
+
+## Two-step verification
+
+Users in local-account mode can protect their sign-in with an authenticator app (TOTP, RFC 6238). It is off until you set `TASKLINE_SECRET_KEY` to a long random value (for example `openssl rand -hex 32`); the key encrypts the stored secrets. Keep it with your other secrets and back it up: if it changes or is lost, nobody who enabled two-step verification can sign in until an administrator resets them (**Management → Reset two-step verification**).
+
+- Users turn it on from the sidebar (**Two-step verification**), confirm their password, add the key to an app and enter a code. They get 10 single-use recovery codes, shown once.
+- Wrong codes are limited per sign-in attempt (5) and per account (10 in 15 minutes). A code cannot be used twice.
+- A password reset does not remove two-step verification. SSO modes leave this to the identity provider.
+- If `TASKLINE_SECRET_KEY` is removed while accounts still use two-step verification, those sign-ins fail with a service error rather than skipping the check.

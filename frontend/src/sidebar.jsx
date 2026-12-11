@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from './api'
 import { t } from './i18n'
 import { AccessSelect } from './management'
-import { Home, BarChart3, Plus, ChevronRight, KeyRound, Activity, CircleHelp, LogOut } from 'lucide-react'
+import { Home, BarChart3, Plus, ChevronRight, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
 import { NotificationButton } from './notifications'
 import { LanguagePicker } from './language-picker'
 import { Avatar, Brand, Dialog } from './ui'
@@ -40,7 +40,7 @@ export function NewProject({ close, onCreate }) {
   )
 }
 
-export function Sidebar({ openLink, dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, openStatus, user, logout, mobileOpen, closeMobile }) {
+export function Sidebar({ openLink, dashboard, openDashboard, projects, projectId, selectProject, openHome, openProject, openToken, openTwoStep, openStatus, user, logout, mobileOpen, closeMobile }) {
   return (
     <>
       {mobileOpen && <button type="button" className="nav-overlay" aria-label={t("Close project navigation")} onClick={closeMobile} />}
@@ -64,6 +64,7 @@ export function Sidebar({ openLink, dashboard, openDashboard, projects, projectI
         <div className="sidebar-footer">
           <LanguagePicker />
           {user.is_admin && <button className="sidebar-tool" onClick={openStatus}><Activity size={18} />{t(" System status", " 시스템 상태", " システム状態")}</button>}
+          {openTwoStep && <button className="sidebar-tool" onClick={openTwoStep}><ShieldCheck size={18} />{t(" Two-step verification", " 2단계 인증", " 2段階認証")}</button>}
           <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} />{t(" API token")}</button>
           <a href="/api/docs" target="_blank" rel="noreferrer"><CircleHelp size={18} />{t(" API documentation")}</a>
           <div className="profile">

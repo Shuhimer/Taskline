@@ -1112,3 +1112,7 @@ kbd { display: inline-block; min-width: 1.5rem; padding: .1rem .4rem; text-align
 .system-status thead th { font-weight: 700; }
 .status-ok { color: #1c6b3a; }
 .status-bad { color: #b3261e; }
+
+.recovery-codes { columns: 2; list-style: none; padding: .75rem; margin: .5rem 0; background: #f4f6fa; border-radius: 6px; }
+.recovery-codes code, .totp-secret { font-size: 1rem; letter-spacing: .05em; }
+.totp-secret { word-break: break-all; }
