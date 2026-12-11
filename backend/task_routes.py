@@ -17,7 +17,7 @@ import json
 import re
 from fastapi import APIRouter
 
-EXPORTS = ['add_comment', 'change_task', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'transfer_tasks', 'unlink_tasks']
+EXPORTS = ['add_comment', 'change_task', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
 
 
 def router_for(main):
@@ -448,15 +448,21 @@ def router_for(main):
         with main.connect() as db:
             main.require_participant(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            body, mentioned = main.notifications.resolve_mentions(db, project_id, task_id, comment.body)
+            if len(body) > 2000:
+                raise HTTPException(422, "The comment is too long.")
             created = db.execute(
                 """INSERT INTO task_comments (task_id, author_id, body)
                 VALUES (%s, %s, %s) RETURNING id""",
-                (task_id, user["id"], comment.body),
+                (task_id, user["id"], body),
             ).fetchone()
             people = main.notifications.task_people(db, task_id)
-            for target in {people["created_by"], people["assignee_id"]}:
+            for target in mentioned:
+                main.notifications.notify(db, target, "mention", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                                          title=people["title"], body=main.notifications.plain_text(body))
+            for target in {people["created_by"], people["assignee_id"]} - set(mentioned):
                 main.notifications.notify(db, target, "comment", actor_id=user["id"], project_id=project_id, task_id=task_id,
-                                     title=people["title"], body=comment.body)
+                                     title=people["title"], body=main.notifications.plain_text(body))
             return created
 
 
@@ -465,9 +471,27 @@ def router_for(main):
         with main.connect() as db:
             main.require_participant(db, project_id, user)
             main.get_task(db, project_id, task_id)
-            if not db.execute("UPDATE task_comments SET body=%s WHERE id=%s AND task_id=%s AND author_id=%s",
-                              (data.body, comment_id, task_id, user["id"])).rowcount:
+            previous = db.execute("SELECT body FROM task_comments WHERE id=%s AND task_id=%s AND author_id=%s FOR UPDATE",
+                                  (comment_id, task_id, user["id"])).fetchone()
+            if previous is None:
                 raise HTTPException(404, "Editable comment not found.")
+            body, mentioned = main.notifications.resolve_mentions(db, project_id, task_id, data.body)
+            if len(body) > 2000:
+                raise HTTPException(422, "The comment is too long.")
+            db.execute("UPDATE task_comments SET body=%s WHERE id=%s", (body, comment_id))
+            already = {int(m.group(2)) for m in main.notifications.MENTION.finditer(previous["body"])}
+            title = main.notifications.task_people(db, task_id)["title"]
+            for target in set(mentioned) - already:
+                main.notifications.notify(db, target, "mention", actor_id=user["id"], project_id=project_id, task_id=task_id,
+                                          title=title, body=main.notifications.plain_text(body))
+
+    @router.get("/api/projects/{project_id}/tasks/{task_id}/mentionable")
+    def task_mentionable(project_id: main.TaskId, task_id: main.TaskId, user: main.User,
+                         q: Annotated[str, Query(max_length=60)] = ""):
+        with main.connect() as db:
+            main.require_participant(db, project_id, user)
+            main.get_task(db, project_id, task_id)
+            return main.notifications.mentionable(db, project_id, task_id, q.strip())
 
     main.__dict__.update({name: value for name, value in locals().items() if name in EXPORTS})
     return router

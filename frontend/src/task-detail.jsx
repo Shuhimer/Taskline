@@ -5,6 +5,7 @@ import { t, locale } from './i18n'
 import { ArrowDown, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
 import { ScheduleFields, TaskRelations } from './management'
 import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
+import { CommentBody, MentionTextarea } from './mentions'
 import { TaskControls, History } from './insights'
 import { ActionButtons, branchInfo } from './boards'
 import { AgentButton, Avatar, Dialog, Progress, TaskStatus, priorityLabels, taskCode } from './ui'
@@ -218,14 +219,14 @@ export function Comments({ user, thread }) {
         <ul className="comment-list">{discussion.comments.map((comment) => (
           <li key={comment.id}><Avatar name={comment.author_name} id={comment.author_id} /><div>
             <div className="comment-meta"><strong>{comment.author_name}</strong><time dateTime={comment.created_at}>{commentDate.format(new Date(comment.created_at))}</time></div>
-            <p>{comment.body}</p>
+            <CommentBody body={comment.body} />
             {comment.author_id === user.id && <details><summary>{t("Edit comment", "댓글 수정", "コメントを編集")}</summary><TaskAutoSaveForm submit={async v=>{
               await api(path+'/comments/'+comment.id,{method:'PUT',body:{body:v.body}}); await load(); await refresh()
-            }}><textarea name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></TaskAutoSaveForm></details>}
+            }}><MentionTextarea base={path} name="body" aria-label={t("Edit comment", "수정할 댓글", "編集するコメント")} defaultValue={comment.body} required maxLength={2000}/></TaskAutoSaveForm></details>}
           </div></li>
         ))}</ul>)}
       <form className="form comment-form" onSubmit={(event) => submit(event, 'comments')}>
-        <textarea name="body" aria-label={t("Comment")} placeholder={t("Leave a comment.")} required maxLength="2000" rows="2" />
+        <MentionTextarea base={path} name="body" aria-label={t("Comment")} placeholder={t("Leave a comment. Type @ to mention someone.", "댓글을 남겨 주세요. @로 사람을 언급할 수 있습니다.", "コメントを入力してください。@で人をメンションできます。")} required maxLength="2000" rows="2" />
         <button className="button primary" disabled={!!busy}>{t("Post comment")}</button>
       </form>
     </section>

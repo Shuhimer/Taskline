@@ -90,6 +90,10 @@ Signed-in team members can comment and attach files even when they are not assig
 
 Kanban and All tasks search titles, descriptions, assignees, task numbers, and immediate parent names. For example, entering an assignee and a keyword finds tasks matching both words.
 
+### Mentioning people
+
+Type `@` in a comment and pick a name to notify someone who can see the task, even if they are not its creator or assignee. Only people who can see the task are offered; a requester can be mentioned only on their own request.
+
 ## Checking progress
 
 ![Three groups with indented child tasks](images/user-guide/en/tree.webp)
