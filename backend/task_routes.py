@@ -335,7 +335,7 @@ def router_for(main):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
-            if data.has_base:
+            if getattr(data, 'has_base', False):
                 current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
                 has_children = main.has_children(db, project_id, task_id)
                 if current["planned_start"] != data.base_planned_start or (not has_children and current["due_date"] != data.base_due_date):
