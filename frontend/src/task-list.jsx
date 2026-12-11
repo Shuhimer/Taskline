@@ -19,7 +19,7 @@ export function TaskListTags({ task, tagNames, selectedTags, setTagIds }) {
   </div>
 }
 
-export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, setTagIds, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision }) {
+export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, setTagIds, clearTags, byId, filter, setFilter, leafOnly, setLeafOnly, openTask, newTask, onAction, busyId, onTransfer, transferRevision, onBulk }) {
   const [search, setSearch] = useState('')
   const reopenControl = useRef(null)
   const activeStatusFilter = useRef(null)
@@ -71,6 +71,7 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
       <label className="search"><Search size={17} /><input type="search" aria-label={t("Search all tasks")} placeholder={t("Search tasks")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
     </div>
     <div className="task-list-controls">
+      {onBulk && <button className="button secondary" disabled={!selected.length} onClick={() => onBulk(selected)}>{t('Bulk edit', '일괄 편집', '一括編集')} ({selected.length})</button>}
       {onTransfer && <button className="button secondary" disabled={!selected.length} onClick={() => onTransfer(selected)}>{t('Transfer selected tasks', '선택한 태스크 이동', '選択したタスクを移動')} ({selected.length})</button>}
       {hiddenSelection > 0 && <span className="hidden-task-selection">
         {t(`${hiddenSelection} selected outside this view`, `선택한 태스크 중 ${hiddenSelection}개가 현재 목록 밖에 있습니다.`, `選択中の${hiddenSelection}件は表示範囲外です。`)}

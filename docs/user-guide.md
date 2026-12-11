@@ -76,6 +76,10 @@ To find a card that disappeared from Kanban, select **Done** or **Rejected** in 
 
 If a search has no results, use **Reset filters** to return to the full list.
 
+### Bulk edit
+
+Tick several tasks in **All tasks** and choose **Bulk edit** to start, release, complete, reject or reopen them, assign them (project administrators), add or remove a tag, or set a due date for up to 200 tasks at once. The change is applied to all of them or to none: if any task cannot be changed, the dialog lists which ones and why, and nothing is modified.
+
 ## Comments and attachments
 
 Select a task title on a card or list to open details. Enter a comment and select **Post comment**. Under **Attachments**, choose a file and select **Attach**; select its name to download it. Each file may be up to 10 MiB. PNG, JPEG, GIF, and WebP attachments can be previewed in task details when their decoded size is at most 20 million pixels. The preview uses a re-encoded first frame; the original remains available for download.

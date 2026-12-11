@@ -17,7 +17,7 @@ import json
 import re
 from fastapi import APIRouter
 
-EXPORTS = ['add_comment', 'change_task', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
+EXPORTS = ['add_comment', 'change_task', 'change_task_in', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
 
 
 def router_for(main):
@@ -374,49 +374,54 @@ def router_for(main):
             return result
 
 
+    def change_task_in(db, project_id, task_id, action, user):
+        """Apply a status action to one task inside the caller's transaction."""
+        task = main.get_task(db, project_id, task_id)
+        if main.has_children(db, project_id, task_id):
+            raise HTTPException(409, "Only leaf task status can be changed.")
+
+        status, owner = task["status"], task["assignee_id"]
+        if action == "claim":
+            if status == "todo":
+                status, owner = "doing", user["id"]
+            elif status != "doing" or owner != user["id"]:
+                raise HTTPException(409, "This task is already assigned or completed.")
+        elif action == "complete":
+            if owner != user["id"] or status not in ("doing", "done"):
+                raise HTTPException(409, "You can only complete tasks you claimed.")
+            status = "done"
+        elif action == "reject":
+            if status == "todo" or (status == "doing" and owner == user["id"]):
+                status, owner = "rejected", None
+            elif status != "rejected":
+                raise HTTPException(409, "You can only reject unassigned tasks or tasks you are working on.")
+        elif action == "reopen":
+            if status not in ("done", "rejected", "todo"):
+                raise HTTPException(409, "This task is already in progress.")
+            status, owner = "todo", None
+        elif status == "doing" and owner == user["id"]:
+            status, owner = "todo", None
+        elif status != "todo":
+            raise HTTPException(409, "You can only release tasks you are working on.")
+
+        if status == task["status"]:
+            return task
+        main.notifications.notify(db, main.notifications.task_people(db, task_id)["created_by"], "status_changed", actor_id=user["id"], project_id=project_id,
+                             task_id=task_id, title=main.notifications.task_people(db, task_id)["title"], body=status)
+        return db.execute(
+            """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
+                WHEN %s = 'todo' THEN NULL ELSE started_at END,
+            ended_at = CASE WHEN %s IN ('done', 'rejected') THEN now() ELSE NULL END,
+            manual_progress = CASE WHEN %s='done' THEN 100 ELSE 0 END, status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
+            (status, status, status, status, status, owner, task_id),
+        ).fetchone()
+
+
     @router.patch("/api/projects/{project_id}/tasks/{task_id}")
     def change_task(project_id: main.TaskId, task_id: main.TaskId, data: main.TaskAction, user: main.User):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
-            task = main.get_task(db, project_id, task_id)
-            if main.has_children(db, project_id, task_id):
-                raise HTTPException(409, "Only leaf task status can be changed.")
-
-            status, owner = task["status"], task["assignee_id"]
-            if data.action == "claim":
-                if status == "todo":
-                    status, owner = "doing", user["id"]
-                elif status != "doing" or owner != user["id"]:
-                    raise HTTPException(409, "This task is already assigned or completed.")
-            elif data.action == "complete":
-                if owner != user["id"] or status not in ("doing", "done"):
-                    raise HTTPException(409, "You can only complete tasks you claimed.")
-                status = "done"
-            elif data.action == "reject":
-                if status == "todo" or (status == "doing" and owner == user["id"]):
-                    status, owner = "rejected", None
-                elif status != "rejected":
-                    raise HTTPException(409, "You can only reject unassigned tasks or tasks you are working on.")
-            elif data.action == "reopen":
-                if status not in ("done", "rejected", "todo"):
-                    raise HTTPException(409, "This task is already in progress.")
-                status, owner = "todo", None
-            elif status == "doing" and owner == user["id"]:
-                status, owner = "todo", None
-            elif status != "todo":
-                raise HTTPException(409, "You can only release tasks you are working on.")
-
-            if status == task["status"]:
-                return task
-            main.notifications.notify(db, main.notifications.task_people(db, task_id)["created_by"], "status_changed", actor_id=user["id"], project_id=project_id,
-                                 task_id=task_id, title=main.notifications.task_people(db, task_id)["title"], body=status)
-            return db.execute(
-                """UPDATE tasks SET started_at = CASE WHEN %s = 'doing' THEN now()
-                    WHEN %s = 'todo' THEN NULL ELSE started_at END,
-                ended_at = CASE WHEN %s IN ('done', 'rejected') THEN now() ELSE NULL END,
-                manual_progress = CASE WHEN %s='done' THEN 100 ELSE 0 END, status = %s, assignee_id = %s WHERE id = %s RETURNING id, status, assignee_id""",
-                (status, status, status, status, status, owner, task_id),
-            ).fetchone()
+            return change_task_in(db, project_id, task_id, data.action, user)
 
 
     @router.get("/api/projects/{project_id}/tasks/{task_id}/discussion")

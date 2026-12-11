@@ -19,6 +19,7 @@ import { Assistant, Description, Documents, Roster } from './lazy'
 import { TaskList } from './task-list'
 import { NewProject, Sidebar } from './sidebar'
 import { TokenDialog } from './account'
+import { BulkDialog } from './bulk'
 import { AuthScreen } from './auth'
 import { RecurringDialog } from './recurring'
 import './styles.css'
@@ -54,6 +55,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const [busyId, setBusyId] = useState(null)
   const [transferIds, setTransferIds] = useState(null)
   const [transferRevision, setTransferRevision] = useState(0)
+  const [bulkIds, setBulkIds] = useState(null)
   const revision = useRef(0)
   const workspaceTag = useRef(null)
   const actionInFlight = useRef(false)
@@ -147,6 +149,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const requesterRole = data?.project.role === 'requester'
   const guest = requesterRole || data?.project.role === 'viewer'
+  const canEditTasks = ['admin', 'developer'].includes(data?.project.role) && !data?.project.archived
   useEffect(() => { if (requesterRole) setTab(current => current === 'board' ? 'requests' : current) }, [requesterRole])
   const locationParams = new URLSearchParams(location.search)
   const viewerRole = data?.project.role === 'viewer'
@@ -201,6 +204,8 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
+          {bulkIds && <BulkDialog path={path} taskIds={bulkIds} tasksById={byId} members={data.members} tags={data.tags} isManager={data.project.role === 'admin'} close={() => setBulkIds(null)}
+            done={async count => { setBulkIds(null); setTransferRevision(revision => revision + 1); setNotice({ message: t(`Changed ${count} tasks.`, `${count}개 태스크를 변경했습니다.`, `${count}件のタスクを変更しました。`) }); await refresh() }} />}
           {transferIds && <TransferDialog projects={projects} sourceId={project.id} taskIds={transferIds} tasksById={byId} close={() => setTransferIds(null)} complete={completeTransfer} onExpired={onExpired} />}
   </>
   if (deadline) return taskDialogs && (current || dialog?.kind === 'new') ? taskDialogs :
@@ -261,7 +266,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {tab === 'requests' && <MyRequests tasks={visibleTasks} openTask={openTask} newTask={newTask} canCreate={!viewerRole} />}
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList user={user} onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
-            busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
+            busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} onBulk={canEditTasks ? setBulkIds : null} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
           {tab === 'roster' && <React.Suspense fallback={null}><Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/></React.Suspense>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
             <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}

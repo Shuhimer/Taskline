@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
+    from . import bulk, recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
@@ -42,6 +42,7 @@ else:
     import document_access
     import identities
     import lifecycle
+    import bulk
     import external_notifications
     import notifications
     import ops
@@ -787,3 +788,4 @@ app.include_router(auth_routes.router_for(sys.modules[__name__]))
 app.include_router(project_admin.router_for(sys.modules[__name__]))
 app.include_router(task_routes.router_for(sys.modules[__name__]))
 app.include_router(recurring.router_for(sys.modules[__name__]))
+app.include_router(bulk.router_for(sys.modules[__name__]))

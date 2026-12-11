@@ -16,7 +16,7 @@ export async function api(path, { method = 'GET', body, signal, meta, fresh } = 
       ? data.detail.map(issue => [...(issue.loc || []).filter(part => part !== 'body'), issue.msg].join(': ')).join('\n')
       : typeof data?.detail === 'string' ? data.detail : null
     throw Object.assign(new Error(detail || t("The request failed. Check your input and the server status.")), {
-      status: response.status,
+      status: response.status, failures: Array.isArray(data?.failures) ? data.failures : undefined,
     })
   }
   return data
