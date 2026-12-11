@@ -57,6 +57,7 @@ def purge(db):
     db.execute("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'")
     db.execute("DELETE FROM notifications WHERE created_at < now() - interval '90 days'")
     db.execute("DELETE FROM audit_log WHERE created_at < now() - interval '2 years'")
+    db.execute("DELETE FROM project_revisions r WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=r.project_id)")
 
 
 class Metrics:

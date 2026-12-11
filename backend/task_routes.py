@@ -4,7 +4,10 @@ from datetime import date
 from fastapi import File
 from fastapi import Form
 from fastapi import HTTPException
+from fastapi import Header
 from fastapi import Query
+from fastapi import Response
+from fastapi.encoders import jsonable_encoder
 from fastapi import UploadFile
 from pydantic import ValidationError
 from typing import Annotated
@@ -37,9 +40,21 @@ def router_for(main):
 
 
     @router.get("/api/projects/{project_id}")
-    def project_workspace(project_id: main.TaskId, user: main.User, include_closed: bool = False):
+    def project_workspace(project_id: main.TaskId, user: main.User, include_closed: bool = False,
+                          response: Response = None, if_none_match: Annotated[str | None, Header()] = None):
         with main.connect() as db:
             project = main.get_project(db, project_id, user)
+            etag_headers = None
+            if response is not None:
+                # Everything the response shows comes from rows that bump project_revisions, plus the project
+                # row and the caller's role (hashed here), and the date (overdue flags).
+                row = db.execute("SELECT rev FROM project_revisions WHERE project_id=%s", (project_id,)).fetchone()
+                key = json.dumps([row["rev"] if row else 0, user["id"], include_closed, date.today().isoformat(),
+                                  jsonable_encoder(project)], sort_keys=True)
+                etag = 'W/"' + hashlib.sha1(key.encode()).hexdigest() + '"'
+                etag_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+                if if_none_match and etag in [value.strip() for value in if_none_match.split(",")]:
+                    return Response(status_code=304, headers=etag_headers)
             tasks = db.execute(
                 """SELECT t.id, t.parent_id, t.title, t.description, t.priority, t.status,
                 t.group_hue, t.manual_progress, t.sort_position,
@@ -70,7 +85,11 @@ def router_for(main):
         tasks, totals = main.summarize(tasks)
         if not include_closed:
             tasks = [task for task in tasks if task["status"] in ("todo", "doing")]
-        return {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
+        result = {"project": project, "tasks": tasks, "totals": totals, "members": members, "tags":tags}
+        if response is None:  # called directly (tests, internal callers)
+            return result
+        response.headers.update(etag_headers)
+        return result
 
 
     @router.get("/api/projects/{project_id}/tasks")

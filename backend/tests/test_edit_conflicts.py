@@ -81,5 +81,60 @@ class EditConflictTest(unittest.TestCase):
                                                                       base_planned_start=date(2026, 1, 1), base_due_date=date(2030, 1, 1)), self.user)
 
 
+    def test_workspace_etag_revalidates(self):
+        from fastapi import Response
+        first = Response()
+        app.project_workspace(self.project, self.user, False, first, None)
+        etag = first.headers['etag']
+        again = app.project_workspace(self.project, self.user, False, Response(), etag)
+        self.assertEqual(again.status_code, 304)
+        app.edit_task_text(self.project, self.task, app.TaskText(title='T', description='changed'), self.user)
+        changed = Response()
+        result = app.project_workspace(self.project, self.user, False, changed, etag)
+        self.assertIsInstance(result, dict)
+        self.assertNotEqual(changed.headers['etag'], etag)
+
+
+    def etag(self):
+        from fastapi import Response
+        response = Response()
+        app.project_workspace(self.project, self.user, True, response, None)
+        return response.headers['etag']
+
+    def test_every_workspace_input_changes_the_etag(self):
+        from fastapi import Response
+        changes = {
+            'comment': "INSERT INTO task_comments(task_id,author_id,body) VALUES({t},{u},'hi')",
+            'attachment': "INSERT INTO task_attachments(task_id,filename,size_bytes,content,uploaded_by) VALUES({t},'a.txt',1,'x'::bytea,{u})",
+            'tag': "INSERT INTO project_tags(project_id,name) VALUES({p},'x')",
+            'member name': "UPDATE users SET name='Renamed' WHERE id={u}",
+            'roster flag': "UPDATE users SET roster_managed=NOT roster_managed WHERE id={u}",
+            'project': "UPDATE projects SET description='changed' WHERE id={p}",
+            'task': "UPDATE tasks SET priority='high' WHERE id={t}",
+            'member': '',
+        }
+        for label, sql in changes.items():
+            before = self.etag()
+            with app.connect() as db:
+                if label == 'member':
+                    other = db.execute("INSERT INTO users(name,email,password_hash) VALUES('B','b@example.test','x') RETURNING id").fetchone()['id']
+                    db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES(%s,%s,'viewer')", (self.project, other))
+                else:
+                    db.execute(sql.format(t=self.task, u=self.user['id'], p=self.project))
+            self.assertNotEqual(self.etag(), before, label)
+        before = self.etag()
+        self.assertEqual(self.etag(), before)
+
+    def test_deleting_project_with_tasks_works(self):
+        with app.connect() as db:
+            db.execute("INSERT INTO task_comments(task_id,author_id,body) VALUES(%s,%s,'hi')", (self.task, self.user['id']))
+            tag = db.execute("INSERT INTO project_tags(project_id,name) VALUES(%s,'x') RETURNING id", (self.project,)).fetchone()['id']
+            db.execute("INSERT INTO task_tags(project_id,task_id,tag_id) VALUES(%s,%s,%s)", (self.project, self.task, tag))
+        with app.connect() as db:
+            db.execute("DELETE FROM projects WHERE id=%s", (self.project,))
+            db.execute("DELETE FROM project_revisions r WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=r.project_id)")
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM project_revisions WHERE project_id=%s", (self.project,)).fetchone()['n'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -55,27 +55,33 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const [transferIds, setTransferIds] = useState(null)
   const [transferRevision, setTransferRevision] = useState(0)
   const revision = useRef(0)
+  const workspaceTag = useRef(null)
   const actionInFlight = useRef(false)
   const path = '/projects/' + project.id
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ fresh } = {}) => {
     const request = ++revision.current
     try {
-      const workspace = await api(path + '?include_closed=true')
+      const meta = {}
+      const workspace = await api(path + '?include_closed=true', { meta, fresh })
       if (request === revision.current) {
-        setData(workspace)
+        // An identical response (same ETag) needs no state update, which spares re-rendering large task lists.
+        if (!meta.etag || meta.etag !== workspaceTag.current) setData(workspace)
+        workspaceTag.current = meta.etag
         setLoadError('')
       }
     } catch (failure) {
       if (request !== revision.current) return
       if (failure.status === 401) onExpired()
-      else { if ([403, 404].includes(failure.status)) setData(null); setLoadError(failure.message) }
+      else { if ([403, 404].includes(failure.status)) { setData(null); workspaceTag.current = null } setLoadError(failure.message) }
     }
   }, [path, onExpired])
 
   useEffect(() => {
     refresh()
-    const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 12000)
+    let polls = 0
+    // Every ~5 minutes skip revalidation and reload fully, as a safety net for any input the ETag does not track.
+    const timer = window.setInterval(() => { if (!document.hidden) refresh({ fresh: ++polls % 25 === 0 }) }, 12000)
     window.addEventListener('focus', refresh)
     window.addEventListener('taskline-change', refresh)
     return () => {
