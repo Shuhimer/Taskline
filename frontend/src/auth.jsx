@@ -4,6 +4,7 @@ import { api } from './api'
 import { LanguagePicker } from './language-picker'
 import { GitBranch, LayoutGrid, CheckCircle2 } from 'lucide-react'
 import { Brand } from './ui'
+import { ThemePicker } from './theme-picker'
 import { MfaForm } from './two-step'
 
 export function ResetPassword() {
@@ -77,6 +78,7 @@ export function SignInScreen({ onAuth }) {
       </section>
       <section className="auth-form-wrap">
         <LanguagePicker />
+        <ThemePicker />
         {challenge ? <MfaForm challenge={challenge} onAuth={onAuth} cancel={() => setChallenge(null)} /> : <form className="auth-form form" onSubmit={submit}>
           <h2>{signup ? t("Create account") : t("Sign in")}</h2>
           <p className="muted">{signup ? t("Join your team's workspace.") : t("Sign in to your team's workspace.")}</p>

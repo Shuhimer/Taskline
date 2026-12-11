@@ -27,6 +27,7 @@ import { ShortcutHelp, useShortcuts } from './shortcuts'
 import { readViewParams, writeViewParams } from './view-params'
 import { AuthScreen } from './auth'
 import { RecurringDialog } from './recurring'
+import './theme.css'
 import './styles.css'
 
 

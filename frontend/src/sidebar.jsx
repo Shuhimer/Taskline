@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from './api'
 import { t } from './i18n'
 import { AccessSelect } from './management'
+import { ThemePicker } from './theme-picker'
 import { Home, BarChart3, Plus, ChevronRight, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
 import { NotificationButton } from './notifications'
 import { LanguagePicker } from './language-picker'
@@ -63,6 +64,7 @@ export function Sidebar({ openLink, dashboard, openDashboard, projects, projectI
         </nav>
         <div className="sidebar-footer">
           <LanguagePicker />
+          <ThemePicker />
           {user.is_admin && <button className="sidebar-tool" onClick={openStatus}><Activity size={18} />{t(" System status", " 시스템 상태", " システム状態")}</button>}
           {openTwoStep && <button className="sidebar-tool" onClick={openTwoStep}><ShieldCheck size={18} />{t(" Two-step verification", " 2단계 인증", " 2段階認証")}</button>}
           <button className="sidebar-tool" onClick={openToken}><KeyRound size={18} />{t(" API token")}</button>
