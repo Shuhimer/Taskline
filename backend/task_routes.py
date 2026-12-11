@@ -24,6 +24,14 @@ def router_for(main):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            if data.base_title is not None and data.base_description is not None:
+                # Browsers submit textareas with \n line endings; compare on that basis.
+                changed = db.execute(
+                    "UPDATE tasks SET title=%s, description=%s WHERE id=%s AND title=%s AND replace(description, E'\\r\\n', E'\\n')=%s",
+                    (data.title, data.description, task_id, data.base_title, data.base_description.replace("\r\n", "\n").strip())).rowcount
+                if not changed:
+                    raise HTTPException(409, "Someone else changed this task first.")
+                return
             db.execute("UPDATE tasks SET title=%s, description=%s WHERE id=%s",
                        (data.title, data.description, task_id))
 
@@ -323,10 +331,15 @@ def router_for(main):
 
 
     @router.put("/api/projects/{project_id}/tasks/{task_id}/schedule")
-    def schedule_task(project_id: main.TaskId, task_id: main.TaskId, data: main.TaskSchedule, user: main.User):
+    def schedule_task(project_id: main.TaskId, task_id: main.TaskId, data: main.ScheduleUpdate, user: main.User):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
+            if data.has_base:
+                current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
+                has_children = main.has_children(db, project_id, task_id)
+                if current["planned_start"] != data.base_planned_start or (not has_children and current["due_date"] != data.base_due_date):
+                    raise HTTPException(409, "Someone else changed this task first.")
             if main.has_children(db, project_id, task_id):
                 return db.execute(
                     "UPDATE tasks SET planned_start = %s WHERE id = %s RETURNING planned_start, due_date",

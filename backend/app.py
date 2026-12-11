@@ -82,6 +82,13 @@ class TaskSchedule(BaseModel):
     due_date: date | None = None
 
 
+class ScheduleUpdate(TaskSchedule):
+    # Values the editor started from; when has_base is true the save fails with 409 if someone changed them first.
+    has_base: bool = False
+    base_planned_start: date | None = None
+    base_due_date: date | None = None
+
+
 class TaskFields(TaskSchedule):
     @model_validator(mode="after")
     def valid_interval(self):
@@ -358,6 +365,8 @@ class ProjectFields(BaseModel):
 class TaskText(BaseModel):
     title: Name
     description: Description
+    base_title: Name | None = None
+    base_description: str | None = None
 
 
 def get_project(db, project_id, user, *, lock=False):

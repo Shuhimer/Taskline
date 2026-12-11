@@ -146,6 +146,10 @@ Review overall unclaimed, in-progress, and overdue counts at the top, then ident
 
 Task details show the latest 10 changes; select **Show full history** for older entries. An assignee can change progress on in-progress work at the top, and project owners and administrators can change its assignee there. Selections save immediately. Task name and description save when you leave the field or close the detail dialog. If saving fails, the dialog keeps your input so you can retry. Comment authors can edit comments and uploaders can replace attachments. History records creation and deletion, status, progress, assignee, order, hierarchy and related links, schedule, tags, comments, and attachments. For existing data, completed tasks with an end time appear in the trend. Comment and attachment badges total the current task and all descendants.
 
+## Editing the same task at the same time
+
+If you are not typing in the title, description or dates, the form follows changes other people save. If someone saves a field while you are editing it, your save is refused with a notice instead of overwriting their change. Choose **Use latest** to load their version, or **Keep mine** to save your text over it.
+
 ## Working across projects
 
 - In **Dashboard → My tasks**, review your incomplete tasks in due-date order, with undated tasks last. Select a title to open details.

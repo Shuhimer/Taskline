@@ -291,8 +291,10 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         <div><dt>{t("Due date")}</dt><dd>{task.due_date || t("Not set")}{task.overdue && t(' · Overdue')}</dd></div></>}
       </dl>
       {!user.guest && <div className="detail-schedule">
-        <TaskAutoSaveForm submit={async values => {
-          await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body: { planned_start: values.planned_start || null, due_date: values.due_date || null } })
+        <TaskAutoSaveForm current={{ planned_start: task.planned_start || '', due_date: task.due_date || '' }} reload={refresh} submit={async (values, base) => {
+          const body = { planned_start: values.planned_start || null, due_date: values.due_date || null }
+          if (base) Object.assign(body, { has_base: true, base_planned_start: base.planned_start || null, base_due_date: base.due_date || null })
+          await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body })
           await refresh()
         }}><ScheduleFields task={task} /></TaskAutoSaveForm>
         {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
@@ -302,8 +304,9 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
         <Description className="detail-description">{task.description || t("No description provided.")}</Description>
-        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm submit={async v=>{
-          await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body:v}); await refresh()
+        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm current={{ title: task.title, description: task.description }} reload={refresh} submit={async (v, base)=>{
+          const body = base ? { ...v, base_title: base.title, base_description: base.description } : v
+          await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body}); await refresh()
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></TaskAutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
