@@ -138,8 +138,12 @@ class VectorQueryTest(unittest.TestCase):
                 db.execute("INSERT INTO document_jobs(version_id,status) VALUES(%s,'ready')", (visible_version,))
                 db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,1,'acceptance criteria')", (visible_version,))
             semantic.embed_passages(visible_version, [{'ordinal': 1, 'content': 'acceptance criteria'}], connect)
-            self.assertEqual([r['version_id'] for r in semantic.search_vector(project_ids[0], 'release conditions', 1, connect, role='guest')], [visible_version])
+            self.assertEqual([r['version_id'] for r in semantic.search_vector(project_ids[0], 'release conditions', 1, connect, role='requester')], [visible_version])
             self.assertEqual([r['version_id'] for r in semantic.search_vector(project_ids[0], 'release conditions', 1, connect, role='developer')], [visible_version])
             with connect() as db:
                 db.execute("UPDATE project_documents SET archived_at=now() WHERE current_version_id=ANY(%s)", ([records[0],visible_version],))
             self.assertEqual(semantic.search_vector(project_ids[0], "release conditions", 5, connect, role="developer"), [])
+            with connect() as db:
+                self.assertFalse(semantic._current(db, visible_version))
+                db.execute("UPDATE projects SET archived_at=now() WHERE id=%s", (project_ids[1],))
+                self.assertFalse(semantic._current(db, records[1]))

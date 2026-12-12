@@ -93,7 +93,7 @@ export function Documents({ path, tasks, initialDocumentId, initialRevision, ini
     <div className="document-layout"><section><h3>{msg('Project documents', '프로젝트 문서', 'プロジェクト文書')}</h3>{!documents.length && <p>{msg('No documents yet.', '아직 문서가 없습니다.', '文書はまだありません。')}</p>}<ul>{documents.map(item => <li key={item.id}><button className="date-link" onClick={() => { setSelected(item.id); setCitation({}) }}>{item.title}</button> <small className="document-audience-badge">{audienceLabel(item.access_level)}</small> <small className="muted">{processingLabel(item.current_version)}</small></li>)}</ul>{moreDocuments && <button className="button secondary" onClick={() => load(documents.length)}>{msg('Load more', '더 보기', 'さらに表示')}</button>}</section>
       {selected && <DocumentDetail readOnly={readOnly} key={selected} path={path} id={selected} tasks={tasks} refreshList={load} onArchive={() => { setSelected(null); setCitation({}); load() }} onRestricted={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load(); setNotice(msg('Audience saved. You can manage your documents in My document access.', '공개 대상을 저장했습니다. 내 문서 접근 설정에서 관리할 수 있습니다.', '公開対象を保存しました。自分の文書アクセス設定から管理できます。')) }} onRevision={setDocumentRevision} openTask={openTask} isManager={isManager} userId={userId} publicIntake={publicIntake} revision={citation.revision} passage={citation.passage} />}</div>
     </>}
-    {view === 'overview' && !isGuest && (citedWikiRevision != null ? <><WikiCitation path={path} revision={citedWikiRevision} /><button className="button secondary" onClick={() => setCitedWikiRevision(null)}>{msg('Open current wiki', '현재 위키 열기', '現在の Wiki を開く')}</button></> : <Wiki path={path} isManager={isManager} openCitation={citation => { setSelected(citation.document_id); setCitation({ revision: citation.revision, passage: citation.ordinal }); setView('library') }} />)}
+    {view === 'overview' && !isGuest && (citedWikiRevision != null ? <><WikiCitation path={path} revision={citedWikiRevision} /><button className="button secondary" onClick={() => setCitedWikiRevision(null)}>{msg('Open current wiki', '현재 위키 열기', '現在の Wiki を開く')}</button></> : <Wiki path={path} isManager={isManager} onDirtyChange={onDirtyChange} openCitation={citation => requestLeave(() => { setSelected(citation.document_id); setCitation({ revision: citation.revision, passage: citation.ordinal }); setView('library') })} />)}
   </section>
 }
 
@@ -228,7 +228,7 @@ function WikiCitation({ path, revision }) {
   return <section className="document-wiki"><h3>{msg('Cited wiki', '인용된 위키', '引用された Wiki')}</h3>{error && <p className="error" role="alert">{error}</p>}{page && <><strong>{page.title}</strong><div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.content}</Markdown></div></>}</section>
 }
 
-function Wiki({ path, isManager, openCitation }) {
+function Wiki({ path, isManager, openCitation, onDirtyChange }) {
   const [page, setPage] = useState(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
@@ -236,9 +236,24 @@ function Wiki({ path, isManager, openCitation }) {
   const [busy, setBusy] = useState(false)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
-  const dirty = page && page.body != null && (title !== page.title || body !== page.body)
-  const load = useCallback(async () => { try { const result = await api(path + '/wiki'); setPage(result.page); setTitle(result.page?.title || ''); setBody(result.page?.body || ''); setError(''); setLoaded(true) } catch (failure) { setError(failure.message) } }, [path])
+  const [savedPending, setSavedPending] = useState(false)
+  const dirty = loaded && (title !== (page?.title || '') || body !== (page?.body || ''))
+  const load = useCallback(async () => { try { const result = await api(path + '/wiki'); setPage(result.page); setTitle(result.page?.title || ''); setBody(result.page?.body || ''); setError(''); setLoaded(true); return true } catch (failure) { setError(failure.message); return false } }, [path])
   useEffect(() => { load() }, [load])
+  const saveDraft = useCallback(async () => {
+    if (busy || !title.trim() || !body.trim()) { setError(msg('Enter a title and content before saving.', '저장하기 전에 제목과 내용을 입력하세요.', '保存する前にタイトルと内容を入力してください。')); return false }
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (!savedPending) {
+        await api(path + '/wiki', { method: 'PATCH', body: { title, body, expected_version: page?.edit_version || 0 } })
+        setSavedPending(true)
+      }
+      if (!await load()) { setError(msg('Draft saved, but refresh failed. Retry to continue.', '초안은 저장되었지만 새로고침에 실패했습니다. 다시 시도하세요.', '下書きは保存されましたが、更新に失敗しました。再試行してください。')); return false }
+      setSavedPending(false)
+      setNotice(msg('Saved.', '저장했습니다.', '保存しました。')); return true
+    } catch (failure) { setError(failure.message); return false } finally { setBusy(false) }
+  }, [busy, savedPending, title, body, page, path, load])
+  useEffect(() => { onDirtyChange(isManager && dirty ? saveDraft : null); return () => onDirtyChange(null) }, [isManager, dirty, saveDraft, onDirtyChange])
   async function refreshStatus() {
     setError('')
     try {
@@ -259,8 +274,8 @@ function Wiki({ path, isManager, openCitation }) {
     {!loaded && !error && <p role="status">{msg('Loading wiki…', '위키를 불러오는 중입니다…', 'Wiki を読み込み中…')}</p>}
     {loaded && (page?.body ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.body}</Markdown></div> : <p>{msg('No published overview yet.', '게시된 개요가 없습니다.', '公開された概要はまだありません。')}</p>)}
     {!!page?.citations?.length && <ul>{page.citations.map((citation, i) => <li key={i}><button className="date-link" onClick={() => openCitation(citation)}>{citation.label || msg('Source', '출처', '出典')} · {msg('Passage', '본문', '本文')} {citation.ordinal}</button></li>)}</ul>}
-    {isManager && loaded && <><form className="form" onSubmit={event => { event.preventDefault(); act('', 'PATCH', { title, body, expected_version: page?.edit_version || 0 }) }}><label>{msg('Wiki title', '위키 제목', 'Wiki のタイトル')}<input value={title} onChange={e => setTitle(e.target.value)} required maxLength={200} /></label><label>{msg('Reviewed content', '검토한 내용', 'レビュー済みの内容')}<textarea value={body} onChange={e => setBody(e.target.value)} rows={8} required maxLength={30000} /></label><button className="button secondary" disabled={busy}>{msg('Save draft', '초안 저장', '下書きを保存')}</button></form>
-      {page?.suggestion && <details><summary>{msg('Review AI suggestion', 'AI 제안 검토', 'AI の提案をレビュー')}</summary>{page.suggestion_stale && <p>{msg('Suggestion sources have changed.', '제안의 원본 문서가 변경되었습니다.', '提案の元文書が変更されています。')}</p>}<div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.suggestion}</Markdown></div><ul>{(page.suggestion_citations || []).map((citation, i) => <li key={i}><button className="date-link" onClick={() => openCitation(citation)}>{citation.label || msg('Source', '출처', '出典')} · {msg('Passage', '본문', '本文')} {citation.ordinal}</button></li>)}</ul><button className="button secondary" disabled={busy} onClick={() => { if (window.confirm(msg('Replace the draft with this suggestion?', '초안을 이 제안으로 바꿀까요?', '下書きをこの提案で置き換えますか？'))) act('/apply-suggestion', 'POST', { expected_version: page.edit_version, expected_suggestion_version: page.suggestion_version }) }}>{msg('Apply suggestion to draft', '초안에 제안 적용', '提案を下書きに適用')}</button></details>}
+    {isManager && loaded && <><form className="form" onSubmit={event => { event.preventDefault(); saveDraft() }}><label>{msg('Wiki title', '위키 제목', 'Wiki のタイトル')}<input value={title} onChange={e => setTitle(e.target.value)} disabled={busy || savedPending} required maxLength={200} /></label><label>{msg('Reviewed content', '검토한 내용', 'レビュー済みの内容')}<textarea value={body} onChange={e => setBody(e.target.value)} disabled={busy || savedPending} rows={8} required maxLength={30000} /></label><button className="button secondary" disabled={busy}>{msg('Save draft', '초안 저장', '下書きを保存')}</button></form>
+      {page?.suggestion && <details><summary>{msg('Review AI suggestion', 'AI 제안 검토', 'AI の提案をレビュー')}</summary>{page.suggestion_stale && <p>{msg('Suggestion sources have changed.', '제안의 원본 문서가 변경되었습니다.', '提案の元文書が変更されています。')}</p>}<div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.suggestion}</Markdown></div><ul>{(page.suggestion_citations || []).map((citation, i) => <li key={i}><button className="date-link" onClick={() => openCitation(citation)}>{citation.label || msg('Source', '출처', '出典')} · {msg('Passage', '본문', '本文')} {citation.ordinal}</button></li>)}</ul><button className="button secondary" disabled={busy || dirty} onClick={() => { if (window.confirm(msg('Replace the draft with this suggestion?', '초안을 이 제안으로 바꿀까요?', '下書きをこの提案で置き換えますか？'))) act('/apply-suggestion', 'POST', { expected_version: page.edit_version, expected_suggestion_version: page.suggestion_version }) }}>{msg('Apply suggestion to draft', '초안에 제안 적용', '提案を下書きに適用')}</button></details>}
       <div className="form-actions"><button className="button secondary" disabled={busy || dirty} onClick={() => act('/regenerate', 'POST')}>{msg('Generate suggestion', '제안 생성', '提案を生成')}</button><button className="button primary" disabled={busy || !page || page.body == null || dirty} onClick={() => act('/publish', 'POST', { expected_version: page.edit_version })}>{msg('Publish reviewed draft', '검토한 초안 게시', 'レビュー済みの下書きを公開')}</button></div></>}
     {isManager && <WikiHistory path={path} openCitation={openCitation} />}
     {notice && <p role="status">{notice}</p>}{error && <p className="error" role="alert">{error} {!loaded && <button type="button" className="date-link" onClick={load}>{msg('Retry', '다시 시도', '再試行')}</button>}</p>}

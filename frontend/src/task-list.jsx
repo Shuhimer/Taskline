@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import './task-list-layout.css'
 import { useState, useRef, useLayoutEffect, useEffect } from 'react'
 import { textMatcher } from './search'
 import { Search, ClipboardList, Plus } from 'lucide-react'

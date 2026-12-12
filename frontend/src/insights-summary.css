@@ -1,0 +1,13 @@
+/* Summary panels grow with their content so the project view has one scroll area. */
+.insight .summary-panels > section {
+  max-height: none;
+  overflow: visible;
+}
+.insight .summary-panels > section h3 {
+  position: static;
+  margin-top: 0;
+  padding-block: 0;
+}
+.summary-expand {
+  margin-top: .5rem;
+}

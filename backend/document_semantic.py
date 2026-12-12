@@ -63,7 +63,8 @@ def _installed(db):
 
 def _current(db, version_id, *, lock=False):
     return db.execute("""SELECT d.id FROM project_documents d JOIN projects p ON p.id=d.project_id
-                         WHERE current_version_id=%s AND archived_at IS NULL AND p.documents_enabled""" +
+                         WHERE d.current_version_id=%s AND d.archived_at IS NULL
+                           AND p.archived_at IS NULL AND p.documents_enabled""" +
                       (' FOR SHARE OF p, d' if lock else ''),
                       (version_id,)).fetchone() is not None
 
@@ -144,7 +145,8 @@ def main():
         parser.error("Enable document processing and configure the embedding model first")
     with connect() as db:
         versions = db.execute("""SELECT current_version_id AS id FROM project_documents d JOIN projects p
-            ON p.id=d.project_id WHERE archived_at IS NULL AND documents_enabled AND current_version_id IS NOT NULL""").fetchall()
+            ON p.id=d.project_id WHERE d.archived_at IS NULL AND p.archived_at IS NULL
+              AND p.documents_enabled AND d.current_version_id IS NOT NULL""").fetchall()
     for version in versions:
         with connect() as db:
             passages = db.execute("SELECT ordinal,content FROM document_passages WHERE version_id=%s ORDER BY ordinal",

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun, X } from 'lucide-react'
 import { api } from './api'
+import './insights-summary.css'
 import { t as tr, locale } from './i18n'
 const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
 function Description(props) { return <React.Suspense fallback={null}><DescriptionView {...props} /></React.Suspense> }
@@ -140,13 +141,15 @@ export function TaskControls({task,path,data,refresh,close}) {
 }
 
 function DeadlinePanel({title, tasks, empty, openTask}) {
+  const [expanded, setExpanded] = useState(false)
   return <section><h3>{title}<small>{tasks.length}{tr("","건","件")}</small></h3>
-    {tasks.length ? <ul className="overview-list">{tasks.map(task =>
+    {tasks.length ? <ul className="overview-list">{(expanded ? tasks : tasks.slice(0, 3)).map(task =>
       <li key={task.id}>
         <div><button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
           <small>{task.is_leaf ? task.assignee_name || tr("Unassigned") : tr("Parent task")}</small></div>
         <time className={task.overdue ? 'late' : ''} dateTime={task.due_date}>{task.due_date}</time>
       </li>)}</ul> : <p className="muted">{empty}</p>}
+    {tasks.length > 3 && <button type="button" className="date-link summary-expand" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? tr("Show less", "간략히 보기", "表示を減らす") : tr(`Show all ${tasks.length} tasks`, `전체 ${tasks.length}건 보기`, `全${tasks.length}件を表示`)}</button>}
   </section>
 }
 
@@ -161,6 +164,8 @@ function RecentDocuments({ path }) {
 
 export function ProjectInsight({path,data,openTask}) {
   const [showHistory,setShowHistory]=useState(false)
+  const [showGroups,setShowGroups]=useState(false)
+  const [showOwners,setShowOwners]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
   const leaves=data.tasks.filter(task=>task.is_leaf)
   const counts={todo:0,doing:0,done:0,rejected:0}
@@ -198,17 +203,19 @@ export function ProjectInsight({path,data,openTask}) {
         {rows.length>1 && <div className="trend-summary"><strong>{tr("This month")} {rows.at(-1).completed}{tr("","건","件")}</strong><span>{tr("Last month")} {rows.at(-2).completed}{tr("","건","件")}</span></div>}
         <div className="trend" role="group" tabIndex={0} aria-label={tr("Tasks completed per month")}>{rows.map(r=><div key={r.month} title={r.month+tr(" · completed ")+r.completed+tr("","건","件")}><span>{r.completed}</span><i style={{height:(r.completed/max*58)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
       </section>
+      <DeadlinePanel title={tr("Overdue tasks","마감 지연 작업","期限超過タスク")} tasks={overdue} openTask={openTask} empty={tr("No overdue tasks.")}/>
       <section><h3>{tr("Top-level group progress")}<small>{groups.length}{tr("","개","件")}</small></h3>
-        {groups.length ? <ul className="overview-list">{groups.map(task=><li key={task.id}>
+        {groups.length ? <ul className="overview-list">{(showGroups ? groups : groups.slice(0,3)).map(task=><li key={task.id}>
           <div><button className="card-title" onClick={()=>openTask(task.id)}>{task.title}</button><small>{tr(`${task.completed} of ${task.total} subtasks completed`, `하위 작업 ${task.total}건 중 ${task.completed}건 완료`, `サブタスク${task.total}件中${task.completed}件完了`)}</small></div>
           <div className="group-progress"><strong>{Math.round(task.progress)}%</strong><progress aria-label={task.title+tr(" progress")} value={task.progress} max="100"/></div>
         </li>)}</ul> : <p className="muted">{tr("No top-level tasks with subtasks.")}</p>}
+        {groups.length > 3 && <button type="button" className="date-link summary-expand" aria-expanded={showGroups} onClick={()=>setShowGroups(value=>!value)}>{showGroups ? tr("Show less", "간략히 보기", "表示を減らす") : tr(`Show all ${groups.length} groups`, `전체 ${groups.length}개 보기`, `全${groups.length}件を表示`)}</button>}
       </section>
-      <DeadlinePanel title={tr("Overdue tasks","마감 지연 작업","期限超過タスク")} tasks={overdue} openTask={openTask} empty={tr("No overdue tasks.")}/>
       <DeadlinePanel title={tr("Due within 7 days")} tasks={upcoming} openTask={openTask} empty={tr("No tasks due within 7 days.")}/>
       <section><h3>{tr("Tasks in progress by assignee")}<small>{owners.length}{tr("","명","人")}</small></h3>
-        {owners.length ? <ul className="overview-list">{owners.map(member=><li key={member.id}><span>{member.name}</span>
+        {owners.length ? <ul className="overview-list">{(showOwners ? owners : owners.slice(0,3)).map(member=><li key={member.id}><span>{member.name}</span>
           <span>{member.late>0 && <small className="late">{tr(`Overdue ${member.late} ·`, `지연 ${member.late}건 ·`, `遅延 ${member.late}件 ·`)} </small>}{tr("In progress")} {member.active}{tr("","건","件")}</span></li>)}</ul> : <p className="muted">{tr("No tasks in progress.")}</p>}
+        {owners.length > 3 && <button type="button" className="date-link summary-expand" aria-expanded={showOwners} onClick={()=>setShowOwners(value=>!value)}>{showOwners ? tr("Show less", "간략히 보기", "表示を減らす") : tr(`Show all ${owners.length} people`, `전체 ${owners.length}명 보기`, `全${owners.length}人を表示`)}</button>}
       </section>
     </div>
     <button className="button secondary" aria-expanded={showHistory} onClick={()=>setShowHistory(!showHistory)}>{tr("Project change history")}</button>
@@ -270,6 +277,7 @@ export function Dashboard({ view, setView, ...props }) {
 
 function ProjectDashboard({selectProject, openDeadline, revision}) {
   const [sort, setSort] = useState('deadline')
+  const [showAllMine, setShowAllMine] = useState(false)
   const {rows, error, loading, retry} = useRows('/dashboard', revision)
   if (error) return <LoadError error={error} retry={retry} />
   if (loading) return <p role="status">{tr("Loading project status.")}</p>
@@ -294,12 +302,6 @@ function ProjectDashboard({selectProject, openDeadline, revision}) {
   return <div className="dashboard-overview">
     <div className="dashboard-metrics">{metrics.map(([Icon,label,count,detail])=>
       <div className="dashboard-metric" data-overdue={Icon===CloudRain} key={label}><div><Icon size={17}/>{label}</div><strong>{count}</strong><small>{detail}</small></div>)}</div>
-    <section className="dashboard-panel"><h2>{tr("My tasks ·")} {mine.length}{tr("","건","件")}</h2>
-      {mine.length ? <ul className="dashboard-deadlines my-work">{mine.map(t => <li key={t.id} data-overdue={t.days < 0}>
-        <span>{t.date || tr("No due date")}</span><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name}</small></div>
-        <span className={t.days < 0 ? 'late' : ''}>{t.days == null ? '' : t.days < 0 ? -t.days+tr(" days overdue") : t.days === 0 ? tr("Due today") : t.days+tr(" days left")}</span>
-      </li>)}</ul> : <p className="muted">{tr("No unfinished tasks assigned to you.")}</p>}
-    </section>
     <section className="dashboard-panel"><div className="project-comparison"><h2>{tr("Projects","프로젝트별 현황","プロジェクト別状況")}</h2>
         <label>{tr("Sort")} <select aria-label={tr("Sort projects")} value={sort} onChange={e=>setSort(e.target.value)}>
           <option value="deadline">{tr("Most overdue")}</option><option value="volume">{tr("Most tasks")}</option><option value="doing">{tr("Most in progress")}</option>
@@ -316,6 +318,13 @@ function ProjectDashboard({selectProject, openDeadline, revision}) {
           <td><div className="dashboard-bar" aria-hidden="true">{['todo','doing','done'].map(key=>p[key]>0 && <i key={key} className={key} style={{width:p[key]/maxVolume*100+'%'}}/>)}</div>
             <small>{tr("To do")} {p.todo} · {tr("In progress")} {p.doing} · {tr("Completed")} {p.done}</small></td></tr>
       })}</tbody></table></div></section>
+    <section className="dashboard-panel"><h2>{tr("My tasks ·")} {mine.length}{tr("","건","件")}</h2>
+      {mine.length ? <ul className="dashboard-deadlines my-work">{(showAllMine ? mine : mine.slice(0,3)).map(t => <li key={t.id} data-overdue={t.days < 0}>
+        <span>{t.date || tr("No due date")}</span><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name}</small></div>
+        <span className={t.days < 0 ? 'late' : ''}>{t.days == null ? '' : t.days < 0 ? -t.days+tr(" days overdue") : t.days === 0 ? tr("Due today") : t.days+tr(" days left")}</span>
+      </li>)}</ul> : <p className="muted">{tr("No unfinished tasks assigned to you.")}</p>}
+      {mine.length > 3 && <button type="button" className="button secondary" aria-expanded={showAllMine} onClick={() => setShowAllMine(value => !value)}>{showAllMine ? tr("Show less", "간략히 보기", "表示を減らす") : tr(`Show all ${mine.length} tasks`, `전체 ${mine.length}건 보기`, `全${mine.length}件を表示`)}</button>}
+    </section>
     <section className="dashboard-panel"><h2>{tr("Upcoming and overdue deadlines")}</h2>
       {deadlines.length ? <ul className="dashboard-deadlines">{deadlines.map(t=><li key={t.id} data-overdue={t.days < 0}>
         <time dateTime={t.date}>{t.date}</time><div><button className="card-title" onClick={() => openDeadline(t)}>{t.title}</button><small>{t.project.name} · {t.is_leaf === false ? tr("Parent task") : t.assignee || tr("Unassigned")}</small></div>

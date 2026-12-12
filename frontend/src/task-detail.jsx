@@ -22,6 +22,15 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
   const [attachments, setAttachments] = useState([])
   const selection = useRef(0)
   const creationKey = useRef(null)
+  const formRef = useRef(null)
+  const initialValues = useRef(null)
+  const snapshot = () => JSON.stringify([...new FormData(formRef.current)].map(([key, value]) => [key, typeof value === 'string' ? value : value.name]))
+  useEffect(() => { initialValues.current = snapshot() }, [])
+  function closeSafely() {
+    if (busy) return
+    if ((attachments.length || snapshot() !== initialValues.current) && !window.confirm(t('Discard your changes?', '작성한 내용을 버릴까요?', '入力内容を破棄しますか？'))) return
+    close()
+  }
   function downloadSampleCsv() {
     const url = URL.createObjectURL(new Blob([projectSampleCsv(tasks, info.positions)], {type:'text/csv;charset=utf-8'}))
     const link = document.createElement('a')
@@ -72,8 +81,8 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
     }
   }
   return (
-    <Dialog title={isImport ? t("Import tasks", "태스크 가져오기", "タスクをインポート") : t("New task")} close={() => { if (!busy) close() }}>
-      <form className="form task-entry-form" onSubmit={submit} onChange={() => { creationKey.current = null }}>
+    <Dialog title={isImport ? t("Import tasks", "태스크 가져오기", "タスクをインポート") : t("New task")} close={closeSafely}>
+      <form ref={formRef} className="form task-entry-form" onSubmit={submit} onChange={() => { creationKey.current = null }}>
         {isImport ? <>
           {tasks.length ? <button type="button" className="button secondary" onClick={downloadSampleCsv}><ArrowDown size={16} />{t(" Download sample CSV")}</button> :
           <a className="inline-link" href={t("/tasks-example.csv")} download><ArrowDown size={16} />{t(" Download sample CSV")}</a>}
@@ -113,7 +122,7 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
         </select><ChevronDown size={16} /></span></label>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
-          <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
+          <button type="button" className="button secondary" onClick={closeSafely} disabled={busy}>{t("Cancel")}</button>
           <button className="button primary" disabled={busy || (isImport && !preview)}>{busy ? t('Saving…', '저장 중…', '保存中…') : isImport ? t("Import") : t("Create task", "태스크 만들기", "タスクを作成")}</button>
         </div>
       </form>
@@ -238,6 +247,8 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
   const closing = useRef(false)
   async function afterSaves(action) {
     if (closing.current) return
+    const comment = document.querySelector('.comment-form textarea')
+    if (comment?.value.trim() && !window.confirm(t('Discard your unposted comment?', '작성 중인 댓글을 버릴까요?', '未投稿のコメントを破棄しますか？'))) return
     closing.current = true
     try {
       for (const flush of [...saveRegistry.current]) {
@@ -292,7 +303,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         <div><dt>{t("Due date")}</dt><dd>{task.due_date || t("Not set")}{task.overdue && t(' · Overdue')}</dd></div></>}
       </dl>
       {!user.guest && <div className="detail-schedule">
-        <TaskAutoSaveForm current={{ planned_start: task.planned_start || '', due_date: task.due_date || '' }} reload={refresh} submit={async (values, base) => {
+        <TaskAutoSaveForm current={{ planned_start: task.planned_start || '', due_date: task.due_date || '' }} reload={() => refresh({fresh: true, throwOnError: true})} submit={async (values, base) => {
           const body = { planned_start: values.planned_start || null, due_date: values.due_date || null }
           if (base) Object.assign(body, { has_base: true, base_planned_start: base.planned_start || null, base_due_date: base.due_date || null })
           await api(path + '/tasks/' + task.id + '/schedule', { method: 'PUT', body })
@@ -305,7 +316,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
         <Description className="detail-description">{task.description || t("No description provided.")}</Description>
-        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm current={{ title: task.title, description: task.description }} reload={refresh} submit={async (v, base)=>{
+        {!user.guest && <details><summary>{t("Edit title and description")}</summary><TaskAutoSaveForm current={{ title: task.title, description: task.description }} reload={() => refresh({fresh: true, throwOnError: true})} submit={async (v, base)=>{
           const body = base ? { ...v, base_title: base.title, base_description: base.description } : v
           await api(path+'/tasks/'+task.id+'/text',{method:'PUT',body}); await refresh()
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
@@ -325,8 +336,8 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       </div>
       </div>
         <div className="detail-actions">
-          {onTransfer && <button className="button secondary" onClick={() => onTransfer([task.id])}>{t('Transfer task', '태스크 이동', 'タスクを移動')}</button>}
-          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => newTask(task.id)}><Plus size={16} />{t(" Add subtask")}</button>}
+          {onTransfer && <button className="button secondary" onClick={() => { void afterSaves(() => onTransfer([task.id])) }}>{t('Transfer task', '태스크 이동', 'タスクを移動')}</button>}
+          {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => { void afterSaves(() => newTask(task.id)) }}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
         {actionError && <p className="error" role="alert">{actionError}</p>}

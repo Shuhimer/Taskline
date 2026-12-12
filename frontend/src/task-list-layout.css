@@ -1,0 +1,5 @@
+.task-list-card .task-list-table th:first-child { width: 42%; }
+.task-list-card .task-list-table th:nth-child(2) { width: 10%; }
+.task-list-card .task-list-table th:nth-child(3) { width: 14%; }
+.task-list-card .task-list-table th:nth-child(4) { width: 17%; }
+.task-list-card .task-list-table th:nth-child(5) { width: 17%; }

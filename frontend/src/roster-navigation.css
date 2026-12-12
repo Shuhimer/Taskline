@@ -1,0 +1,2 @@
+.roster-range { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.roster-range span { font-weight: 600; margin-right: .25rem; }

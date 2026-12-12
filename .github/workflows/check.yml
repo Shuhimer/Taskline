@@ -25,6 +25,33 @@ jobs:
       - run: npm ci --prefix frontend
       - run: ./scripts/check
 
+  vector-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: taskline
+          POSTGRES_PASSWORD: taskline-test
+          POSTGRES_DB: taskline_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taskline -d taskline_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Test pgvector document search
+        env:
+          TASKLINE_TEST_VECTOR_DATABASE_URL: postgresql://taskline:taskline-test@localhost:5432/taskline_test
+        run: python -m unittest -v backend.tests.test_document_semantic
+
   audit:
     runs-on: ubuntu-latest
     # Reported on every run; a finding does not block merging until the team chooses a policy.

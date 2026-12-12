@@ -1,8 +1,19 @@
 /* A resized assistant narrows the workspace even on desktop. */
 @media (min-width: 1100px) {
   .with-agent .topbar .project-actions {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     min-width: 0;
     max-width: 100%;
   }
+  .with-agent .topbar { flex-wrap: nowrap; }
+  .with-agent .actions-inline { display: none; }
+  .with-agent .actions-more { display: block; }
+  .with-agent .workspace-navigation .view-tabs {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: .75rem;
+    scrollbar-width: thin;
+  }
+  .with-agent .workspace-navigation .view-tabs button { flex: none; }
 }

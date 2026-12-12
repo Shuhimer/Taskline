@@ -2,6 +2,7 @@ import { t, locale, isKorean } from './i18n.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { api } from './api'
+import './roster-navigation.css'
 
 const weekday = new Intl.DateTimeFormat(locale, {weekday: isKorean ? 'narrow' : 'short'})
 const shortWeekday = date => locale.startsWith('en') ? weekday.format(date).slice(0, 2) : weekday.format(date)
@@ -27,6 +28,16 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
   const [busy,setBusy] = useState(false)
   const [selection,setSelection] = useState(null)
   const pending = useRef(false)
+  const scrollRef = useRef(null)
+  const secondMonthRef = useRef(null)
+  function jumpToMonth(second) {
+    const scroll = scrollRef.current
+    if (!scroll) return
+    if (!second) { scroll.scrollTo({left: 0, behavior: 'smooth'}); return }
+    const target = secondMonthRef.current
+    const nameColumn = scroll.querySelector('thead th')
+    if (target) scroll.scrollTo({left: scroll.scrollLeft + target.getBoundingClientRect().left - scroll.getBoundingClientRect().left - (nameColumn?.getBoundingClientRect().width || 0), behavior: 'smooth'})
+  }
   useEffect(() => {
     let current = true
     setError('')
@@ -112,13 +123,18 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     return {'data-weekend':day===6?'sat':day===0?'sun':undefined,'data-today':iso(date)===today || undefined}
   }
   return <section className="roster-month" aria-label={t("Monthly work schedule")}>
+    {!editable && <div className="roster-range" aria-label={t('Displayed months', '조회 기간', '表示期間')}>
+      <span>{groups.map(group => group.title).join(' – ')}</span>
+      <button type="button" className="button secondary" onClick={() => jumpToMonth(false)}>{t('First month', '첫 달 보기', '最初の月')}</button>
+      <button type="button" className="button secondary" onClick={() => jumpToMonth(true)}>{t('Second month', '다음 달 보기', '次の月')}</button>
+    </div>}
     {error && <p role="alert" className="error">{error} <button className="date-link" onClick={()=>setRevision(n=>n+1)}>{t("Retry", "다시 조회", "再読み込み")}</button></p>}
-    {saved ? <div className="roster-scroll" role="region" aria-label={t("Scrollable work schedule", "스크롤 가능한 근무표", "スクロール可能な勤務表")} tabIndex={0}><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
+    {saved ? <div ref={scrollRef} className="roster-scroll" role="region" aria-label={t("Scrollable work schedule", "스크롤 가능한 근무표", "スクロール可能な勤務表")} tabIndex={0}><table className={'roster-grid'+(editable?'':' roster-wide')} style={{'--days':days.length}}>
       <colgroup><col className="roster-name-col"/>{editable && <col className="roster-reset-col"/>}</colgroup>
       {groups.map((group,index)=><colgroup key={index} span={group.days.length}/>)}
       <thead><tr><th scope="col" rowSpan={2}>{t("Member")}</th>
         {editable && <th scope="col" rowSpan={2} className="roster-reset">{t("Reset")}</th>}
-        {groups.map(({title,days},index)=><th key={index} colSpan={days.length} scope="colgroup">
+        {groups.map(({title,days},index)=><th key={index} ref={index === 1 ? secondMonthRef : undefined} colSpan={days.length} scope="colgroup">
           <div className="roster-month-nav"><button className="icon-button" aria-label={title+t(" · previous month")} onClick={()=>navigate(offset-1)} disabled={busy}><ChevronLeft size={16}/></button>
             <h3>{title}</h3><button className="icon-button" aria-label={title+t(" · next month")} onClick={()=>navigate(offset+1)} disabled={busy}><ChevronRight size={16}/></button></div>
         </th>)}</tr><tr>{days.map((date,index)=><th key={index} scope="col" {...attrs(date)} aria-current={iso(date)===today?'date':undefined}>

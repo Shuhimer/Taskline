@@ -984,9 +984,14 @@ table.roster-wide { min-width: calc(10rem + var(--days) * 1.45rem); }
 /* Markdown descriptions must retain their intrinsic height inside the scrolling panes. */
 .detail-main, .detail-conversation { grid-auto-rows: max-content; }
 
-/* Show every project view when the assistant makes the workspace narrower. */
+/* Keep project navigation in one scrollable row when the assistant is open. */
 @media (min-width: 1100px) {
-  .with-agent .workspace-navigation .view-tabs { flex-basis: 100%; flex-wrap: wrap; overflow: visible; gap: 0 1.15rem; }
+  .with-agent .workspace-navigation .view-tabs { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; gap: .75rem; scrollbar-width: thin; }
+  .with-agent .workspace-navigation .view-tabs button { flex: none; }
+  .with-agent .topbar { flex-wrap: nowrap; }
+  .with-agent .topbar .project-actions { flex-wrap: nowrap; }
+  .with-agent .actions-inline { display: none; }
+  .with-agent .actions-more { display: block; }
 }
 
 .documents-view { display: grid; gap: 1rem; }

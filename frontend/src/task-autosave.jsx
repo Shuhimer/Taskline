@@ -121,7 +121,7 @@ export function TaskAutoSaveForm({ children, submit, current, reload }) {
   }}>
     <React.Fragment key={resetVersion}>{children}</React.Fragment>
     {note && <small role={note.error ? 'alert' : 'status'}>{note.text}{note.error && (conflict ? <>
-      <button type="button" data-task-save-action className="date-link" onClick={async () => { await reload?.(); setApplyVersion(version => version + 1) }}>{t('Use latest', '최신 내용 불러오기', '最新の内容を読み込む')}</button>
+      <button type="button" data-task-save-action className="date-link" onClick={async () => { try { await reload?.(); setApplyVersion(version => version + 1) } catch (error) { setNote({error: true, text: error.message}) } }}>{t('Use latest', '최신 내용 불러오기', '最新の内容を読み込む')}</button>
       <button type="button" data-task-save-action className="date-link" onClick={() => { force.current = true; void flushRef.current() }}>{t('Keep mine', '내 내용으로 저장', '自分の内容で保存')}</button>
     </> : <>
       <button type="submit" data-task-save-action className="date-link">{t('Retry', '다시 시도', '再試行')}</button>

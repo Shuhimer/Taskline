@@ -67,7 +67,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const actionInFlight = useRef(false)
   const path = '/projects/' + project.id
 
-  const refresh = useCallback(async ({ fresh } = {}) => {
+  const refresh = useCallback(async ({ fresh, throwOnError } = {}) => {
     const request = ++revision.current
     try {
       const meta = {}
@@ -82,6 +82,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
       if (request !== revision.current) return
       if (failure.status === 401) onExpired()
       else { if ([403, 404].includes(failure.status)) { setData(null); workspaceTag.current = null } setLoadError(failure.message) }
+      if (throwOnError) throw failure
     }
   }, [path, onExpired])
 
