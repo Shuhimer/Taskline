@@ -1138,3 +1138,21 @@ kbd { display: inline-block; min-width: 1.5rem; padding: .1rem .4rem; text-align
 .account-prefs .language-picker { padding: 0 .45rem; }
 .account-prefs .language-picker select { flex: 1; min-width: 0; }
 .account-signout { margin-top: .35rem !important; border-top: 1px solid #354157; border-radius: 0 0 .45rem .45rem; padding-top: .8rem; }
+
+/* Keep member controls together in a single scrollable row. */
+dialog:has(.project-members-table) {width:min(62rem,calc(100% - 2rem))}
+.project-members-scroll {max-height:min(45vh,32rem);overflow:auto;overscroll-behavior:contain}
+.project-members-table {min-width:55rem;table-layout:fixed}
+.project-members-table thead {position:sticky;top:0;z-index:2}
+.project-members-table th:first-child {width:auto}
+.project-members-table :is(td,th):nth-child(2) {width:8rem;white-space:nowrap}
+.project-members-table :is(td,th):last-child {width:27rem}
+.project-members-table tbody tr {height:52px}
+.project-members-table :is(th,td) {padding:.45rem .7rem}
+.project-members-table tbody th {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-members-table .member-actions,.project-members-table .member-actions .form {display:flex;align-items:center;justify-content:flex-end;flex-wrap:nowrap;gap:.5rem;white-space:nowrap}
+.project-members-table .member-actions .form {position:relative}
+.project-members-table .member-actions select,.project-members-table .member-actions button {width:auto;min-height:34px;height:34px;padding:.3rem .6rem;font-size:.85rem}
+.project-members-table .member-actions select {min-width:8rem}
+.project-members-table .member-actions .form p {position:absolute;right:0;top:100%;z-index:3;background:var(--c-b-ffffff);padding:.3rem;white-space:normal;min-width:10rem}
+.project-members-table .member-actions .form:last-child button {color:#ae3925}

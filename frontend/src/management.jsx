@@ -117,7 +117,7 @@ function TwoStepReset() {
   </section>
 }
 
-const roleLabel = role => ({ admin: tr("Project owner","프로젝트 소유자","プロジェクトオーナー"), developer: tr("Developer","개발자","開発者"), viewer: tr("Viewer","뷰어","閲覧者"), requester: tr("Requester","요청자","依頼者") })[role] || role
+const roleLabel = role => ({ admin: tr("Project administrator","프로젝트 관리자","プロジェクト管理者"), developer: tr("Developer","개발자","開発者"), viewer: tr("Viewer","뷰어","閲覧者"), requester: tr("Requester","요청자","依頼者") })[role] || role
 
 export function CreationSettings({ close, user }) {
   const endpoint = '/admin/project-creation'
@@ -256,7 +256,7 @@ function DirectoryPicker({ path, refresh }) {
     {!loading && !error && !people.length && !cursor && <p className="muted">{tr('No directory results.', '검색 결과가 없습니다.', '検索結果がありません。')}</p>}
     {!!people.length && <form className="form directory-results" onSubmit={add}>
       <fieldset><legend>{tr('Select a person', '사용자 선택', 'ユーザーを選択')}</legend>{people.map(person => <label key={person.key}><input type="radio" name="directory-person" value={person.key} checked={selected === person.key} onChange={() => setSelected(person.key)} /> {person.name} {person.email && <span className="muted">({person.email})</span>}</label>)}</fieldset>
-      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
+      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
       <button className="button secondary" disabled={!selected || saving}>{tr('Add member')}</button>
     </form>}
     {cursor && <button type="button" className="button secondary" disabled={loading} onClick={() => load(cursor, filters)}>{tr('Load more', '더 보기', 'さらに表示')}</button>}
@@ -404,25 +404,25 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     {directoryOpen && <DirectoryPicker path={path} refresh={refresh} />}
     <div className="member-invite"><SaveForm button={tr("Add member")} submit={v => request('/members', 'POST', v)}>
       <label>{tr("Registered account email")}<input type="email" name="email" required /></label>
-      <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
+      <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
     </SaveForm></div>
     <h3>{tr("Project members")} <small>{members.length}{tr("","명","人")}</small></h3>
-    <table className="settings-members">
+    <div className="project-members-scroll" role="region" aria-label={tr("Project members")} tabIndex={0}><table className="settings-members project-members-table">
       <thead><tr><th scope="col">{tr("Name")}</th><th scope="col">{tr("Current permissions")}</th><th scope="col">{tr("Manage")}</th></tr></thead>
       <tbody>{members.map(m => <tr key={m.id}>
-        <th scope="row">{m.name}{m.id === user.id && <small>{tr(" (me)"," (나)","（自分）")}</small>}</th>
+        <th scope="row" title={m.name}>{m.name}{m.id === user.id && <small>{tr(" (me)"," (나)","（自分）")}</small>}</th>
         <td><span className="member-role">{m.id === project.owner_id ? tr("Owner","소유자","オーナー") : roleLabel(m.role)}</span></td>
         <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
           <SaveForm button={tr("Change role","역할 변경","役割を変更")} submit={v=>request('/members/'+m.id+'/role','PUT',{role:v.role})}>
-            <select name="role" aria-label={m.name+tr(" role"," 역할"," の役割")} defaultValue={m.role}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project owner","프로젝트 소유자","プロジェクトオーナー")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></SaveForm>
+            <select name="role" aria-label={m.name+tr(" role"," 역할"," の役割")} defaultValue={m.role}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></SaveForm>
           {(user.is_admin || user.id===project.owner_id) && <SaveForm button={tr("Transfer ownership")} submit={async()=>{
             if (!window.confirm(m.name+tr(": transfer project ownership to this member?"))) return false
             await request('/owner','PUT',{user_id:m.id})
           }}/>}
-          <SaveForm button={tr("Remove member","배정 해제","メンバーを解除")} submit={() => request('/members/' + m.id, 'DELETE')} />
+          <SaveForm button={tr("Remove member","배정 해제","メンバーを解除")} submit={() => { if (!window.confirm(tr(`Remove ${m.name} from this project?`, `${m.name}님을 프로젝트에서 배정 해제할까요?`, `${m.name}をプロジェクトから解除しますか？`))) return false; return request('/members/' + m.id, 'DELETE') }} />
         </div>}</td>
       </tr>)}</tbody>
-    </table>
+    </table></div>
     </section>
     <section hidden={section !== 'features'} className="roster-feature">
       <h3>{tr("Project features")}</h3>
