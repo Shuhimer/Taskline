@@ -92,17 +92,18 @@ Replace the example email with the registered account. Refresh the page as that 
 
 For Compose, check service status with `docker compose ps` and confirm that the [health check](http://localhost:8080/api/health) returns `{"status":"ok"}`. `GET /api/health/ready` additionally checks that the background loops (housekeeping, deadline reminders, external notification delivery, recurring tasks) have reported recently and answers 503 when one is overdue; use it for load balancer or orchestrator probes. System administrators see the same information under **System status** in the sidebar. Every response carries an `X-Request-ID` header (a valid incoming one is reused), which `TASKLINE_JSON_LOGS` also writes. Inspect logs with `docker compose logs api`. The local development health check is [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health). API documentation is available at `/api/docs` on either address.
 
-Run `docker compose down` to stop Compose services. PostgreSQL data and attachments remain in the named `taskline-data` volume for the next run. `docker compose down -v` deletes that volume and its data. Stop local development servers with Ctrl+C in each terminal; data remains in local PostgreSQL.
+Run `docker compose down` to stop Compose services. PostgreSQL data and database-stored attachments remain in the named `taskline-data` volume for the next run. Filesystem documents and external attachments use the separate `taskline-documents` volume when configured. `docker compose down -v` deletes both named volumes and their data. Stop local development servers with Ctrl+C in each terminal; data remains in local PostgreSQL.
 
 ## External PostgreSQL deployment
 
 Use `compose.external.yaml` as a standalone Compose file when PostgreSQL is managed separately; it starts only the API and web services. Provision a PostgreSQL database and a migration account with permission to create and alter objects in its schema. Provide a URI accessible from the API container through `DATABASE_URL` in a protected `.env` or the environment. Configure TLS and certificates appropriate to the database; for example, `sslmode=verify-full` requires a trusted CA in the API container. Do not commit credentials.
 
-The external configuration defaults to `TASKLINE_AUTO_MIGRATE=false`. Before starting a new release, run its migration once with the migration account, then configure the API with its runtime credentials:
+The external configuration defaults to `TASKLINE_AUTO_MIGRATE=false`. Before starting a new release, set `DATABASE_URL` to the migration account and run its migration once. Then change `DATABASE_URL` to the runtime account before the final command:
 
 ```sh
 docker compose -f compose.external.yaml build api
 docker compose -f compose.external.yaml run --rm --no-deps api python migrate.py
+# Set DATABASE_URL to the runtime account before starting the services.
 docker compose -f compose.external.yaml up --build -d
 ```
 
@@ -187,7 +188,7 @@ scripts/backup                 # writes taskline-YYYYMMDD-HHMMSS.dump
 scripts/restore taskline-20260101-020000.dump
 ```
 
-`scripts/restore` asks for confirmation, stops the API, replaces the database contents, and starts the API again, which applies the schema migration. For an external database use your provider's snapshots or `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`, stop all API and worker instances while restoring, and run the migration command afterwards. Test a restore into a scratch database regularly; an untested backup is not a backup. Sessions, API tokens and webhook addresses are part of the database, so protect the dump files like the database itself.
+`scripts/restore` asks for confirmation, stops the API, replaces the database contents, and starts the API again. Startup applies the schema migration only when `TASKLINE_AUTO_MIGRATE` is enabled. Stop the document worker and any other API or worker instances before restoring; the script does not stop them. Restart the worker after the restore and any required migration. For an external database use your provider's snapshots or `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`, stop all API and worker instances while restoring, and run the migration command afterwards. Test a restore into a scratch database regularly; an untested backup is not a backup. Sessions, API tokens and webhook addresses are part of the database, so protect the dump files like the database itself.
 
 ## Two-step verification
 

@@ -1,8 +1,8 @@
 # Taskline
 
-[한국어](README.ko.md) · [日本語](README.ja.md)
+English · [한국어](README.ko.md) · [日本語](README.ja.md)
 
-Taskline is a self-hosted task manager for teams that plan projects as a hierarchy and pick up daily work from a Kanban board. Break a deliverable into smaller tasks, let each developer claim a task, and follow the parent’s progress and due date as the work changes.
+Taskline is a self-hosted project and task management service for teams that want a clear view of their work. Break deliverables into a task tree, let developers claim leaf tasks on a Kanban board, and follow progress and schedules in a Gantt chart. Project permissions, documents and an optional AI assistant bring planning and day-to-day work together.
 
 ![Taskline Gantt chart for a customer portal project, with three color-coded groups, indented subtasks, progress percentages, and a January–December timeline](docs/images/project-schedule.webp)
 
@@ -21,13 +21,13 @@ With project documents enabled, team members can version files, link them to tas
 
 ## Work with AI agents
 
-**In Taskline**, open the assistant beside the board, WBS, or a task. For example, open a task and ask “Add a subtask called Verify the sign-in flow.” The assistant uses the open task as the parent and proposes the change for review by default. Configure `OPENAI_BASE_URL`, `OPENAI_MODEL`, and the provider’s API key in the API service to enable it. [Environment settings](.env.example)
+**In Taskline**, open the assistant beside the board, WBS, or a task. For example, open a task and ask “Add a subtask called Verify the sign-in flow.” The assistant uses the open task as the parent and proposes the change for review by default. Configure `OPENAI_BASE_URL`, `OPENAI_MODEL`, and a provider API key when required in the API service to enable it. [Environment settings](.env.example)
 
-**From an external agent**, open **API Tokens → External agent connection guide** in Taskline. Issue a personal token and copy the Streamable HTTP configuration for your deployment. Call `projects` first, then `project_capabilities` to check what you can do. Use `search_tasks` to find work and `get_task_detail` to verify a change. MCP writes take effect immediately with the token owner’s permissions. Before moving a task tree, use `preview_task_transfer` to see which tasks will move and which links will be removed. [MCP setup and REST examples](docs/integrations.md)
+**From an external agent**, open **Account menu → API token → External agent connection guide** in Taskline. Issue a personal token and copy the Streamable HTTP configuration for your deployment. Call `projects` first, then `project_capabilities` to check what you can do. Use `search_tasks` to find work and `get_task_detail` to verify a change. MCP writes take effect immediately with the token owner’s permissions. Before moving a task tree, use `preview_task_transfer` to see which tasks will move and which links will be removed. [MCP setup and REST examples](docs/integrations.md)
 
 ## Architecture
 
-The default deployment runs three Docker Compose services. Nginx serves the React application built by Vite and forwards same-origin API requests to FastAPI. External tools use the same backend and project permissions as the web application.
+The default deployment runs a web service, an API service and PostgreSQL. Nginx serves the React application built by Vite and forwards same-origin API requests to FastAPI. An optional document worker extracts and indexes document content. External tools use the same backend and project permissions as the web application.
 
 ```mermaid
 flowchart LR
@@ -35,20 +35,24 @@ flowchart LR
     Client["External app or agent"] -->|"REST or MCP · bearer token"| Web
     Web -->|"/api/*"| API["api · Python / FastAPI"]
     API --> DB[("db · PostgreSQL")]
+    Worker["document-worker · optional"] --> DB
+    API -. "Optional documents" .-> Storage["S3-compatible storage or filesystem"]
+    Worker -. "Document processing" .-> Storage
     API -. "Optional AI assistant" .-> LLM["OpenAI-compatible model"]
+    Worker -. "Optional model processing" .-> LLM
 ```
 
-PostgreSQL stores projects, membership, task hierarchies, schedules, comments, attachments, and change history. External agents connect at `/api/mcp`; the interactive REST reference is at `/api/docs`. To enable the built-in assistant, configure the model and provider in the API service. [Compose configuration](compose.yaml) · [Environment settings](.env.example) · [Integration guide](docs/integrations.md)
+PostgreSQL stores projects, membership, task hierarchies, schedules, comments, change history, and task attachments by default. Project document files use configured S3-compatible or filesystem storage. New task attachments can optionally use external storage. The worker and storage are enabled separately from the core service. Access checks use the signed-in user or the owner of the API token. External agents connect at `/api/mcp`; the interactive REST reference is at `/api/docs`. [Compose configuration](compose.yaml) · [Environment settings](.env.example) · [Integration guide](docs/integrations.md)
 
 ## Run locally
 
-From the repository root, start the services with Docker Compose:
+Install Docker and Docker Compose, then start the services from the repository root:
 
 ```sh
 docker compose up --build -d
 ```
 
-Open Taskline and register your account. [Local workspace](http://localhost:8080)
+Open [http://localhost:8080](http://localhost:8080) and register your account. The default Compose configuration binds to localhost and uses a development database password. See the [installation guide](docs/install.md) before exposing the service or using an external database.
 
 Grant that account administrator access, replacing the example email with the one you registered:
 
@@ -60,8 +64,8 @@ Refresh the page to create your first project. The interface supports English, K
 
 ## Documentation
 
-- [Installation guide](docs/install.md) — deployment settings, first administrator, and development without containers.
-- [User guide](docs/user-guide.md) — desktop walkthroughs for planning, Kanban, permissions, CSV import, and reporting.
+- [Installation guide](docs/install.md) · [한국어](docs/install.ko.md) — deployment settings, first administrator, and development without containers.
+- [User guide](docs/user-guide.md) · [한국어](docs/user-guide.ko.md) — desktop walkthroughs for planning, Kanban, permissions, CSV import, and reporting.
 - [Integration guide](docs/integrations.md) — personal API tokens, REST examples, and MCP client setup.
 - [Internal sign-in and directory](docs/internal-directory.md) — SSO setup and a runnable directory provider example.
 - [Development guide](AGENTS.md) — repository workflow and verification. With development dependencies installed, run `./scripts/check` to test the backend and frontend and build the web application.

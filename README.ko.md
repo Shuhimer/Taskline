@@ -1,8 +1,12 @@
 # Taskline
 
-[English](README.md) | [日本語](README.ja.md)
+[English](README.md) · 한국어 · [日本語](README.ja.md)
 
 팀의 작업을 프로젝트별로 등록하고 추적하는 서비스입니다. 프로젝트를 열면 칸반에서 할 일을 접수하고 진행률을 갱신할 수 있습니다. 태스크 트리와 WBS에서 상하위 작업과 일정을 보고, 대시보드에서 접근 가능한 프로젝트와 개발자의 작업을 비교합니다.
+
+![프로젝트 일정과 진행률을 보여 주는 간트 차트](docs/images/project-schedule.webp)
+
+[전체 화면 보기](docs/images/user-guide/wbs.webp) · [영어 소개](README.md)
 
 ## 가이드
 
@@ -19,7 +23,7 @@
 
 **Taskline 안에서** 태스크 상세를 열고 AI 패널에 “이 태스크 아래에 로그인 흐름 검증을 추가해 줘”라고 요청할 수 있습니다. 에이전트는 열린 태스크를 상위로 지정하고, 기본적으로 변경안을 먼저 보여줍니다. API 서비스에 `OPENAI_BASE_URL`, `OPENAI_MODEL`과 제공자가 요구하는 API 키를 설정하면 사용할 수 있습니다. [환경 설정](.env.example)
 
-**외부 에이전트에서** 연결하려면 Taskline의 **API 토큰 → 외부 에이전트 연결 가이드**에서 개인 토큰을 발급하고 현재 서비스 주소에 맞는 Streamable HTTP 설정을 복사하세요. `projects`로 프로젝트를 찾고 `project_capabilities`로 권한을 확인합니다. `search_tasks`로 태스크를 찾고 `get_task_detail`로 변경 결과를 확인할 수 있습니다. MCP 변경 요청은 토큰 소유자의 권한으로 즉시 반영됩니다. 태스크 트리를 옮기기 전에는 `preview_task_transfer`로 이동할 태스크와 해제될 연결을 확인하세요. [MCP 설정과 REST 예제](docs/integrations.ko.md)
+**외부 에이전트에서** 연결하려면 Taskline의 **계정 메뉴 → API 토큰 → 외부 에이전트 연결 가이드**에서 개인 토큰을 발급하고 현재 서비스 주소에 맞는 Streamable HTTP 설정을 복사하세요. `projects`로 프로젝트를 찾고 `project_capabilities`로 권한을 확인합니다. `search_tasks`로 태스크를 찾고 `get_task_detail`로 변경 결과를 확인할 수 있습니다. MCP 변경 요청은 토큰 소유자의 권한으로 즉시 반영됩니다. 태스크 트리를 옮기기 전에는 `preview_task_transfer`로 이동할 태스크와 해제될 연결을 확인하세요. [MCP 설정과 REST 예제](docs/integrations.ko.md)
 
 ## 실행
 
@@ -35,7 +39,7 @@ docker compose up --build -d
 
 ## 구성과 검증
 
-React·Vite 프런트엔드는 같은 호스트의 `/api`로 요청하고, FastAPI 백엔드는 PostgreSQL에 태스크·첨부파일·변경 이력을 저장합니다. 기본 배포 구성은 [compose.yaml](compose.yaml), 설정 예시는 [.env.example](.env.example)에 있습니다.
+React·Vite 프런트엔드는 Nginx를 통해 같은 호스트의 `/api`로 요청합니다. FastAPI와 PostgreSQL은 프로젝트, 권한, 태스크, 댓글, 변경 이력과 기본 태스크 첨부파일을 관리합니다. 프로젝트 문서는 S3 호환 저장소 또는 파일시스템에 저장하며, 선택적인 문서 워커가 내용을 추출하고 색인합니다. AI 모델과 외부 에이전트는 선택적으로 연결합니다. [아키텍처 다이어그램](README.md#architecture) · [Compose 구성](compose.yaml) · [환경 설정](.env.example)
 
 개발 의존성을 설치한 뒤 저장소 루트에서 `./scripts/check`를 실행하면 백엔드 테스트, 프런트엔드 테스트와 프로덕션 빌드를 확인합니다.
 

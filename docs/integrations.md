@@ -2,7 +2,7 @@
 
 [한국어](integrations.ko.md) | [日本語](integrations.ja.md)
 
-In Taskline, open **API Tokens → External agent connection guide** to copy the address and Codex configuration for the current service. The guide uses the browser address's protocol, host, and port (`window.location.origin`). For example, when opened at `https://tasks.example.org:8443/projects/7`, the MCP address is `https://tasks.example.org:8443/api/mcp`. Open the app using a public or internal domain that your external agent can reach.
+In Taskline, open **Account menu → API token → External agent connection guide** to copy the address and Codex configuration for the current service. The guide uses the browser address's protocol, host, and port (`window.location.origin`). For example, when opened at `https://tasks.example.org:8443/projects/7`, the MCP address is `https://tasks.example.org:8443/api/mcp`. Open the app using a public or internal domain that your external agent can reach.
 
 | Purpose | Path on the current service |
 | --- | --- |
@@ -14,7 +14,7 @@ REST and MCP clients can send `Accept-Language: en`, `ko`, or `ja` to select the
 
 ## Create tasks through the API
 
-Issue a token from **API Tokens** at the lower left of Taskline and use the `Authorization: Bearer <token>` header from your external tool's server or automation. Requests use the issuing user's current project and task permissions. A local address cannot be reached directly by a service on another computer; remote integrations need an accessible Taskline deployment address.
+Issue a token from **Account menu → API token** at the lower left of Taskline and use the `Authorization: Bearer <token>` header from your external tool's server or automation. Requests use the issuing user's current project and task permissions. A local address cannot be reached directly by a service on another computer; remote integrations need an accessible Taskline deployment address.
 
 | Method and path | Function |
 | --- | --- |
@@ -66,7 +66,7 @@ url = "https://taskline.example.com/api/mcp"
 bearer_token_env_var = "TASKLINE_API_TOKEN"
 ```
 
-You can copy configuration for the current address from **API Tokens → External agent connection guide**. In other clients, choose Streamable HTTP and configure the server URL and Bearer header. Use HTTPS for remote connections. Test with the read-only `projects` tool; an empty list is a valid response. If you receive HTTP 401, check whether the token expired or was reissued and whether the environment variable reached the client.
+You can copy configuration for the current address from **Account menu → API token → External agent connection guide**. In other clients, choose Streamable HTTP and configure the server URL and Bearer header. Use HTTPS for remote connections. Test with the read-only `projects` tool; an empty list is a valid response. If you receive HTTP 401, check whether the token expired or was reissued and whether the environment variable reached the client.
 
 The client discovers tools and input schemas. Tool calls use path and query arguments at the top level and JSON request data in `body`. Use IDs from actual results, and check tool errors: writes apply immediately with the token owner's current permissions.
 

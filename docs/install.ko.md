@@ -29,6 +29,8 @@ docker compose up --build -d
 | 변수 | 기본값 | 설명 |
 | --- | --- | --- |
 | `POSTGRES_PASSWORD` | `taskline_dev` | Compose PostgreSQL 비밀번호 |
+| `TASKLINE_AUTO_MIGRATE` | `true` (로컬), `false` (외부) | `true`이면 API 시작 시 스키마 적용 |
+| `TASKLINE_ENV_FILE` | `.env` | 선택적 API 환경 파일 경로 |
 | `BIND_ADDRESS` | `127.0.0.1` | 웹 서비스가 수신할 호스트 주소 |
 | `PORT` | `8080` | 웹 서비스의 호스트 포트 |
 | `SIGNUP_CODE` | 빈 값 | 설정하면 가입 시 필요한 팀 코드 |
@@ -90,17 +92,18 @@ docker compose exec api python grant_admin.py admin@example.com
 
 Compose에서는 `docker compose ps`로 서비스 상태를 확인하고 [헬스 체크](http://localhost:8080/api/health)에서 `{"status":"ok"}` 응답을 확인합니다. 로그는 `docker compose logs api`로 확인할 수 있습니다. 로컬 개발 환경의 헬스 체크는 [http://127.0.0.1:18081/api/health](http://127.0.0.1:18081/api/health)입니다. API 문서는 각 주소의 `/api/docs`에서 볼 수 있습니다.
 
-Compose 서비스를 종료하려면 `docker compose down`을 실행합니다. PostgreSQL 데이터와 첨부파일은 명명된 `taskline-data` 볼륨에 남아 다음 실행에서도 유지됩니다. `docker compose down -v`는 이 볼륨을 삭제하므로 데이터도 사라집니다. 로컬 개발 서버는 각 터미널에서 Ctrl+C로 종료하며, 데이터는 로컬 PostgreSQL에 남습니다.
+Compose 서비스를 종료하려면 `docker compose down`을 실행합니다. PostgreSQL 데이터와 DB에 저장된 첨부파일은 명명된 `taskline-data` 볼륨에 남습니다. 파일시스템 저장을 설정한 문서와 외부 첨부파일은 별도의 `taskline-documents` 볼륨에 저장됩니다. `docker compose down -v`는 두 명명 볼륨과 그 데이터를 삭제합니다. 로컬 개발 서버는 각 터미널에서 Ctrl+C로 종료하며, 데이터는 로컬 PostgreSQL에 남습니다.
 
 ## 외부 PostgreSQL 배포
 
 별도로 관리하는 PostgreSQL을 사용할 때는 `compose.external.yaml`을 단독으로 사용합니다. API와 웹만 실행하며 DB는 생성하지 않습니다. DB와 스키마 객체를 생성·변경할 권한이 있는 마이그레이션 계정을 준비하고, 컨테이너에서 접근 가능한 PostgreSQL URI를 보호된 `.env` 또는 환경의 `DATABASE_URL`에 설정하세요. DB에 맞는 TLS와 인증서를 구성합니다. `sslmode=verify-full`을 사용하려면 API 컨테이너가 신뢰하는 CA가 필요합니다. 자격 증명은 커밋하지 마세요.
 
-외부 구성의 `TASKLINE_AUTO_MIGRATE` 기본값은 `false`입니다. 새 릴리스 시작 전 마이그레이션 계정으로 실행한 뒤 API에 런타임 계정 정보를 설정합니다.
+외부 구성의 `TASKLINE_AUTO_MIGRATE` 기본값은 `false`입니다. 새 릴리스 시작 전 `DATABASE_URL`을 마이그레이션 계정으로 설정하고 마이그레이션을 한 번 실행합니다. 마지막 명령 전에 `DATABASE_URL`을 런타임 계정으로 변경합니다.
 
 ```sh
 docker compose -f compose.external.yaml build api
 docker compose -f compose.external.yaml run --rm --no-deps api python migrate.py
+# 서비스를 시작하기 전에 DATABASE_URL을 런타임 계정으로 설정합니다.
 docker compose -f compose.external.yaml up --build -d
 ```
 
@@ -166,7 +169,7 @@ scripts/backup                 # taskline-YYYYMMDD-HHMMSS.dump 생성
 scripts/restore taskline-20260101-020000.dump
 ```
 
-`scripts/restore`는 확인을 받은 뒤 API를 멈추고 데이터베이스 내용을 교체하고 API를 다시 시작하며, 이때 스키마 마이그레이션이 적용됩니다. 외부 데이터베이스는 제공자의 스냅샷이나 `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`를 사용하고, 복구하는 동안 모든 API와 워커 인스턴스를 멈춘 뒤 마이그레이션 명령을 실행하세요. 복구 테스트는 별도 DB에서 주기적으로 하세요. 세션, API 토큰, 웹훅 주소도 DB에 들어 있으므로 덤프 파일은 데이터베이스와 같은 수준으로 보호해야 합니다.
+`scripts/restore`는 확인을 받은 뒤 API를 멈추고 데이터베이스 내용을 교체한 다음 API를 다시 시작합니다. 시작 시 스키마 마이그레이션은 `TASKLINE_AUTO_MIGRATE`가 켜져 있을 때만 적용됩니다. 스크립트는 문서 워커나 다른 API·워커 인스턴스를 멈추지 않으므로 복구 전에 직접 중지하고, 복구와 필요한 마이그레이션이 끝난 뒤 워커를 다시 시작하세요. 외부 데이터베이스는 제공자의 스냅샷이나 `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`를 사용하고, 복구하는 동안 모든 API와 워커 인스턴스를 멈춘 뒤 마이그레이션 명령을 실행하세요. 복구 테스트는 별도 DB에서 주기적으로 하세요. 세션, API 토큰, 웹훅 주소도 DB에 들어 있으므로 덤프 파일은 데이터베이스와 같은 수준으로 보호해야 합니다.
 
 ## 2단계 인증
 

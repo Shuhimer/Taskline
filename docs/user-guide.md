@@ -36,7 +36,7 @@ The planned start and due dates default to today. To add work under a group, sel
 
 ![Import preview showing the destination and counts by hierarchy level](images/user-guide/en/import.webp)
 
-Check the **Importing** before importing. The example adds one top-level task and two children.
+Check the destination and counts before importing. The example adds one top-level task and two children.
 
 Only `title` is required. A top-level row has `depth` 0; place each child after its parent at one level deeper. Omitted depth defaults to top level. Enter `planned_start` and `due_date` as YYYY-MM-DD, such as `2026-12-01`. If both dates are blank in a CSV, the import date is used. In an empty project, **Download sample CSV** contains three parent and child tasks with start and due dates. In an existing project it contains up to five tasks in tree order, including titles, hierarchy, descriptions, priorities, and planned dates. Importing it again creates new tasks. A file can contain up to 500 tasks.
 
@@ -90,7 +90,7 @@ Project and task descriptions support Markdown formatting; edit the source and v
 
 Change progress at the top. Check tags, task relationships, and attachments on the left, and comments and recent history on the right. On desktop, the two panes scroll independently.
 
-Signed-in team members can comment and attach files even when they are not assigned. Completed and rejected tasks are available in the same way through **All tasks**.
+Developers and project administrators can comment and attach files even when they are not assigned. Requesters can do so on tasks visible to them; viewers cannot. Completed and rejected tasks are available in the same way through **All tasks**.
 
 Kanban and All tasks search titles, descriptions, assignees, task numbers, and immediate parent names. For example, entering an assignee and a keyword finds tasks matching both words.
 
@@ -192,13 +192,14 @@ Enter a registered account's email and role at the top. Change a member's role o
 | Integrated viewer (통합 뷰어) | Read every project, including private ones, without being added as a member. Cannot create or change anything. Granted by a global administrator. |
 | Project creator (프로젝트 생성자) | Create a project on Home and become its owner. Separate membership is required for other private projects. |
 | Project owner (소유자) | Manage the project's settings, members, tags, and document audiences, and change roles. The owner level is stored as the `admin` role in the API. |
+| Project administrator (관리자) | Manage project settings and members. Ownership transfer remains restricted to the owner or a system administrator. |
 | Developer (개발자) | Create tasks, edit schedules, claim, release, complete, reject, and return work to the queue; upload documents. |
-| Viewer (뷰어) | Read all tasks, documents, and the project overview. Cannot create, edit, comment, or attach. |
+| Viewer (뷰어) | Read tasks and documents shared with their access level. Cannot create, edit, comment, or attach. |
 | Requester (요청자) | Create tasks and comment on or attach files to them, and see only the tasks they created and the subtasks under them. Cannot see members, other people's tasks, or internal documents. |
 
 A project's **Public intake** setting lets any signed-in user act as a requester without being added. An integrated viewer with a requester membership is treated as a viewer. Tasks that have no recorded creator are visible to developers and owners only.
 
-New projects default to **Approved members only**. Open intake also exposes existing work and attachments to signed-in users. Before removing a member, complete or release their in-progress work. The owner retains administrator permissions in the project.
+New projects default to **Approved members only**. With public intake, a signed-in requester sees only their own requests and their subtasks, including their attachments. Documents or wiki pages explicitly shared with everyone who has project access may also be visible. Before removing a member, complete or release their in-progress work. The owner retains administrator permissions in the project.
 
 ## Assignees, permissions, and availability
 
@@ -297,7 +298,7 @@ Drag the left edge of the AI panel to resize it. With the divider focused, use t
 
 Each project, and the Home screen, has its own conversation. Moving between projects, tabs, or reloading the page keeps the conversation, the message you were typing, the automatic-apply setting, and any answer still being prepared; the answer is saved on the server even if you close the tab. Proposed changes and the agent's questions reappear when you return, and a proposal you already applied shows as **Applied**. While another conversation is still answering, the panel header says so. Each person can have two answers in progress at once and about ten requests per minute; beyond that the assistant asks you to wait. An answer whose server stops reporting for two minutes is shown as failed. To start over, select **New conversation** in the panel header; it permanently deletes that project's (or Home's) saved conversation and your draft, and is unavailable while an answer is still being prepared. Other projects' conversations are not affected.
 
-Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. AI conversation history is saved for 30 days per account and project; Home has its own history. This retention limit applies only to AI conversations; task comments and task change history are not removed by the conversation cleanup. Closing the panel preserves your draft in the current session. After a refresh or project change, saved messages return as plain text, and old proposals cannot be applied again.
+Open **AI agent** at the upper right of Home or a project and ask, for example, “Summarize this year's deadlines by assignee” or “Create a customer interview task.” On Home it works across accessible projects; in a project it uses that project. Review the target and inputs in a proposed change, then select **Apply**. Choose files directly for uploads and issue tokens through token management. You can move between Kanban and WBS with the panel open. AI conversation history is saved for 30 days per account and project; Home has its own history. This retention limit applies only to AI conversations; task comments and task change history are not removed by the conversation cleanup. Closing the panel preserves your draft in the current browser session. Saved proposals and questions return with the conversation; applied proposals are marked **Applied**.
 
 The agent can use the current project, view, open task and available filters to interpret references to what you are looking at. For example, open a task and ask, “Add a subtask to this task called Prepare interview questions.” Review the proposed parent and task before applying it. Screen context helps interpret the request; check the response when the intended scope matters.
 
@@ -311,7 +312,7 @@ The agent looks up information using tools and asks follow-up questions when nee
 
 ## Connecting external tools and agents
 
-Issue a token under **API tokens** at the lower left to connect external tools. Copy it immediately and store it in a secret store. It is valid for 90 days; reissuing or revoking it immediately invalidates the old token. Operations using the token remain subject to the account's current permissions.
+Open the account menu at the lower left and select **API token** to issue a token to connect external tools. Copy it immediately and store it in a secret store. It is valid for 90 days; reissuing or revoking it immediately invalidates the old token. Operations using the token remain subject to the account's current permissions.
 
 ![API token dialog showing the MCP server address and copy Codex configuration button](images/user-guide/en/connect.webp)
 
