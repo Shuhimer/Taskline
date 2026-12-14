@@ -43,24 +43,44 @@ class PagePublish(PageVersion):
     visibility: Literal['everyone', 'members', 'admin']
 
 
+def authorize(main, db, project_id, user, *, write=False):
+    actor = db.execute('SELECT id,is_admin,name FROM users WHERE id=%s', (user['id'],)).fetchone()
+    if not actor:
+        raise HTTPException(404, 'Wiki is unavailable.')
+    project = main.get_project(db, project_id, actor, lock=write)
+    if not (project['documents_enabled'] or project['shared_documents_available']):
+        raise HTTPException(404, 'Wiki is unavailable.')
+    if write and project['role'] not in ('admin', 'developer'):
+        raise HTTPException(403, 'Project member access is required.')
+    if project.get('requester_scope'):
+        project['role'] = 'requester'
+    if project['role'] == 'viewer':
+        project['role'] = 'developer'  # Read-only: wiki writes above require editor roles.
+    project['_actor_name'] = actor['name']
+    return project
+
+
+def images():
+    if __package__:
+        from . import wiki_images
+    else:
+        import wiki_images
+    return wiki_images
+
+
+def insert_wiki_draft(main, db, project_id, data, user):
+    project = authorize(main, db, project_id, user, write=True)
+    row = db.execute('''INSERT INTO wiki_pages(project_id,author_id,author_name,draft_title,draft_body,draft_editor_name,draft_edited_at)
+        VALUES(%s,%s,%s,%s,%s,%s,now()) RETURNING *''',
+        (project_id, user['id'], project['_actor_name'], data.title, data.body, project['_actor_name'])).fetchone()
+    images().sync_draft_images(db, project_id, row['id'], data.body, project['role'], user['id'])
+    return project, row
+
+
 def router_for(main):
     router = APIRouter()
     User = Depends(main.current_user)
     base = '/api/projects/{project_id}/wiki'
-
-    def authorize(db, project_id, user, *, write=False):
-        actor = db.execute('SELECT id,is_admin,name FROM users WHERE id=%s', (user['id'],)).fetchone()
-        if not actor:
-            raise HTTPException(404, 'Wiki is unavailable.')
-        project = main.get_project(db, project_id, actor, lock=write)
-        if not (project['documents_enabled'] or project['shared_documents_available']):
-            raise HTTPException(404, 'Wiki is unavailable.')
-        if write and project['role'] not in ('admin', 'developer'):
-            raise HTTPException(403, 'Project member access is required.')
-        if project['role'] == 'viewer':
-            project['role'] = 'developer'  # Read-only: wiki writes above require editor roles.
-        project['_actor_name'] = actor['name']
-        return project
 
     def load(db, project_id, page_id, lock=False):
         row = db.execute('SELECT * FROM wiki_pages WHERE project_id=%s AND id=%s' + (' FOR UPDATE' if lock else ''), (project_id, page_id)).fetchone()
@@ -92,18 +112,11 @@ def router_for(main):
         return {'id': row['id'], 'author_id': row['author_id'], 'author_name': row['author_name'], 'draft': draft,
                 'published': published, 'archived_at': row['archived_at']}
 
-    def images():
-        if __package__:
-            from . import wiki_images
-        else:
-            import wiki_images
-        return wiki_images
-
     @router.get(base + '/pages')
     def list_wiki_pages(project_id: main.TaskId, user: dict = User,
                         include_archived: bool = False, before: Annotated[int | None, Query(gt=0)] = None):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             role = project['role']
             rows = db.execute('''SELECT id,author_id,author_name,archived_at,draft_title,edit_version,
                 draft_editor_name,draft_edited_at,published_revision,published_title,published_visibility,published_at,
@@ -121,7 +134,7 @@ def router_for(main):
                                   q: Annotated[str, Query(max_length=120)] = '',
                                   before: Annotated[int | None, Query(gt=0)] = None):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             rows = db.execute('''SELECT id,author_name,published_revision,published_title,published_visibility,published_at,
                 published_editor_name,published_edited_at,published_publisher_name
                 FROM wiki_pages WHERE project_id=%s AND archived_at IS NULL AND published_revision>0
@@ -138,17 +151,13 @@ def router_for(main):
     @router.post(base + '/pages', status_code=201)
     def create_wiki_page(project_id: main.TaskId, data: PageContent, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user, write=True)
-            row = db.execute('''INSERT INTO wiki_pages(project_id,author_id,author_name,draft_title,draft_body,draft_editor_name,draft_edited_at)
-                VALUES(%s,%s,%s,%s,%s,%s,now()) RETURNING *''',
-                (project_id, user['id'], project['_actor_name'], data.title, data.body, project['_actor_name'])).fetchone()
-            images().sync_draft_images(db, project_id, row['id'], data.body, project['role'], user['id'])
+            project, row = insert_wiki_draft(main, db, project_id, data, user)
             return view(project, row, user)
 
     @router.get(base + '/pages/{page_id}')
     def get_wiki_page(project_id: main.TaskId, page_id: main.TaskId, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             row = load(db, project_id, page_id)
             if not can_read_page(project['role'], row, user['id']): raise HTTPException(404, 'Wiki page not found.')
             return view(project, row, user)
@@ -156,7 +165,7 @@ def router_for(main):
     @router.get(base + '/pages/{page_id}/published')
     def read_wiki_page(project_id: main.TaskId, page_id: main.TaskId, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             row = load(db, project_id, page_id)
             if not visible_published(project, row): raise HTTPException(404, 'Wiki page not found.')
             return {'page_id': row['id'], 'revision': row['published_revision'], 'title': row['published_title'],
@@ -167,7 +176,7 @@ def router_for(main):
     @router.patch(base + '/pages/{page_id}', status_code=204)
     def edit_wiki_page(project_id: main.TaskId, page_id: main.TaskId, data: PageEdit, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user, write=True)
+            project = authorize(main, db, project_id, user, write=True)
             row = load(db, project_id, page_id, True)
             editor(project, row, user)
             if row['archived_at'] is not None: raise HTTPException(409, 'Restore the page before editing.')
@@ -179,7 +188,7 @@ def router_for(main):
     @router.post(base + '/pages/{page_id}/publish', status_code=204)
     def publish_wiki_page(project_id: main.TaskId, page_id: main.TaskId, data: PagePublish, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user, write=True)
+            project = authorize(main, db, project_id, user, write=True)
             row = load(db, project_id, page_id, True)
             editor(project, row, user)
             if row['archived_at'] is not None: raise HTTPException(409, 'Restore the page before publishing.')
@@ -195,7 +204,7 @@ def router_for(main):
                 published_publisher_name=%s,edit_version=edit_version+1,updated_at=now() WHERE id=%s""", (revision,data.visibility,project['_actor_name'],page_id))
 
     def set_archived(db, project_id, page_id, data, user, archived):
-        project = authorize(db, project_id, user, write=True)
+        project = authorize(main, db, project_id, user, write=True)
         if project['role'] != 'admin': raise HTTPException(403, 'Project administrator access is required.')
         row = load(db, project_id, page_id, True)
         if row['edit_version'] != data.expected_version: raise HTTPException(409, 'The page changed; reload before updating.')
@@ -214,7 +223,7 @@ def router_for(main):
     def list_wiki_page_revisions(project_id: main.TaskId, page_id: main.TaskId, user: dict = User,
                                  before: Annotated[int | None, Query(gt=0)] = None):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             row = load(db, project_id, page_id)
             if not visible_published(project, row): raise HTTPException(404, 'Wiki page not found.')
             rows = db.execute('''SELECT revision,title,visibility,published_at,editor_name,edited_at,publisher_name FROM wiki_page_revisions WHERE page_id=%s
@@ -227,7 +236,7 @@ def router_for(main):
     @router.get(base + '/pages/{page_id}/revisions/{revision}')
     def read_wiki_page_revision(project_id: main.TaskId, page_id: main.TaskId, revision: main.TaskId, user: dict = User):
         with main.connect() as db:
-            project = authorize(db, project_id, user)
+            project = authorize(main, db, project_id, user)
             row = load(db, project_id, page_id)
             if not visible_published(project, row): raise HTTPException(404, 'Wiki page not found.')
             version = db.execute('SELECT revision,title,body,visibility,published_at,editor_name,edited_at,publisher_name FROM wiki_page_revisions WHERE page_id=%s AND revision=%s', (page_id,revision)).fetchone()

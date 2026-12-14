@@ -1,4 +1,5 @@
 """Apply saved assistant proposals through the authenticated application routes."""
+import os
 import re
 
 import httpx
@@ -6,8 +7,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 try:
+    from .agent_executions import dispatch
     from .tool_calls import resolve_call
 except ImportError:
+    from agent_executions import dispatch
     from tool_calls import resolve_call
 
 
@@ -69,7 +72,9 @@ def router_for(main, authorized_entry):
                 raise HTTPException(404, "Proposal not found.")
             if data.index in row["applied"]:
                 return {"applied": True}
-            catalog = main.agent.catalog(request.app, user, row["project_id"], row["role"])
+            document_mode = bool(row["project_id"] and main.document_storage.enabled()
+                                 and os.getenv("TASKLINE_DOCUMENT_MODEL_ENABLED", "").lower() == "true")
+            catalog = main.agent.catalog(request.app, user, row["project_id"], row["role"], document_mode=document_mode)
             try:
                 method, path, params, body = resolve_proposal(catalog, proposal, row["project_id"])
             except (KeyError, TypeError, ValueError, OverflowError):
@@ -88,7 +93,7 @@ def router_for(main, authorized_entry):
         try:
             transport = httpx.ASGITransport(app=request.app, raise_app_exceptions=False)
             async with httpx.AsyncClient(transport=transport, base_url="http://taskline", headers=credentials) as local:
-                response = await local.request(method, path, params=params, json=body)
+                response = await dispatch(request, local, user, "agent", proposal["name"], method, path, params=params, json=body)
         except httpx.HTTPError:
             raise HTTPException(502, "The proposal outcome could not be confirmed.") from None
 

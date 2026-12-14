@@ -128,6 +128,8 @@ def router_for(main):
     def logout(request: Request):
         token = request.cookies.get(main.COOKIE)
         if token:
+            if "authorization" in request.headers:
+                raise HTTPException(401, "Please sign in with a browser session.")
             with main.connect() as db:
                 db.execute("DELETE FROM sessions WHERE token_hash = %s", (main.token_digest(token),))
         response = Response(status_code=204)
@@ -136,28 +138,35 @@ def router_for(main):
 
 
     @router.get("/api/auth/token")
-    def token_status(user: main.SessionUser):
+    def token_status(user: main.SessionUser, response: Response):
         with main.connect() as db:
             token = db.execute(
-                "SELECT expires_at FROM api_tokens WHERE user_id = %s AND expires_at > now()",
+                "SELECT expires_at, scope, allowed_tools FROM api_tokens WHERE user_id = %s AND expires_at > now()",
                 (user["id"],),
             ).fetchone()
-        return {"expires_at": token["expires_at"] if token else None}
+        response.headers["Cache-Control"] = "no-store"
+        return token or {"expires_at": None, "scope": None, "allowed_tools": None}
 
 
     @router.post("/api/auth/token", status_code=201)
-    def issue_token(_data: main.TokenRequest, user: main.SessionUser, response: Response):
+    def issue_token(data: main.TokenRequest, user: main.SessionUser, response: Response, request: Request):
+        allowed_tools = list(dict.fromkeys(data.allowed_tools)) if data.allowed_tools is not None else None
+        if allowed_tools is not None:
+            tools = main.mcp_service.external_tools(request.app, user, main.agent.catalog)
+            if any(name not in tools or (data.scope == "read" and tools[name][1] != "GET") for name in allowed_tools):
+                raise HTTPException(422, "Choose available tools that match the token scope.")
         token = "tl_" + secrets.token_urlsafe(32)
         with main.connect() as db:
             saved = db.execute(
-                """INSERT INTO api_tokens (user_id, token_hash) VALUES (%s, %s)
+                """INSERT INTO api_tokens (user_id, token_hash, scope, allowed_tools) VALUES (%s, %s, %s, %s)
                 ON CONFLICT (user_id) DO UPDATE SET
-                    token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
-                RETURNING expires_at""",
-                (user["id"], main.token_digest(token)),
+                    token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
+                    scope = EXCLUDED.scope, allowed_tools = EXCLUDED.allowed_tools
+                RETURNING expires_at, scope, allowed_tools""",
+                (user["id"], main.token_digest(token), data.scope, allowed_tools),
             ).fetchone()
         response.headers["Cache-Control"] = "no-store"
-        return {"token": token, "expires_at": saved["expires_at"]}
+        return {"token": token, **saved}
 
 
     @router.delete("/api/auth/token", status_code=204)

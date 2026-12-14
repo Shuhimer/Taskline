@@ -9,9 +9,11 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 try:
+    from .agent_executions import dispatch
     from .tool_calls import CONFIRMATION_FIELDS, CONFIRMATION_TOOLS, EXCLUDED_TOOLS, requires_confirmation, resolve_call
     from .locale_messages import language, translate
 except ImportError:
+    from agent_executions import dispatch
     from tool_calls import CONFIRMATION_FIELDS, CONFIRMATION_TOOLS, EXCLUDED_TOOLS, requires_confirmation, resolve_call
     from locale_messages import language, translate
 
@@ -75,15 +77,18 @@ def external_tools(app, user, catalog):
             "type": "boolean", "const": True, "description": confirmation,
         }}, required=required)
         tools[name] = ({**definition, "function": dict(function, parameters=schema)}, method, path)
-    return tools
+    allowed = user.get("token_tools")
+    return {name: entry for name, entry in tools.items()
+            if (allowed is None or name in allowed)
+            and (user.get("token_scope", "write") == "write" or entry[1] == "GET")}
 
 
-async def call_tool(request, entry, name, arguments):
+async def call_tool(request, user, entry, name, arguments):
     _, method, _ = entry
     path, query, body, offset = resolve_call(entry, arguments)
     query.pop("confirm", None)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline") as client:
-        response = await client.request(method, path, params=query, json=body,
+        response = await dispatch(request, client, user, "mcp", name, method, path, params=query, json=body,
                                         headers={"Authorization": request.headers["authorization"],
                                                  "Accept-Language": request.headers.get("accept-language", "en")})
     if name == "export_tasks" and response.is_success:
@@ -156,7 +161,7 @@ async def handle(request: Request, user, catalog):
     ):
         return error(rid, -32602, "Explicit user confirmation is required. Pass confirm: true after confirmation.")
     try:
-        result = await call_tool(request, tools[name], name, arguments)
+        result = await call_tool(request, user, tools[name], name, arguments)
     except ValueError as failure:
         return error(rid, -32602, str(failure))
     return reply(rid, result)

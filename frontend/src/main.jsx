@@ -22,7 +22,6 @@ import { TokenDialog } from './account'
 import { TwoStepDialog } from './two-step'
 import { SystemStatusDialog } from './system-status'
 import { BulkDialog } from './bulk'
-import { SavedViews } from './saved-views'
 import { ShortcutHelp, useShortcuts } from './shortcuts'
 import { readViewParams, writeViewParams } from './view-params'
 import { AuthScreen } from './auth'
@@ -174,9 +173,6 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
     goTo: id => id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id)),
     help: () => setHelpOpen(true),
   })
-  const applyView = view => wikiNavigation.requestLeave(() => {
-    setTab(view.tab || 'board'); setTagIds(view.tagIds || []); setTaskFilter(view.status || ''); setLeafOnly(!!view.leafOnly)
-  })
   const locationParams = new URLSearchParams(location.search)
   const viewerRole = data?.project.role === 'viewer'
   const actor = { ...user, guest, viewer: viewerRole }
@@ -279,7 +275,6 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          {['board', 'tasks', 'tree', 'wbs', 'team'].includes(tab) && <SavedViews projectId={project.id} current={{ tab, tagIds: selectedTags, status: taskFilter, leafOnly }} apply={applyView} />}
           {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
           {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
@@ -542,7 +537,7 @@ function SignedIn({ user, onExpired }) {
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />
       {twoStepOpen && <TwoStepDialog close={() => setTwoStepOpen(false)} />}
       {statusOpen && <SystemStatusDialog close={() => setStatusOpen(false)} />}
-      {tokenOpen && <TokenDialog close={() => setTokenOpen(false)} onExpired={onExpired} />}
+      {tokenOpen && <TokenDialog user={user} close={() => setTokenOpen(false)} onExpired={onExpired} />}
     </div>
   )
 }

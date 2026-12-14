@@ -13,7 +13,7 @@ const fieldLabels = {
   target_id: ['Target task ID', '대상 태스크 ID', '対象タスクID'], after: ['Place after target', '대상 뒤에 배치', '対象の後に配置'],
   tasks: ['Tasks', '태스크', 'タスク'], documents_enabled: ['Documents', '문서', '文書'], enabled: ['Enabled', '활성화', '有効'],
 }
-const dangerous = new Set(['reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
+const dangerous = new Set(['create_markdown_document', 'create_wiki_draft', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
   'creation_permission', 'viewer_permission', 'project_access', 'update_project_fields', 'project_settings', 'assign_member', 'remove_member', 'member_role',
   'delete_task', 'delete_project_tag', 'delete_project', 'set_project_features'])
 const actions = { claim: ['Claim', '가져오기', '引き受け'], release: ['Release', '반납', '担当解除'], complete: ['Complete', '완료', '完了'], reject: ['Reject', '반려', '却下'], reopen: ['Return to queue', '대기열로 복귀', '待機列に戻す'] }
@@ -67,7 +67,8 @@ export function proposalReview(action, translate) {
     const entries = [...Object.entries(action.body || {}), ...Object.entries(action.query || {})]
     for (const [key, value] of entries) {
       if (key === 'has_base' || key.startsWith('base_')) continue
-      rows.push({ label: fieldLabels[key] ? translate(...fieldLabels[key]) : key.replaceAll('_', ' '), value: format(value, key) })
+      rows.push({ label: key === 'body' && ['create_markdown_document', 'create_wiki_draft'].includes(action.name)
+        ? translate('Markdown content', '마크다운 본문', 'Markdown 本文') : fieldLabels[key] ? translate(...fieldLabels[key]) : key.replaceAll('_', ' '), value: format(value, key) })
     }
   }
   return { target: targets.join(' · ') || translate('Account or workspace', '계정 또는 워크스페이스', 'アカウントまたはワークスペース'), rows, confirm: dangerous.has(action.name) || action.method === 'DELETE' }

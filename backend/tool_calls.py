@@ -3,6 +3,7 @@ import json
 
 EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset"})
 CONFIRMATION_TOOLS = frozenset({
+    "create_markdown_document", "create_wiki_draft",
     "administrator_permission", "creation_permission", "viewer_permission", "project_access",
     "assign_member", "member_role", "remove_member", "transfer_owner", "delete_project",
 })
@@ -13,6 +14,9 @@ CONFIRMATION_FIELDS = {
 }
 
 DESCRIPTIONS = {
+    "project_report": "Get a current project status report with scoped leaf-task totals, overdue tasks, workload and due timeline. Optional due_from/due_to filter by deadline, not completion date. Limit caps detail rows only.",
+    "create_markdown_document": "Save Markdown as a new project document after approval. Use title and body. Never include restricted material in a broader audience.",
+    "create_wiki_draft": "Create an unpublished Markdown wiki draft after approval. Supply title and body. Publication is a separate manual step.",
     "projects": "List accessible projects and their IDs. Start here to choose a project.",
     "project_workspace": "Read project members, tags and the task tree. Tasks are paged in groups of 25; use offset and task_count.",
     "project_capabilities": "Check the caller's role, permitted operations and roster availability. Pass task_id for task-specific actions.",

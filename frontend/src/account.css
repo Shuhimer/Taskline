@@ -1,0 +1,18 @@
+.account-dialog { display: grid; gap: 1rem; }
+.account-dialog > .view-tabs { margin: 0; }
+.account-dialog .token-scope { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; border: 1px solid var(--border); border-radius: .55rem; padding: .7rem; }
+.account-dialog .token-scope label, .account-dialog .token-tool-toggle { display: flex; align-items: center; gap: .45rem; }
+.account-dialog .token-scope input, .account-dialog .token-tool-toggle input, .account-dialog .token-tool-list input, .execution-all-users input { width: auto; flex: none; }
+.token-tools { display: grid; gap: .6rem; }
+.token-tool-list { max-height: 15rem; overflow-y: auto; border: 1px solid var(--border); border-radius: .5rem; padding: .6rem; }
+.account-dialog .token-tool-list label { display: flex; align-items: flex-start; gap: .55rem; padding: .45rem 0; font-weight: 400; overflow-wrap: anywhere; }
+.token-tool-list small { display: block; color: var(--muted); }
+.execution-history { display: grid; gap: .8rem; }
+.execution-filters { display: flex; flex-wrap: wrap; gap: .8rem; align-items: end; }
+.execution-filters > label:first-child { display: grid; gap: .3rem; }
+.execution-filters select { padding: .5rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--c-b-ffffff); color: inherit; }
+.execution-all-users { display: flex; align-items: center; gap: .4rem; padding-bottom: .45rem; }
+.execution-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.execution-list li { overflow-wrap: anywhere; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; }
+.execution-channel { font-size: .8rem; }
+.execution-pagination { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }

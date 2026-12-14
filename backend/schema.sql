@@ -28,6 +28,21 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     expires_at timestamptz NOT NULL DEFAULT now() + interval '90 days'
 );
 
+ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'write' CHECK (scope IN ('read','write'));
+ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS allowed_tools text[] CHECK (cardinality(allowed_tools)>0);
+
+CREATE TABLE IF NOT EXISTS agent_executions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel text NOT NULL CHECK (channel IN ('agent','mcp')),
+    tool text NOT NULL,
+    project_id bigint,
+    status integer NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_executions_recent ON agent_executions(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS agent_executions_actor ON agent_executions(user_id,created_at DESC,id DESC);
+
 CREATE TABLE IF NOT EXISTS projects (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
@@ -640,7 +655,7 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- The single source of truth for a user's role in a project; NULL means no access.
-CREATE OR REPLACE FUNCTION taskline_project_role(pid bigint, uid bigint) RETURNS text
+CREATE OR REPLACE FUNCTION taskline_base_project_role(pid bigint, uid bigint) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE
         WHEN us.is_admin THEN 'admin'
@@ -741,20 +756,18 @@ CREATE INDEX IF NOT EXISTS notifications_unread ON notifications (user_id) WHERE
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dedupe_key text;
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe ON notifications (user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
+-- Archiving disables writes without widening a requester's read access.
+CREATE OR REPLACE FUNCTION taskline_project_read_role(pid bigint, uid bigint) RETURNS text
+LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN pr.archived_at IS NOT NULL AND r.role IN ('admin','developer') THEN 'viewer' ELSE r.role END
+    FROM projects pr CROSS JOIN LATERAL (SELECT taskline_base_project_role(pr.id,uid) AS role) r
+    WHERE pr.id=pid
+$$;
+
 CREATE OR REPLACE FUNCTION taskline_project_role(pid bigint, uid bigint) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN pr.archived_at IS NOT NULL AND r.role IS NOT NULL THEN 'viewer' ELSE r.role END
-    FROM projects pr CROSS JOIN LATERAL (
-        SELECT CASE
-            WHEN us.is_admin THEN 'admin'
-            WHEN pr.owner_id=uid AND (m.role IS NOT NULL OR pr.public_intake OR us.is_viewer) THEN 'admin'
-            WHEN m.role IS NOT NULL THEN CASE WHEN m.role='requester' AND us.is_viewer THEN 'viewer' ELSE m.role END
-            WHEN us.is_viewer THEN 'viewer'
-            WHEN pr.public_intake THEN 'requester'
-        END AS role
-        FROM users us LEFT JOIN project_members m ON m.project_id=pr.id AND m.user_id=uid
-        WHERE us.id=uid
-    ) r
+    FROM projects pr CROSS JOIN LATERAL (SELECT taskline_base_project_role(pr.id,uid) AS role) r
     WHERE pr.id=pid
 $$;
 

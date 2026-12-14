@@ -160,7 +160,7 @@ If you are not typing in the title, description or dates, the form follows chang
 
 ## Shared views and keyboard shortcuts
 
-The address bar follows the tab, tag filter and, in **All tasks**, the status filter, so you can send a link to exactly what you are looking at. **Saved views** keeps named combinations of these filters in your browser for each project.
+Bookmark or share the URL to return to the same tab and tag filters. In **All tasks**, the URL also includes the status and leaf-only filters.
 
 Shortcuts work when you are not typing in a field or in a dialog: `/` searches tasks, `n` creates a task, `g` then `b`, `l`, `t` or `w` jumps to the board, All tasks, tree or Gantt chart, and `?` lists them.
 
@@ -310,7 +310,11 @@ Once an administrator configures the LLM connection, use the lower-right input t
 
 The agent looks up information using tools and asks follow-up questions when needed. Select an offered choice or type an answer. Enter sends; Shift+Enter inserts a line break. Expand **Tools used** to inspect actual results. Enable **Apply changes automatically** to execute requested work changes with the current account's permissions and reflect them on screen.
 
+In a new project conversation, select **Project status report** to review visible leaf tasks, overdue work, assignments and upcoming deadlines. To save the report, ask for a Markdown document or an unpublished wiki draft. With project documents and the AI integration enabled, developers and admins can review the text and select **Apply**. Documents created by admins start as admin-only. Developer-created documents start at developer access. Publishing a wiki page is a separate step.
+
 ## Connecting external tools and agents
+
+Choose **Read only** for reporting. Select **Read and write** for changes. To narrow access further, limit the token to selected tools such as `project_report`. These restrictions also apply to REST. In **Execution history**, filter the last 30 days of dispatched tool calls by AI agent or MCP. System administrators can select **All users**. The log excludes prompts, document text and response bodies.
 
 Open the account menu at the lower left and select **API token** to issue a token to connect external tools. Copy it immediately and store it in a secret store. It is valid for 90 days; reissuing or revoking it immediately invalidates the old token. Operations using the token remain subject to the account's current permissions.
 

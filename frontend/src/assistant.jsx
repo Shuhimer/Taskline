@@ -42,6 +42,9 @@ const labels = {
   creation_permission: tr("Change project creation permissions"), add_attachment: tr("Attach file"), download_attachment: tr("Download attachment"),
   viewer_permission: tr('Change viewer access', '조회 권한 변경', '閲覧権限を変更'),
   delete_project: tr('Permanently delete project', '프로젝트 영구 삭제', 'プロジェクトを完全に削除'),
+  create_markdown_document: tr('Save Markdown document', '마크다운 문서 저장', 'Markdown 文書を保存'),
+  create_wiki_draft: tr('Create unpublished wiki draft', '미게시 위키 초안 만들기', '未公開の Wiki 下書きを作成'),
+  project_report: tr('Project status report', '프로젝트 현황 보고서', 'プロジェクト状況レポート'),
   export_tasks: tr('Download task export', '태스크 내보내기 다운로드', 'タスクのエクスポートをダウンロード'),
 }
 
@@ -195,6 +198,11 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
       {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => store.loadHistory(historyPath, { force: true })}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
       {!historyReady && !historyError && <p role="status">{tr('Loading conversation history…', '대화 기록을 불러오는 중입니다…', '会話履歴を読み込み中…')}</p>}
       {historyReady && !turns.length && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
+        {project && !screen.task_id && <button className="button secondary" onClick={() => send(tr(
+          'Write a project status report with progress, overdue work, workload and upcoming deadlines.',
+          '프로젝트 진행 상황, 지연 업무, 담당자별 업무량과 임박한 마감 일정을 보고서로 정리해 줘.',
+          '進捗、遅延、担当者別の作業量、直近の期限をまとめたプロジェクト状況レポートを作成してください。'
+        ))}>{labels.project_report}</button>}
         {(screen.task_id ? [tr("Summarize this task.", "이 태스크를 요약해 줘.", "このタスクを要約して。")] :
           screen.view === 'wbs' ? [tr("Which tasks are at risk in this period?", "이 기간에 일정 지연 위험이 있는 태스크를 알려줘.", "この期間に遅延リスクがあるタスクを教えて。")] :
           project ? [tr("Summarize work in progress by assignee."), tr("Show me upcoming deadlines.")] : [tr("Summarize the projects I can access.")]).map(prompt =>

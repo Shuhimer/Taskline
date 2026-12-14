@@ -85,6 +85,12 @@ MCP omits credential and session operations and binary attachment transfer. Use 
 
 Keep tokens in a secret store, not configuration files, source code, chat, or logs. Reissuing or revoking a token immediately invalidates the previous token.
 
+Personal tokens have `read` or `write` scope. The API defaults to `write` for legacy clients; the UI defaults to `read`. An optional `allowed_tools` list limits the token to named MCP tools; `null` permits all tools within the scope. This restriction also applies to REST requests. Use `GET /api/auth/token/tools` to inspect available tool names.
+
+`GET /api/agent/executions` returns the caller's sanitized agent and MCP execution events for the last 30 days. A system administrator can pass `all_users=true` to see events across users.
+
+`project_report` provides a project report. `create_markdown_document` creates a Markdown document and `create_wiki_draft` creates a wiki draft; neither publishes a wiki page. These creation actions require confirmation and the relevant document access flags for the built-in agent or MCP, in addition to current permissions. See [document setup](install.md#optional-project-documents).
+
 ## Move tasks between projects
 
 Call `POST /api/projects/{project_id}/tasks/transfer` with `{"destination_project_id": 2, "task_ids": [10, 11]}`. Replace IDs with actual source tasks and destination project. The response contains `moved_count`. The caller needs edit permission in both projects. Each selected task and its descendants retain their identity and history; tags follow by name. In-progress tasks assigned to someone outside the destination membership return to the queue unassigned. Related links to tasks outside the moved set are removed.

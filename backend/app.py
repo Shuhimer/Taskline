@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
@@ -144,7 +144,12 @@ class CommentInput(BaseModel):
 
 
 class TokenRequest(BaseModel):
-    pass
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["read", "write"] = "write"
+    allowed_tools: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,79}$")]] | None = Field(
+        default=None, min_length=1, max_length=128,
+    )
 
 
 _pool = None
@@ -169,6 +174,7 @@ def purge_agent_history():
     with connect() as db:
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
         db.execute("DELETE FROM agent_requests WHERE greatest(created_at,heartbeat_at) < now() - interval '1 hour'")
+        db.execute("DELETE FROM agent_executions WHERE created_at < now() - interval '30 days'")
         ops.purge(db)
 
 
@@ -273,6 +279,8 @@ def start_session(db, response, user_id):
 
 
 def session_user(request: Request):
+    if "authorization" in request.headers:
+        raise HTTPException(401, "Please sign in with a browser session.")
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Please sign in.")
@@ -296,18 +304,31 @@ def current_user(
 ):
     if "authorization" not in request.headers:
         return session_user(request)
-    return api_token_user(credentials)
+    user = api_token_user(request, credentials)
+    if user.get("token_scope", "write") == "read" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        raise HTTPException(403, "This API token is read-only.")
+    allowed_tools = user.get("token_tools")
+    if allowed_tools is not None:
+        route = getattr(request.scope.get("route"), "path", None)
+        tools = mcp_service.external_tools(request.app, user, agent.catalog)
+        if not any(name in allowed_tools and method == request.method and path == route
+                   for name, (_, method, path) in tools.items()):
+            raise HTTPException(403, "This operation is not allowed by the API token.")
+    return {key: value for key, value in user.items() if key not in ("token_scope", "token_tools")}
 
 
-def api_token_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+def api_token_user(request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
     if credentials is not None:
         with connect() as db:
             user = db.execute(
-                """SELECT u.id, u.name, u.email, u.can_create, u.is_admin, u.is_viewer FROM api_tokens t JOIN users u ON u.id = t.user_id
+                """SELECT u.id, u.name, u.email, u.can_create, u.is_admin, u.is_viewer,
+                    t.scope AS token_scope, t.allowed_tools AS token_tools FROM api_tokens t JOIN users u ON u.id = t.user_id
                 WHERE t.token_hash = %s AND t.expires_at > now()""",
                 (token_digest(credentials.credentials),),
             ).fetchone()
         if user is not None:
+            if COOKIE in request.cookies and (user.get("token_scope", "write") == "read" or user.get("token_tools") is not None):
+                raise HTTPException(403, "Send the scoped API token without a browser session cookie.")
             return user
     raise HTTPException(401, "A valid API token is required.", headers={"WWW-Authenticate": "Bearer"})
 
@@ -397,11 +418,16 @@ def get_project(db, project_id, user, *, lock=False):
     project["can_manage_lifecycle"] = role == "admin" if not project["archived"] else bool(
         user.get("is_admin") or project["owner_id"] == user["id"] or db.execute(
             "SELECT 1 FROM project_members WHERE project_id=%s AND user_id=%s AND role='admin'", (project_id, user["id"])).fetchone())
-    # Requesters are limited to their own tasks; get_task and listings read this setting.
-    db.execute("SELECT set_config('taskline.task_scope',%s,true)", ("own" if role == "requester" else "",))
+    # Archived users have the viewer write policy, but their read scope can be narrower.
+    read_role = role
+    if project["archived"]:
+        read_role = db.execute("SELECT taskline_project_read_role(%s,%s) AS role",
+                               (project_id, user["id"])).fetchone()["role"]
+        project["requester_scope"] = read_role == "requester"
+    db.execute("SELECT set_config('taskline.task_scope',%s,true)", ("own" if read_role == "requester" else "",))
     project["documents_available"] = document_storage.enabled()
     project["shared_documents_available"] = bool(project["documents_available"] and project.get("documents_enabled") and project["public_intake"])
-    project["documents_enabled"] = bool(project["documents_available"] and project.get("documents_enabled") and role != "requester")
+    project["documents_enabled"] = bool(project["documents_available"] and project.get("documents_enabled") and read_role != "requester")
     return project
 
 
@@ -780,6 +806,16 @@ else:
     import wiki_pages
     import documents
 
+if __package__:
+    from . import agent_executions, knowledge_writes, project_report
+else:
+    import agent_executions
+    import knowledge_writes
+    import project_report
+
+app.include_router(agent_executions.router_for(sys.modules[__name__]))
+app.include_router(project_report.router_for(sys.modules[__name__]))
+app.include_router(knowledge_writes.router_for(sys.modules[__name__]))
 document_search.install_document_search(app)
 app.include_router(document_sharing.router_for(sys.modules[__name__]))
 documents.install_documents(app, connect, User)

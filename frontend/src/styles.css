@@ -1107,12 +1107,6 @@ dialog:has(.recurring-panel) { width: min(calc(100% - 1.6rem), 48rem); color: va
 .channel-kinds legend { font-weight: 500; font-size: .9rem; padding: 0; }
 .check { display: flex; align-items: center; gap: .45rem; }
 
-.saved-views { position: relative; display: inline-block; margin: .3rem 0; }
-.saved-views-panel { position: absolute; z-index: 5; top: calc(100% + .3rem); left: 0; width: min(20rem, 90vw); display: grid; gap: .5rem; padding: .7rem; background: var(--c-b-ffffff); border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 8px 24px #1a233a30; color: var(--c-t-223049); }
-.saved-views-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .2rem; }
-.saved-views-panel li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-.saved-views-panel form { display: grid; gap: .4rem; }
-
 .shortcut-list { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.2rem; margin: 0; }
 .shortcut-list dt { margin: 0; }
 .shortcut-list dd { margin: 0; }

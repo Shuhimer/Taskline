@@ -8,6 +8,8 @@ Taskline is a self-hosted project and task management service for teams that wan
 
 *The Gantt chart shows how individual tasks fit into the project schedule. Each group inherits the latest due date among its children.* [Full desktop screenshot](docs/images/user-guide/en/wbs.webp)
 
+Personal tokens support read/write scope and optional tool restrictions; the UI defaults to read. See the integration guide for execution history and document tools.
+
 ## How teams use it
 
 | When you need to… | Open | What you can do |

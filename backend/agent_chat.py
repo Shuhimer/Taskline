@@ -40,10 +40,11 @@ def router_for(main):
 
     def access_snapshot(db, user, project_id):
         if project_id is not None:
-            role = main.get_project(db, project_id, user)["role"]
-            return role, {"projects": {str(project_id): read_level[role]}}
+            project = main.get_project(db, project_id, user)
+            role = project["role"]
+            return role, {"projects": {str(project_id): 1 if project.get("requester_scope") else read_level[role]}}
         # Home can combine any accessible projects in a single answer.
-        rows = db.execute("""SELECT id,taskline_project_role(id,%s) AS role FROM projects""",
+        rows = db.execute("""SELECT id,taskline_project_read_role(id,%s) AS role FROM projects""",
                           (user["id"],)).fetchall()
         admin = db.execute("SELECT is_admin FROM users WHERE id=%s", (user["id"],)).fetchone()
         return None, {"admin": bool(admin and admin["is_admin"]),

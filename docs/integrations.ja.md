@@ -143,6 +143,12 @@ MCP の `export_tasks` は最大 256 KiB の生 CSV を返します。より大�
 
 JSON 変更の提案は `POST /api/agent/history/{entry_id}/apply` に `{"index": 0}` を送り、一度だけ承認します（`history_index` があればそれを使用）。添付ファイルの転送はクライアントで行います。画面コンテキストには表示中および選択中の項目 ID を含められます。プロジェクトのロールが下がると過去の履歴が非表示になる場合があります。
 
+個人トークンのスコープは `read` または `write` です。既存クライアント向けの API の既定値は `write`、UI の既定値は `read` です。任意の `allowed_tools` リストで MCP ツール名を制限でき、`null` はスコープ内のすべてのツールを許可します。この制限は REST リクエストにも適用されます。`GET /api/auth/token/tools` で利用可能なツール名を確認できます。
+
+`GET /api/agent/executions` は直近 30 日間の本人のサニタイズ済みエージェントおよび MCP 実行イベントを返します。システム管理者は `all_users=true` で全ユーザーのイベントを参照できます。
+
+`project_report` はプロジェクトレポートを提供します。`create_markdown_document` は Markdown 文書を、`create_wiki_draft` は Wiki の下書きを作成し、Wiki ページは公開しません。作成には確認と現在の権限に加え、組み込みエージェントまたは MCP に対応する文書アクセス設定が必要です。[文書設定](install.ja.md)を参照してください。
+
 ## 社内ログインとメンバーディレクトリ
 
 SSO、ディレクトリプロバイダーの仕様、実行できる例は[社内ログインとディレクトリ連携](internal-directory.ja.md)を参照してください。

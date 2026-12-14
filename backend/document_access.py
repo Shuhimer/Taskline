@@ -14,6 +14,8 @@ def read_project(db, project_id, user):
     project = get_project(db, project_id, actor)
     if not (project["documents_enabled"] or project["shared_documents_available"]):
         raise HTTPException(404, "Project documents are unavailable.")
+    if project.get("requester_scope"):
+        project["role"] = "requester"
     return project
 
 

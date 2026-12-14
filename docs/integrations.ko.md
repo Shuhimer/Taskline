@@ -143,6 +143,12 @@ MCP `export_tasks`는 최대 256 KiB의 원시 CSV를 반환하며, 더 큰 내�
 
 JSON 변경 제안은 `POST /api/agent/history/{entry_id}/apply`에 `{"index": 0}`을 보내 한 번만 승인합니다 (`history_index`가 있으면 사용). 첨부파일 전송은 클라이언트에서 처리합니다. 화면 문맥에는 표시 및 선택된 항목 ID가 포함될 수 있으며, 프로젝트 역할이 낮아지면 이전 기록이 숨겨질 수 있습니다.
 
+개인 토큰의 범위는 `read` 또는 `write`입니다. 기존 클라이언트를 위한 API 기본값은 `write`, UI 기본값은 `read`입니다. 선택적 `allowed_tools` 목록으로 MCP 도구 이름을 제한할 수 있으며 `null`은 해당 범위의 모든 도구를 허용합니다. 이 제한은 REST 요청에도 적용됩니다. `GET /api/auth/token/tools`에서 사용 가능한 도구 이름을 확인하세요.
+
+`GET /api/agent/executions`는 최근 30일간 본인의 민감 정보가 제거된 에이전트 및 MCP 실행 이벤트를 반환합니다. 시스템 관리자는 `all_users=true`로 전체 사용자의 이벤트를 볼 수 있습니다.
+
+`project_report`는 프로젝트 보고서를 제공합니다. `create_markdown_document`는 Markdown 문서를, `create_wiki_draft`는 위키 초안을 만들며 위키 페이지를 게시하지 않습니다. 생성에는 확인과 현재 권한, 내장 에이전트 또는 MCP에 해당하는 문서 접근 설정이 필요합니다. [문서 설정](install.ko.md)을 참조하세요.
+
 ## 사내 로그인과 멤버 디렉터리
 
 SSO와 디렉터리 제공자 계약, 실행 가능한 예제는 [사내 로그인 및 디렉터리 연동](internal-directory.ko.md)을 참조하세요.
