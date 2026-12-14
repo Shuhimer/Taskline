@@ -7,6 +7,7 @@ const listeners = new Set()
 const polls = new Map()
 // Only the originating page can apply a screen action from a stored reply.
 const requests = new Map()
+const loads = new Map()
 const POLL_MS = 2000
 const POLL_LIMIT = 600
 const MISSING_REPLY_LIMIT = 5
@@ -59,15 +60,31 @@ function completeReply(path, request, row) {
   return row
 }
 
+// A cached conversation must not outlive its original read permissions.
+export function refreshHistory(path, access) {
+  const state = getState(path)
+  if (state.access !== access) {
+    requests.delete(path)
+    clearTimeout(polls.get(path))
+    polls.delete(path)
+    update(path, { access, turns: [], ready: false, busy: false, error: '', loadError: '' })
+  } else if (state.busy) return
+  return loadHistory(path, { force: true })
+}
+
 export async function loadHistory(path, { force = false } = {}) {
   const current = getState(path)
   if (current.ready && !force) return
+  const load = {}
+  loads.set(path, load)
   try {
     const rows = await api(path)
+    if (loads.get(path) !== load) return
     update(path, { turns: rows.map(rowToTurn), ready: true, loadError: '' })
     schedulePoll(path)
   } catch (failure) {
-    update(path, { loadError: failure.message })
+    if (loads.get(path) !== load) return
+    update(path, { loadError: failure.message, turns: [], ready: false })
   }
 }
 
@@ -118,6 +135,7 @@ export async function send(path, { text, projectId, screen, applyChanges, onScre
   if (!question || state.busy || !state.ready) return
   const key = newKey()
   const request = { key, onScreenAction, onChanged, failedScreenText, waiting: false, missing: 0 }
+  loads.delete(path)
   requests.set(path, request)
   update(path, { busy: true, error: '', message: '', turns: [...state.turns, { role: 'user', content: question, status: 'done' }, { role: 'assistant', content: '', status: 'pending', local: key }] })
   let answer
@@ -132,7 +150,7 @@ export async function send(path, { text, projectId, screen, applyChanges, onScre
       return
     }
     requests.delete(path)
-    update(path, current => ({ busy: false, error: failure.message, message: question, turns: current.turns.filter(turn => turn.local !== key).slice(0, -1) }))
+    update(path, current => ({ busy: false, error: failure.message, message: current.message || question, turns: current.turns.filter(turn => turn.local !== key).slice(0, -1) }))
     await loadHistory(path, { force: true })
     return
   }
@@ -154,6 +172,7 @@ export async function reset(path) {
   clearTimeout(polls.get(path))
   polls.delete(path)
   requests.delete(path)
+  loads.delete(path)
   update(path, { turns: [], error: '', loadError: '', busy: false, message: '' })
   return true
 }
@@ -164,14 +183,15 @@ export async function recordAction(path, content) {
   catch (failure) { update(path, { error: failure.message }) }
 }
 
-export async function markApplied(path, turn, index) {
+export async function markApplied(path, turn, index, stored = false) {
   update(path, current => ({ turns: current.turns.map(item => item === turn || (turn.id && item.id === turn.id) ? { ...item, applied: [...new Set([...item.applied, index])] } : item) }))
-  if (turn.id) { try { await api('/agent/history/' + turn.id + '/applied', { method: 'POST', body: { index } }) } catch { /* the action itself already succeeded */ } }
+  if (turn.id && !stored) { try { await api('/agent/history/' + turn.id + '/applied', { method: 'POST', body: { index } }) } catch { /* the action itself already succeeded */ } }
 }
 
 export function resetAgentStore() {
   polls.forEach(timer => clearTimeout(timer))
   polls.clear()
+  loads.clear()
   requests.clear()
   states.clear()
   try {

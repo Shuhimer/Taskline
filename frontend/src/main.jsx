@@ -430,6 +430,8 @@ function SignedIn({ user, onExpired }) {
 
   const project = projects?.find(({ id }) => id === active)
   const agentProject = project || deadline?.project
+  const agentAccess = agentProject ? agentProject.role : JSON.stringify([user.is_admin,
+    projects?.map(item => [item.id, item.role]).sort((a, b) => a[0] - b[0])])
   const globalView = dashboard ? 'dashboard_' + dashboardView : 'home'
   const agentContext = agentProject && workspaceScreen?.projectId === agentProject.id ? workspaceScreen : null
   const screen = agentContext?.screen ?? { view: project ? 'board' : globalView }
@@ -534,7 +536,7 @@ function SignedIn({ user, onExpired }) {
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
-      {agentOpen !== null && <React.Suspense fallback={null}><Assistant navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
+      {agentOpen !== null && <React.Suspense fallback={null}><Assistant access={agentAccess} navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></React.Suspense>}
       <WikiLeavePrompt navigation={wikiNavigation} Dialog={Dialog} />

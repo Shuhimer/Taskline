@@ -2,22 +2,12 @@ import { t, monthLabel } from './i18n.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { downloadWbsPng } from './wbs-png'
 import { orderProps } from './insights'
+import { useTaskScreenDetails } from './task-screen'
+import { dayPosition, monthPosition, taskBarBounds } from './wbs-period'
 import { ChevronDown, ChevronRight, GripVertical, ClockAlert } from 'lucide-react'
 
 const currentRange = year => [year+"-01", year+"-12"]
 const thisYear = new Date().getFullYear()
-
-// Equal-width months, with dates positioned according to the actual length of each month.
-function monthPosition(value, exclusiveEnd = false) {
-  const [year, month, day] = value.split('-').map(Number)
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  return year * 12 + month - 1 + (day - 1 + Number(exclusiveEnd)) / days[month - 1]
-}
-
-function dayPosition(value, exclusiveEnd = false) {
-  return Date.parse(value + 'T00:00:00Z') / 86400000 + Number(exclusiveEnd)
-}
 
 function rowColors(depth, hue) {
   if (hue === undefined) return {}
@@ -28,13 +18,9 @@ function rowColors(depth, hue) {
   }
 }
 
-function CalendarBar({ task, start, end, position, open }) {
-  const last = task.due_date || task.planned_start
-  const first = task.planned_start && task.planned_start <= last ? task.planned_start : last
-  if (!first) return <small className="cal-note">{t("Unscheduled")}</small>
-  const left = Math.max(start, position(first))
-  const right = Math.min(end, position(last, true))
-  if (left >= right) return <small className="cal-note">{t("Outside the selected period")}</small>
+function CalendarBar({ task, start, end, bounds, open }) {
+  if (!bounds) return <small className="cal-note">{task.planned_start || task.due_date ? t("Outside the selected period") : t("Unscheduled")}</small>
+  const { left, right } = bounds
   const label = [task.planned_start && t("Start ") + task.planned_start, task.due_date && t("Due ") + task.due_date].filter(Boolean).join(' · ')
   return <button className={'cal-bar ' + task.status} aria-label={task.title + ' · ' + label} title={label} onClick={open}
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
@@ -59,13 +45,13 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
   const auto = scale==='auto' && dates.length>0
   const periodStart = scale === 'auto' ? (dates[0] ?? null) : range[0]
   const periodEnd = scale === 'auto' ? (dates.at(-1) ?? null) : range[1]
-  useEffect(() => {
-    onScreenDetails?.({ period_mode: scale, period_start: periodStart, period_end: periodEnd, scope_task_id: scopeTaskId })
-  }, [onScreenDetails, scale, periodStart, periodEnd, scopeTaskId])
   const monthStart = monthPosition(range[0]+'-01')
   const monthEnd = monthPosition(range[1]+'-01')+1
   const start = auto ? dayPosition(dates[0]) : monthStart
   const end = auto ? dayPosition(dates.at(-1),true) : monthEnd
+  const bars = new Map(rows.map(task => [task.id, taskBarBounds(task, start, end, auto ? dayPosition : monthPosition)]))
+  useTaskScreenDetails(onScreenDetails, { period_mode: scale, period_start: periodStart, period_end: periodEnd, scope_task_id: scopeTaskId }, rows,
+    { periodTasks: rows.filter(task => bars.get(task.id)) })
   const today = new Date().toISOString().slice(0,10)
   const todayValue = (auto ? dayPosition : monthPosition)(today)
   const todayRatio = todayValue >= start && todayValue < end ? (todayValue-start)/(end-start) : null
@@ -150,7 +136,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
                 <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label={t("Overdue", "마감 지연", "期限超過")} />}{task.title}
               </button><span className="cal-percent" aria-label={t("Progress")}>{Math.round(task.progress)}%</span>
             </div>
-            <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar position={auto ? dayPosition : monthPosition} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
+            <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar bounds={bars.get(task.id)} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>
         })}
       </div>

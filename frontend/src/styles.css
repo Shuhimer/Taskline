@@ -484,6 +484,11 @@ dialog:has(.task-entry-form) .dialog-heading { position: sticky; top: -1.2rem; z
 .agent-proposal { display:grid; gap:.4rem; margin-top:.6rem; }
 .agent-proposal small,.agent-proposal pre { overflow-wrap:anywhere; white-space:pre-wrap; }
 .agent-proposal pre { max-height:12rem; overflow:auto; padding:.5rem; background:var(--c-b-f3f5f9); }
+.agent-proposal dl { display:grid; gap:.25rem; margin:0; font-size:.85rem; }
+.agent-proposal dl > div { display:grid; grid-template-columns:minmax(5rem, 32%) 1fr; gap:.5rem; overflow-wrap:anywhere; }
+.agent-proposal dd { margin:0; min-width:0; white-space:pre-wrap; }
+.agent-proposal dt { font-weight:600; }
+.agent-proposal summary { cursor:pointer; font-size:.8rem; }
 .agent-proposal button { justify-self:start; }
 
 .workspace-navigation, .calendar-controls, .scope-progress {

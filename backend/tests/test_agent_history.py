@@ -304,3 +304,30 @@ class StoredChatLimitsTest(StoredChatTest):
                 self.assertEqual(count, 3)
 
         asyncio.run(exercise())
+
+    def test_public_intake_downgrade_hides_project_and_home_answers(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from backend import agent
+
+        user = self.users[1]
+        with app.connect() as db:
+            db.execute("UPDATE projects SET public_intake=true WHERE id=%s", (self.project,))
+        scopes = [(self.project, 'project-summary'), (None, 'home-summary')]
+        for project, key in scopes:
+            self.chat(user, 'Review', key, project, result={'message': 'Private task title'})
+            self.assertEqual(len(app.get_agent_history(user, project)), 2)
+        with app.connect() as db:
+            db.execute("DELETE FROM project_members WHERE user_id=%s", (user['id'],))
+        for project, key in scopes:
+            self.assertEqual(app.get_agent_history(user, project), [])
+            with self.assertRaises(HTTPException) as denied:
+                self.chat(user, 'Review', key, project)
+            self.assertEqual(denied.exception.status_code, 409)
+            with patch.object(agent, 'run_chat', return_value={'message': 'Fresh'}) as model:
+                data = agent.Chat(project_id=project, message='Follow up')
+                asyncio.run(app.agent_chat(SimpleNamespace(headers={}), data, user))
+                self.assertEqual(model.call_args.args[1].history, [])
+        self.chat(user, 'My tasks', 'requester-summary', self.project)
+        self.assertEqual(len(app.get_agent_history(user, self.project)), 2)

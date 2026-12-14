@@ -149,6 +149,14 @@ class DueDatesTest(unittest.TestCase):
         self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, tag_id=tag, q='DOING', assignee_id=self.user['id'], parent_id=branch, due_from=date(2026, 5, 1), due_to=date(2026, 5, 1))['tasks']], [doing])
         self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, root_only=True)['tasks']], [root])
         self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, task_id=done, include_closed=True)['tasks']], [done])
+        ids = [doing, done, root, root, 999999]
+        page = app.search_tasks(self.project, self.user, task_ids=ids, include_closed=True, limit=2)
+        self.assertEqual([r['id'] for r in page['tasks']], [doing, done])
+        self.assertTrue(page['has_more'])
+        page2 = app.search_tasks(self.project, self.user, task_ids=ids, include_closed=True, limit=2, offset=2)
+        self.assertEqual([r['id'] for r in page2['tasks']], [root])
+        self.assertFalse(page2['has_more'])
+        self.assertEqual([r['id'] for r in app.search_tasks(self.project, self.user, task_ids=ids)['tasks']], [doing, root])
         with self.assertRaises(HTTPException):
             app.get_task_detail(self.project, 999999, self.user)
 
@@ -162,11 +170,16 @@ class DueDatesTest(unittest.TestCase):
             response = client.get(base, params={'q': 'FIND', 'limit': 1})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()['tasks'][0]['id'], task)
+            response = client.get(base, params={'task_ids': [task, task + 1000]})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([row['id'] for row in response.json()['tasks']], [task])
+            self.assertEqual(client.get(base, params={'task_ids': [task, 0]}).status_code, 422)
             self.assertEqual(client.get(base, params={'limit': 101}).status_code, 422)
             self.assertEqual(client.get(base + '/' + str(task)).status_code, 200)
             outsider = {'id': self.user['id'] + 99999, 'is_admin': False}
             app.app.dependency_overrides[app.current_user] = lambda: outsider
             self.assertEqual(client.get(base).status_code, 404)
+            self.assertEqual(client.get(base, params={'task_ids': [task]}).status_code, 404)
             self.assertEqual(client.get(base + '/' + str(task)).status_code, 404)
         finally:
             app.app.dependency_overrides.pop(app.current_user, None)

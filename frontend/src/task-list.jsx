@@ -2,6 +2,7 @@ import { t } from './i18n'
 import './task-list-layout.css'
 import { useState, useRef, useLayoutEffect, useEffect } from 'react'
 import { textMatcher } from './search'
+import { useTaskScreenDetails } from './task-screen'
 import { Search, ClipboardList, Plus } from 'lucide-react'
 import { Badges } from './insights'
 import { Avatar, Empty, TaskStatus, isClosed, statuses, taskCode } from './ui'
@@ -52,7 +53,6 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
       document.removeEventListener('focusin', markMoved, true)
     }
   }, [busyId])
-  useLayoutEffect(() => { onScreenDetails({ view: 'tasks', search }) }, [onScreenDetails, search])
   const [selected, setSelected] = useState([])
   useEffect(() => { setSelected([]) }, [transferRevision])
   useEffect(() => { setSelected(ids => ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))) }, [tasks])
@@ -62,6 +62,8 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
     && matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
     .sort((a, b) => b.id - a.id)
+  useTaskScreenDetails(onScreenDetails, { view: 'tasks', search: search.slice(0, 500) }, matches,
+    { selectedIds: selected.filter(id => byId.has(id)) })
 
   const visibleIds = new Set(matches.map(task => task.id))
   const hiddenSelection = selected.filter(id => !visibleIds.has(id)).length

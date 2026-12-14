@@ -9,16 +9,17 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 try:
-    from .tool_calls import resolve_call
+    from .tool_calls import CONFIRMATION_FIELDS, CONFIRMATION_TOOLS, EXCLUDED_TOOLS, requires_confirmation, resolve_call
     from .locale_messages import language, translate
 except ImportError:
-    from tool_calls import resolve_call
+    from tool_calls import CONFIRMATION_FIELDS, CONFIRMATION_TOOLS, EXCLUDED_TOOLS, requires_confirmation, resolve_call
     from locale_messages import language, translate
 
 VERSIONS = ("2025-11-25", "2025-06-18")
 JSON_MEDIA_TYPE = "application/json"
 JSON_MEDIA_RANGES = ("*/*", "application/*", JSON_MEDIA_TYPE)
 QUALITY_VALUE = re.compile(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)")
+CSV_MAX_BYTES = 256 * 1024
 
 
 def accepts_json(values: list[str]) -> bool:
@@ -53,18 +54,43 @@ def rpc_error(request_id, code, message, status=200):
 
 
 def external_tools(app, user, catalog):
-    return {name: entry for name, entry in catalog(app, user, None, None, document_mode=os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true").items()
-            if (not entry[2].startswith("/api/auth/") or entry[2] == "/api/auth/me")
-            and "/attachments" not in entry[2]}
+    tools = {name: entry for name, entry in catalog(app, user, None, None, document_mode=os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true").items()
+             if name not in EXCLUDED_TOOLS and (not entry[2].startswith("/api/auth/") or entry[2] == "/api/auth/me")
+             and "/attachments" not in entry[2]}
+    if "update_project_fields" in tools:
+        # Older clients used this name for the full replacement endpoint.
+        definition, method, path = tools["update_project_fields"]
+        tools["project_settings"] = ({"type": "function", "function": dict(definition["function"], name="project_settings")}, method, path)
+    for name in tools.keys() & (CONFIRMATION_TOOLS | CONFIRMATION_FIELDS.keys()):
+        definition, method, path = tools[name]
+        function = definition["function"]
+        schema = function["parameters"]
+        confirmation = "Set to true only after the user confirms this action."
+        required = schema["required"]
+        if name in CONFIRMATION_TOOLS:
+            required = [*required, "confirm"]
+        else:
+            confirmation = f"Required when changing {CONFIRMATION_FIELDS[name]}. " + confirmation
+        schema = dict(schema, properties={**schema["properties"], "confirm": {
+            "type": "boolean", "const": True, "description": confirmation,
+        }}, required=required)
+        tools[name] = ({**definition, "function": dict(function, parameters=schema)}, method, path)
+    return tools
 
 
 async def call_tool(request, entry, name, arguments):
     _, method, _ = entry
     path, query, body, offset = resolve_call(entry, arguments)
+    query.pop("confirm", None)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline") as client:
         response = await client.request(method, path, params=query, json=body,
                                         headers={"Authorization": request.headers["authorization"],
                                                  "Accept-Language": request.headers.get("accept-language", "en")})
+    if name == "export_tasks" and response.is_success:
+        if len(response.content) <= CSV_MAX_BYTES:
+            return {"content": [{"type": "text", "text": response.text}], "isError": False}
+        output = {"status": 413, "detail": "CSV exceeds the MCP response limit. Download it from the authenticated REST endpoint.", "path": path}
+        return {"content": [{"type": "text", "text": json.dumps(output)}], "isError": True}
     output = response.json() if response.content else {"ok": True}
     if response.is_error:
         output = {"status": response.status_code, "detail": output}
@@ -116,11 +142,6 @@ async def handle(request: Request, user, catalog):
     if method not in ("tools/list", "tools/call"):
         return error(rid, -32601, "Method not found.")
     tools = external_tools(request.app, user, catalog)
-    if "update_project_fields" in tools:
-        # Older clients used this name for the full replacement endpoint.
-        definition, alias_method, path = tools["update_project_fields"]
-        alias = dict(definition["function"], name="project_settings")
-        tools["project_settings"] = ({"type": "function", "function": alias}, alias_method, path)
     if method == "tools/list":
         return reply(rid, {"tools": [
             {"name": name, "description": translate(entry[0]["function"]["description"], lang),
@@ -129,8 +150,13 @@ async def handle(request: Request, user, catalog):
     name = params.get("name")
     if not isinstance(name, str) or name not in tools:
         return error(rid, -32602, "Unknown tool.")
+    arguments = params.get("arguments", {})
+    if isinstance(arguments, dict) and (
+        ("confirm" in arguments or requires_confirmation(name, arguments.get("body"))) and arguments.get("confirm") is not True
+    ):
+        return error(rid, -32602, "Explicit user confirmation is required. Pass confirm: true after confirmation.")
     try:
-        result = await call_tool(request, tools[name], name, params.get("arguments", {}))
+        result = await call_tool(request, tools[name], name, arguments)
     except ValueError as failure:
         return error(rid, -32602, str(failure))
     return reply(rid, result)

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 from backend.app import app, token_digest
+from backend.mcp_service import CSV_MAX_BYTES
 
 
 USER = {"id": 7, "name": "Test", "email": "test@example.com", "can_create": True, "is_admin": True}
@@ -145,6 +146,50 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertTrue("error" in payload or payload.get("result", {}).get("isError"), payload)
+
+    async def test_csv_export_returns_utf8_text_and_rejects_oversized_output(self):
+        with patch("backend.app.get_project", return_value={"role": "admin"}) as project:
+            self.db.execute.return_value.fetchall.return_value = [{
+                "id": 8, "parent_id": None, "title": "会議", "description": "",
+                "priority": "normal", "status": "done", "planned_start": None, "due_date": None,
+                "assignee": None, "manual_progress": 100,
+            }]
+            response = await self.rpc("tools/call", {"name": "export_tasks", "arguments": {"project_id": 3}})
+            result = response.json()["result"]
+            self.assertFalse(result["isError"])
+            self.assertTrue(result["content"][0]["text"].startswith("\ufefftitle,depth,"))
+            self.assertIn("会議,0,,normal,,,done,,100", result["content"][0]["text"])
+            project.assert_called_once_with(self.db, 3, USER)
+            self.db.execute.return_value.fetchall.return_value[0]["description"] = "会" * (CSV_MAX_BYTES // 3)
+            response = await self.rpc("tools/call", {"name": "export_tasks", "arguments": {"project_id": 3}})
+            result = response.json()["result"]
+            self.assertTrue(result["isError"])
+            self.assertEqual(json.loads(result["content"][0]["text"])["path"], "/api/projects/3/export/tasks.csv")
+
+    async def test_sensitive_tools_require_explicit_confirmation(self):
+        response = await self.rpc("tools/list")
+        tools = {item["name"]: item["inputSchema"] for item in response.json()["result"]["tools"]}
+        self.assertFalse({"issue_reset", "totp_reset"} & tools.keys())
+        self.assertIn("export_tasks", tools)
+        for name, arguments in (
+            ("administrator_permission", {"body": {"email": "test@example.com", "allowed": False}}),
+            ("delete_project", {"project_id": 3, "confirm_name": "Test"}),
+            ("transfer_owner", {"project_id": 3, "body": {"user_id": 9}}),
+            ("project_settings", {"project_id": 3, "body": {"public_intake": False}}),
+            ("set_project_features", {"project_id": 3, "body": {"documents_enabled": True}}),
+        ):
+            with self.subTest(name=name):
+                self.assertIs(tools[name]["properties"]["confirm"]["const"], True)
+                params = {"name": name, "arguments": arguments}
+                for invalid in ({}, {"confirm": False}, {"confirm": 1}, {"confirm": "true"}):
+                    arguments.update(invalid)
+                    response = await self.rpc("tools/call", params)
+                    self.assertEqual(response.json()["error"]["code"], -32602)
+        with patch("backend.mcp_service.call_tool", return_value={"isError": False}) as dispatch:
+            params = {"name": "delete_project", "arguments": {"project_id": 3, "confirm_name": "Test", "confirm": True}}
+            response = await self.rpc("tools/call", params)
+            self.assertFalse(response.json()["result"]["isError"])
+            dispatch.assert_awaited_once()
 
 
 if __name__ == "__main__":

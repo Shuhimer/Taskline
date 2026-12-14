@@ -655,6 +655,14 @@ LANGUAGE sql STABLE AS $$
     WHERE pr.id=pid
 $$;
 
+-- Reserve each approved change before dispatch, even when its response is lost.
+CREATE TABLE IF NOT EXISTS agent_approvals (
+    entry_id bigint NOT NULL REFERENCES agent_history(id) ON DELETE CASCADE,
+    proposal_index integer NOT NULL CHECK (proposal_index >= 0),
+    status text NOT NULL CHECK (status IN ('pending', 'done')),
+    PRIMARY KEY (entry_id, proposal_index)
+);
+
 -- Server-owned assistant turns: idempotent request keys, processing status, and restorable proposals.
 ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS request_key text;
 ALTER TABLE agent_history ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'done';

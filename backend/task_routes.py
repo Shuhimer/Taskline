@@ -101,7 +101,8 @@ def router_for(main):
                      due_from: date | None = None, due_to: date | None = None,
                      include_closed: bool = False,
                      offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
-                     limit: Annotated[int, Query(ge=1, le=100)] = 25):
+                     limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                     task_ids: Annotated[list[main.TaskId] | None, Query(min_length=1, max_length=500)] = None):
         filters = ["t.project_id=%s", main.scope_sql()[5:]]
         params = [project_id]
         for condition, value in (
@@ -114,6 +115,9 @@ def router_for(main):
                 params.append(value)
         if root_only:
             filters.append("t.parent_id IS NULL")
+        if task_ids is not None:
+            filters.append("t.id = ANY(%s)")
+            params.append(task_ids)
         if tag_id is not None:
             filters.append("EXISTS (SELECT 1 FROM task_tags tt WHERE tt.task_id=t.id AND tt.tag_id=%s)")
             params.append(tag_id)

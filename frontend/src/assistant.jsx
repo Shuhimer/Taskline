@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm'
 import { api } from './api'
 import { AgentResizer } from './agent-resizer'
 import { t as tr } from './i18n'
+import { proposalExecution, proposalReview } from './proposal-review'
 import * as store from './agent-store'
 
 const labels = {
@@ -39,41 +40,58 @@ const labels = {
   unlink_tasks: tr("Unlink"), assign_member: tr("Add member"), remove_member: tr("Remove member","멤버 해제","メンバーを解除"), project_access: tr("Change visibility"),
   issue_token: tr("Create API token"), revoke_token: tr("Revoke API token"), logout: tr("Log out"),
   creation_permission: tr("Change project creation permissions"), add_attachment: tr("Attach file"), download_attachment: tr("Download attachment"),
+  viewer_permission: tr('Change viewer access', '조회 권한 변경', '閲覧権限を変更'),
+  delete_project: tr('Permanently delete project', '프로젝트 영구 삭제', 'プロジェクトを完全に削除'),
+  export_tasks: tr('Download task export', '태스크 내보내기 다운로드', 'タスクのエクスポートをダウンロード'),
 }
 
-function Proposal({ action, changed, record, openToken, logout, applied, onApplied }) {
+function Proposal({ action, changed, record, openToken, logout, applied, onApplied, historyId, historyIndex }) {
   const [state, setState] = useState(applied ? 'done' : '')
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
-  const upload = ['add_attachment', 'replace_attachment'].includes(action.name)
+  const inFlight = useRef(false)
+  const execution = proposalExecution(action, historyId, historyIndex)
+  const upload = execution.kind === 'upload'
+  const download = execution.kind === 'download'
+  const storedMutation = execution.kind === 'stored'
+  const review = proposalReview(action, tr)
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(action.query || {})) {
     for (const item of Array.isArray(value) ? value : [value]) if (item != null) query.append(key, String(item))
   }
   const target = action.path + (query.size ? '?' + query.toString() : '')
-  const rosterMember = action.name === 'reset_roster_month' ? action.path.match(/\/roster\/members\/(\d+)\/month$/)?.[1] : null
   async function apply() {
+    if (inFlight.current || applied || state === 'done') return
+    if (execution.kind === 'unavailable') return
+    if (review.confirm && !window.confirm((labels[action.name] || action.name) + '\n' + review.target + '\n\n' + tr('Apply this change? Check the target and details before continuing.', '이 변경을 적용할까요? 계속하기 전에 대상과 내용을 확인하세요.', 'この変更を適用しますか？続行する前に対象と内容を確認してください。'))) return
     if (['issue_token', 'revoke_token'].includes(action.name)) { openToken(); return }
     if (action.name === 'logout') { logout(); return }
+    inFlight.current = true
     setState('busy')
     setError('')
     try {
-      let body = action.body ?? undefined
-      if (upload) { body = new FormData(); body.append('file', file) }
-      const result = await api(target.slice(4), { method: action.method, body })
+      let result
+      if (storedMutation) result = await api(execution.path, { method: 'POST', body: execution.body })
+      else {
+        let body = action.body ?? undefined
+        if (upload) { body = new FormData(); body.append('file', file) }
+        result = await api(target.slice(4), { method: action.method, body })
+      }
       setState('done')
-      onApplied()
+      onApplied(storedMutation)
       record((labels[action.name] || action.name) + tr(" applied ") + (result?.id ? '#' + result.id : ''))
       changed()
-    } catch (failure) { setError(failure.message); setState('') }
+    } catch (failure) { setError((failure.status === 409 ? tr('The reviewed change could not be applied. Refresh the information and ask again. ', '검토한 변경을 적용하지 못했습니다. 정보를 새로 확인하고 다시 요청하세요. ', '確認済みの変更を適用できませんでした。情報を更新して再度依頼してください。') : '') + failure.message); setState('') }
+    finally { inFlight.current = false }
   }
   return <div className="agent-proposal"><strong>{labels[action.name] || action.name}</strong>
-    <small>{action.method} {target}</small>
-    {rosterMember && <p>{tr('Member ID', '멤버 ID', 'メンバーID')}: {rosterMember} · {tr('Month', '월', '月')}: {action.query?.month}</p>}
-    {action.body && <pre>{JSON.stringify(action.body, null, 2)}</pre>}
+    <p>{tr('Target', '대상', '対象')}: {review.target}</p>
+    {!!review.rows.length && <dl>{review.rows.map((row, index) => <div key={index}><dt>{row.label}</dt><dd>{Object.hasOwn(row, 'before') ? <>{row.before} → {row.after}</> : row.value}</dd></div>)}</dl>}
+    <details><summary>{tr('Request details', '요청 세부 정보', 'リクエストの詳細')}</summary><small>{action.method} {target}</small>{action.body && <pre>{JSON.stringify(action.body, null, 2)}</pre>}</details>
     {upload && <input aria-label={tr("File to attach")} type="file" onChange={e => setFile(e.target.files[0])} />}
-    {action.name === 'download_attachment' ? <a href={target} download>{tr("Download")}</a> :
-      <button className="button secondary" disabled={!!state || (upload && !file)} onClick={apply}>{state === 'done' ? tr("Applied") : state === 'busy' ? tr("Applying") : tr("Apply")}</button>}
+    {execution.kind === 'unavailable' && !applied && <p className="muted">{tr('This proposal cannot be safely applied. Ask the assistant again.', '이 제안은 안전하게 적용할 수 없습니다. 에이전트에게 다시 요청하세요.', 'この提案は安全に適用できません。エージェントに再度依頼してください。')}</p>}
+    {download ? <a href={target} download>{tr("Download")}</a> :
+      <button className="button secondary" disabled={!!state || applied || (upload && !file) || execution.kind === 'unavailable'} onClick={apply}>{state === 'done' || applied ? tr("Applied") : state === 'busy' ? tr("Applying") : tr("Apply")}</button>}
     {error && <p role="alert" className="error">{error}</p>}
   </div>
 }
@@ -127,7 +145,7 @@ function receiptText(receipts) {
   return (receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
 }
 
-export function Assistant({ navigate, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
+export function Assistant({ navigate, access, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
   const [citation, setCitation] = useState(null)
   const [config, setConfig] = useState(null)
   const historyPath = '/agent/history' + (project?.id ? '?project_id=' + project.id : '')
@@ -146,7 +164,10 @@ export function Assistant({ navigate, project, applyScreenAction, screen, viewLa
   }, [turns, visible])
   useEffect(() => { if (visible) inputRef.current?.focus({ preventScroll: true }) }, [visible])
   useEffect(() => { api('/agent/status').then(setConfig).catch(f => store.update(historyPath, { error: f.message })) }, [])
-  useEffect(() => { store.loadHistory(historyPath); store.schedulePoll(historyPath) }, [historyPath])
+  useLayoutEffect(() => {
+    setCitation(null)
+    if (visible) store.refreshHistory(historyPath, access)
+  }, [historyPath, access, visible])
 
   function openCitation(event, source) {
     if (!plainClick(event)) return
@@ -194,7 +215,7 @@ export function Assistant({ navigate, project, applyScreenAction, screen, viewLa
         {turn.status === 'pending' && <p role="status" className="muted">{tr("Processing your request…")}</p>}
         {turn.status === 'failed' && <p role="alert" className="error">{turn.failure || tr('The assistant could not answer this request. Ask again.', '요청에 답하지 못했습니다. 다시 질문해 주세요.', 'このリクエストには回答できませんでした。もう一度お試しください。')}</p>}
         {turn.proposals?.map((action, j) => <Proposal key={(turn.id || i) + ':' + j} action={action} changed={changed} openToken={openToken} logout={logout}
-          record={recordAction} applied={turn.applied?.includes(action.history_index ?? j)} onApplied={() => store.markApplied(historyPath, turn, action.history_index ?? j)} />)}
+          record={recordAction} historyId={turn.id} historyIndex={action.history_index ?? j} applied={turn.applied?.includes(action.history_index ?? j)} onApplied={serverApplied => store.markApplied(historyPath, turn, action.history_index ?? j, serverApplied)} />)}
         {turn.question && i === turns.length - 1 && <div className="agent-options">
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}

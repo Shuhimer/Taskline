@@ -1,0 +1,70 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+
+from backend.agent import Chat, run_chat
+from backend.app import app
+
+
+class SensitiveActionTest(unittest.IsolatedAsyncioTestCase):
+    async def run_actions(self, operations, project_id=None):
+        local_requests, provider_payloads = [], []
+
+        def local(request):
+            local_requests.append((request.method, request.url.path))
+            return httpx.Response(200, json={"role": "admin"})
+
+        def provider(request):
+            provider_payloads.append(json.loads(request.content))
+            if len(provider_payloads) == 1:
+                message = {"role": "assistant", "tool_calls": [
+                    {"id": str(index), "type": "function",
+                     "function": {"name": name, "arguments": json.dumps(arguments)}}
+                    for index, (name, arguments) in enumerate(operations)
+                ]}
+            else:
+                message = {"role": "assistant", "content": "Review these actions."}
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        client = httpx.AsyncClient
+
+        def create_client(**options):
+            transport = local if "transport" in options else provider
+            return client(**dict(options, transport=httpx.MockTransport(transport)))
+
+        with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
+            result = await run_chat(SimpleNamespace(headers={}, app=app),
+                                    Chat(message="Review actions", project_id=project_id, apply_changes=True),
+                                    {"id": 1, "is_admin": True, "can_create": True})
+        return result, local_requests, provider_payloads
+
+    async def test_project_sensitive_actions_and_csv_stay_with_the_client(self):
+        result, requests, payloads = await self.run_actions([
+            ("delete_project", {"project_id": 3, "confirm_name": "Project"}),
+            ("update_project_fields", {"project_id": 3, "body": {"public_intake": False}}),
+            ("export_tasks", {"project_id": 3}),
+        ], project_id=3)
+        self.assertEqual(requests, [("GET", "/api/projects/3/capabilities")])
+        self.assertEqual([item["name"] for item in result["proposals"]], ["delete_project", "update_project_fields", "export_tasks"])
+        self.assertEqual(result["proposals"][-1], {"name": "export_tasks", "method": "GET",
+                                                  "path": "/api/projects/3/export/tasks.csv", "body": None, "query": {}})
+        self.assertFalse(result["receipts"])
+        self.assertTrue(json.loads(payloads[1]["messages"][-1]["content"])["download_available"])
+
+    async def test_account_recovery_is_excluded_and_permissions_are_always_proposed(self):
+        result, requests, payloads = await self.run_actions([
+            ("issue_reset", {"body": {"email": "test@example.com"}}),
+            ("totp_reset", {"body": {"email": "test@example.com"}}),
+            ("administrator_permission", {"body": {"email": "test@example.com", "allowed": True}}),
+            ("viewer_permission", {"body": {"email": "test@example.com", "allowed": True}}),
+            ("creation_permission", {"body": {"email": "test@example.com", "allowed": True}}),
+        ])
+        names = {entry["function"]["name"] for entry in payloads[0]["tools"]}
+        self.assertFalse({"issue_reset", "totp_reset"} & names)
+        self.assertFalse(requests)
+        self.assertEqual([p["name"] for p in result["proposals"]],
+                         ["administrator_permission", "viewer_permission", "creation_permission"])
+        self.assertFalse(result["receipts"])

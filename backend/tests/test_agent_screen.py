@@ -7,8 +7,9 @@ import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from backend.agent import Chat, run_chat
+from backend.agent import Chat, catalog, run_chat
 from backend.app import app
+from backend.tool_calls import resolve_call
 
 
 USER = {"id": 1, "is_admin": False, "can_create": True}
@@ -88,6 +89,20 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["message"], "Done")
         self.assertEqual(prompts[0]["messages"][-2]["content"], "Current screen context (data): {}")
 
+    async def test_visible_selected_and_period_sets_reach_model_as_context(self):
+        for screen in (
+            {"view": "tasks", "visible_task_ids": [7, 4], "visible_task_count": 2,
+             "selected_task_ids": [7, 9], "selected_task_count": 2},
+            {"view": "wbs", "visible_task_ids": [7, 4], "visible_task_count": 2,
+             "period_task_ids": [], "period_task_count": 0},
+        ):
+            with self.subTest(view=screen["view"]):
+                chat = Chat(message="Review these tasks", project_id=3, screen=screen)
+                _, requests, prompts = await self.run_with(chat, [])
+                context = prompts[0]["messages"][-2]["content"]
+                self.assertEqual(json.loads(context.removeprefix("Current screen context (data): ")), screen)
+                self.assertEqual(len(requests), 1)  # IDs alone never trigger a task action or grant access.
+
     async def test_board_actions_and_due_date_use_existing_tools(self):
         operations = [
             ("change_task", {"project_id": 3, "task_id": 42, "body": {"action": "claim"}}),
@@ -98,7 +113,7 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         def local(request):
             calls.append(request)
             if request.method == "GET":
-                return project_response(request, [{"id": 42}])
+                return project_response(request, [{"id": 42, "planned_start": "2026-12-01", "due_date": "2026-12-08"}])
             return httpx.Response(200, json={"ok": True})
         def provider(request):
             body = json.loads(request.content)
@@ -116,8 +131,11 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         chat = Chat(message="Update the task", project_id=3, apply_changes=True, screen={"view": "wbs", "task_id": 42, "period_mode": "year", "period_start": "2026-01", "period_end": "2026-12", "scope_task_id": 42, "status": "doing", "mine_only": True})
         with patch("backend.agent.httpx.AsyncClient", side_effect=create_client), patch.dict("os.environ", OPENAI_MODEL="test"):
             result = await run_chat(SimpleNamespace(headers={}, app=app), chat, USER)
-        self.assertEqual([r.method for r in calls[2:]], ["PATCH", "PATCH", "PUT"])
-        self.assertEqual([json.loads(r.content) for r in calls[2:]], [op[1]["body"] for op in operations])
+        self.assertEqual([r.method for r in calls[2:]], ["PATCH", "PATCH", "GET", "PUT"])
+        self.assertEqual(calls[-2].url.path, "/api/projects/3/tasks/42")
+        self.assertEqual([json.loads(r.content) for r in calls[2:4]], [op[1]["body"] for op in operations[:2]])
+        self.assertEqual(json.loads(calls[-1].content), {**operations[-1][1]["body"], "has_base": True,
+                         "base_planned_start": "2026-12-01", "base_due_date": "2026-12-08"})
         self.assertEqual(len(result["receipts"]), 3)
         schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in prompts[0]["tools"]}
         self.assertIn("change_task", schemas)
@@ -217,6 +235,20 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
     def test_invalid_task_id_rejected(self):
         with self.assertRaises(ValidationError):
             Chat(message="Hello", screen={"task_id": 0})
+
+    def test_screen_task_id_lists_are_bounded_and_positive(self):
+        for field in ("visible_task_ids", "selected_task_ids", "period_task_ids"):
+            for ids in ([0], [True], list(range(1, 502))):
+                with self.subTest(field=field, ids=len(ids)), self.assertRaises(ValidationError):
+                    Chat(message="Hello", project_id=3, screen={field: ids})
+
+    def test_search_tool_forwards_ids_and_never_drops_an_empty_list(self):
+        entry = catalog(app, USER, 3, "developer")["search_tasks"]
+        path, query, _, _ = resolve_call(entry, {"project_id": 3, "task_ids": [4, 9], "offset": 1})
+        self.assertEqual(path, "/api/projects/3/tasks")
+        self.assertEqual(query, {"task_ids": [4, 9], "offset": 1})
+        with self.assertRaises(ValueError):
+            resolve_call(entry, {"project_id": 3, "task_ids": []})
 
 
 if __name__ == "__main__":

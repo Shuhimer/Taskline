@@ -1,13 +1,25 @@
 """Shared tool contracts for the built-in assistant and external MCP clients."""
 import json
 
+EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset"})
+CONFIRMATION_TOOLS = frozenset({
+    "administrator_permission", "creation_permission", "viewer_permission", "project_access",
+    "assign_member", "member_role", "remove_member", "transfer_owner", "delete_project",
+})
+CONFIRMATION_FIELDS = {
+    "project_settings": "public_intake",
+    "update_project_fields": "public_intake",
+    "set_project_features": "documents_enabled",
+}
+
 DESCRIPTIONS = {
     "projects": "List accessible projects and their IDs. Start here to choose a project.",
     "project_workspace": "Read project members, tags and the task tree. Tasks are paged in groups of 25; use offset and task_count.",
     "project_capabilities": "Check the caller's role, permitted operations and roster availability. Pass task_id for task-specific actions.",
     "transfer_destinations": "List destination project IDs and names eligible for moving tasks from this project.",
     "update_project_fields": "Project administrators: change only supplied project fields. Omitted name, description and public_intake stay unchanged.",
-    "search_tasks": "Find tasks by title, ID, state, assignee, parent, tag or due dates. For closed work set include_closed or an explicit closed status. Use offset and limit for paging.",
+    "search_tasks": "Find tasks by title, ID, state, assignee, parent, tag or due dates. To look up known task IDs together, pass them in task_ids. For closed work set include_closed or an explicit closed status. Use offset and limit for paging.",
+    "export_tasks": "Export the tasks you can see in one project as a CSV file, including closed tasks.",
     "get_task_detail": "Read one task by project and ID, including closed work and derived parent progress.",
     "create_task": "Create a task in the project. Provide body.title; optionally set parent_id, dates, priority and tag_ids in body.",
     "change_task": "Change a task state: claim, release, complete, reject or reopen.",
@@ -30,6 +42,12 @@ DESCRIPTIONS = {
 }
 
 
+def requires_confirmation(name, body):
+    return name in CONFIRMATION_TOOLS or (
+        name in CONFIRMATION_FIELDS and isinstance(body, dict) and body.get(CONFIRMATION_FIELDS[name]) is not None
+    )
+
+
 def resolve_call(entry, arguments):
     definition, _, path = entry
     schema = definition["function"]["parameters"]
@@ -45,6 +63,8 @@ def resolve_call(entry, arguments):
                 raise ValueError("Path IDs must be positive integers.")
             path = path.replace(part, str(value))
     body = query.pop("body", None)
+    if definition["function"]["name"] == "search_tasks" and query.get("task_ids") == []:
+        raise ValueError("Provide at least one task ID.")
     offset = 0
     if definition["function"]["name"] == "project_workspace":
         offset = query.pop("offset", 0)

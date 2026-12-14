@@ -4,6 +4,7 @@ import { t } from './i18n'
 import { Badges, orderProps } from './insights'
 import { useState, useLayoutEffect, useRef, useEffect } from 'react'
 import { textMatcher } from './search'
+import { useTaskScreenDetails } from './task-screen'
 import { visibleGroupHues, randomGroupHues } from './wbs-colors'
 import { Avatar, Empty, Progress, TaskStatus, priorityLabels, statuses, taskCode } from './ui'
 import { Description, WbsCalendar } from './lazy'
@@ -69,13 +70,13 @@ export function TaskCard({ task, parent, user, onAction, busy, openTask, canDrag
 export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, openTask, newTask, openTasks }) {
   const [search, setSearch] = useState('')
   const [mine, setMine] = useState(false)
-  useLayoutEffect(() => { onScreenDetails({ view: 'board', search, mine_only: mine }) }, [onScreenDetails, search, mine])
   const [dragging, setDragging] = useState(null)
   const [hoverTarget, setHoverTarget] = useState(null)
   const draggedId = useRef(null)
   const matchesText = textMatcher(search)
-  const leaves = tasks.filter((task) => task.is_leaf && (!mine || task.assignee_id === user.id) &&
+  const leaves = tasks.filter((task) => task.is_leaf && (task.status === 'todo' || task.status === 'doing') && (!mine || task.assignee_id === user.id) &&
     matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
+  useTaskScreenDetails(onScreenDetails, { view: 'board', search: search.slice(0, 500), mine_only: mine }, leaves)
 
   function startDrag(id) {
     draggedId.current = id

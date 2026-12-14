@@ -12,6 +12,11 @@ import logging
 import time
 from fastapi import APIRouter
 
+try:
+    from . import agent_approval
+except ImportError:
+    import agent_approval
+
 EXPORTS = ['AGENT_HEARTBEAT_SECONDS', 'AGENT_MAX_CONCURRENT', 'AGENT_MAX_PER_MINUTE', 'AGENT_PENDING_SECONDS', 'AgentApplied', 'AgentHistoryEntry', 'add_agent_history', 'agent_chat', 'agent_history_payload', 'agent_plain_text', 'agent_stored_result', 'get_agent_history', 'mark_agent_applied', 'reset_agent_history', 'run_stored_chat']
 
 
@@ -29,6 +34,35 @@ def router_for(main):
     AGENT_MAX_CONCURRENT = 2
     AGENT_MAX_PER_MINUTE = 10
 
+
+    # Viewers and developers can read the same tasks. Write access is checked separately.
+    read_level = {"requester": 1, "viewer": 2, "developer": 2, "admin": 3}
+
+    def access_snapshot(db, user, project_id):
+        if project_id is not None:
+            role = main.get_project(db, project_id, user)["role"]
+            return role, {"projects": {str(project_id): read_level[role]}}
+        # Home can combine any accessible projects in a single answer.
+        rows = db.execute("""SELECT id,taskline_project_role(id,%s) AS role FROM projects""",
+                          (user["id"],)).fetchall()
+        admin = db.execute("SELECT is_admin FROM users WHERE id=%s", (user["id"],)).fetchone()
+        return None, {"admin": bool(admin and admin["is_admin"]),
+                      "projects": {str(r["id"]): read_level[r["role"]] for r in rows if r["role"]}}
+
+    def can_replay(row, current):
+        payload = row.get("payload") or {}
+        if any(item.get("name") in ("issue_reset", "totp_reset")
+               for field in ("tools", "proposals", "receipts") for item in payload.get(field) or []):
+            return False
+        saved = payload.get("access")
+        if saved is None:
+            # Pre-upgrade entries cannot establish a safe Home or requester scope.
+            if "admin" in current:
+                return not row.get("content") and not payload
+            return min(current["projects"].values()) >= read_level["viewer"]
+        if saved.get("admin") and not current.get("admin"):
+            return False
+        return all(current["projects"].get(pid, 0) >= level for pid, level in saved["projects"].items())
 
     def source_ids(sources):
         # Older stored results include display metadata. Always resolve it afresh.
@@ -55,9 +89,7 @@ def router_for(main):
     @router.get("/api/agent/history")
     def get_agent_history(user: main.User, project_id: main.TaskId | None = None):
         with main.connect() as db:
-            role = None
-            if project_id is not None:
-                role = main.get_project(db, project_id, user)["role"]
+            role, access = access_snapshot(db, user, project_id)
             rows = db.execute("""SELECT id,role,content,created_at,sources,status,payload,applied,request_key,
                   (status='pending' AND coalesce(heartbeat_at,created_at) < now() - make_interval(secs => %s)) AS timed_out
                 FROM agent_history
@@ -66,6 +98,8 @@ def router_for(main):
                 ORDER BY created_at,id""", (AGENT_PENDING_SECONDS, user["id"], project_id)).fetchall()
             visible = []
             for row in rows:
+                if not can_replay(row, access):
+                    continue
                 verified = main.valid_sources(db, user["id"], project_id, source_ids(row["sources"]))
                 if verified is not None:
                     row["sources"] = verified
@@ -80,15 +114,17 @@ def router_for(main):
     @router.post("/api/agent/history", status_code=204)
     def add_agent_history(data: AgentHistoryEntry, user: main.User, project_id: main.TaskId | None = None):
         with main.connect() as db:
-            if project_id is not None:
-                main.get_project(db, project_id, user)
+            _, access = access_snapshot(db, user, project_id)
             sources = [source.model_dump() for source in data.sources]
             if sources and (data.role != "assistant" or main.valid_sources(db, user["id"], project_id, sources) is None):
                 raise HTTPException(422, "Document sources are unavailable.")
             if sources:
+                # Explicitly saved citations follow live document/wiki visibility.
+                # Generated turns can mix task and document data and retain both checks.
+                access = {"projects": {str(project_id): read_level["requester"]}}
                 db.execute("UPDATE users SET used_document_evidence=true WHERE id=%s AND NOT used_document_evidence", (user["id"],))
-            db.execute("INSERT INTO agent_history(user_id,project_id,role,content,sources) VALUES(%s,%s,%s,%s,%s::jsonb)",
-                       (user["id"], project_id, data.role, data.content, json.dumps(sources)))
+            db.execute("INSERT INTO agent_history(user_id,project_id,role,content,sources,payload) VALUES(%s,%s,%s,%s,%s::jsonb,%s::jsonb)",
+                       (user["id"], project_id, data.role, data.content, json.dumps(sources), json.dumps({"access": access})))
 
 
     @router.delete("/api/agent/history", status_code=204)
@@ -105,6 +141,20 @@ def router_for(main):
             db.execute("DELETE FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s", (user["id"], project_id))
 
 
+    def authorized_entry(db, entry_id, user):
+        row = db.execute("""SELECT id,project_id,content,payload,sources,applied FROM agent_history
+            WHERE id=%s AND user_id=%s AND role='assistant' AND status='done'
+              AND created_at >= now() - interval '30 days'""", (entry_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Conversation entry not found.")
+        role, access = access_snapshot(db, user, row["project_id"])
+        if not can_replay(row, access) or main.valid_sources(
+                db, user["id"], row["project_id"], source_ids(row["sources"])) is None:
+            raise HTTPException(404, "Conversation entry not found.")
+        return {**row, "role": role, **agent_history_payload(row, role)}
+
+    router.include_router(agent_approval.router_for(main, authorized_entry))
+
     class AgentApplied(BaseModel):
         index: int = Field(ge=0, lt=50)
 
@@ -112,6 +162,7 @@ def router_for(main):
     @router.post("/api/agent/history/{entry_id}/applied", status_code=204)
     def mark_agent_applied(entry_id: main.TaskId, data: AgentApplied, user: main.User):
         with main.connect() as db:
+            authorized_entry(db, entry_id, user)
             row = db.execute("""UPDATE agent_history SET applied = CASE WHEN applied @> to_jsonb(%s::int) THEN applied
                 ELSE applied || to_jsonb(%s::int) END WHERE id=%s AND user_id=%s AND role='assistant' RETURNING id""",
                 (data.index, data.index, entry_id, user["id"])).fetchone()
@@ -124,13 +175,12 @@ def router_for(main):
         # Client history is untrusted. Only server-stored, currently authorized turns
         # may be replayed; this remains true if document/model flags later change.
         with main.connect() as db:
-            if data.project_id is not None:
-                main.get_project(db, data.project_id, user)
+            _, access = access_snapshot(db, user, data.project_id)
             rows = db.execute("""SELECT role,content,sources,payload FROM agent_history
                 WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s AND status='done'
                   AND created_at >= now() - interval '30 days'
                 ORDER BY created_at DESC,id DESC LIMIT 25""", (user['id'], data.project_id)).fetchall()
-            rows.reverse()
+            rows = [row for row in reversed(rows) if can_replay(row, access)]
             for row in rows:
                 row['sources'] = source_ids(row['sources'])
                 if row['role'] == 'assistant' and row['payload']:
@@ -144,7 +194,7 @@ def router_for(main):
                 if used and not used["used_document_evidence"]:
                     history = data.history
         chat = data.model_copy(update={'history': history})
-        return await run_stored_chat(request, chat, user, original=data)
+        return await run_stored_chat(request, chat, user, original=data, initial_access=access)
 
 
     def agent_plain_text(result):
@@ -160,7 +210,7 @@ def router_for(main):
                 "sources": assistant["sources"], "applied": assistant["applied"], **payload}
 
 
-    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None):
+    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None, initial_access=None):
         """Keyed requests persist both turns. Stateless requests share the same limits."""
         key = data.request_key
         # Hash the client input, never the changing server-side conversation.
@@ -168,16 +218,16 @@ def router_for(main):
 
         def begin():
             with main.connect() as db:
-                role = None
-                if data.project_id is not None:
-                    role = main.get_project(db, data.project_id, user)["role"]
+                role, access = access_snapshot(db, user, data.project_id)
+                if initial_access is not None and access != initial_access:
+                    raise HTTPException(409, "Project access changed. Please ask again.")
                 # Serialize admission only, never hold this lock during a model call.
                 db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"agent:{user['id']}",))
                 entry_id = None
                 if key:
                     fresh = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,payload)
                         VALUES(%s,%s,'user',%s,%s,'done',%s::jsonb) ON CONFLICT DO NOTHING RETURNING id""",
-                        (user["id"], data.project_id, data.message, key, json.dumps({"fingerprint": fingerprint}))).fetchone()
+                        (user["id"], data.project_id, data.message, key, json.dumps({"fingerprint": fingerprint, "access": access}))).fetchone()
                     if not fresh:
                         row = db.execute("""SELECT a.id,a.content,a.sources,a.status,a.payload,a.applied,
                                 (a.status='pending' AND coalesce(a.heartbeat_at,a.created_at) < now() - make_interval(secs => %s)) AS timed_out
@@ -186,25 +236,26 @@ def router_for(main):
                               AND a.project_id IS NOT DISTINCT FROM %s AND u.project_id IS NOT DISTINCT FROM a.project_id
                               AND u.payload->>'fingerprint'=%s AND u.created_at >= now() - interval '30 days'""",
                             (AGENT_PENDING_SECONDS, user["id"], key, data.project_id, fingerprint)).fetchone()
-                        if not row:
+                        if not row or not can_replay(row, access):
                             raise HTTPException(409, "This request key was already used.")
                         row["sources"] = main.valid_sources(db, user["id"], data.project_id, source_ids(row["sources"]))
                         if row["sources"] is None:
                             raise HTTPException(409, "Document sources are unavailable.")
                         if row["timed_out"]:
                             row["status"] = "failed"
-                        return None, None, agent_stored_result(row, role)
-                    entry_id = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,heartbeat_at)
-                        VALUES(%s,%s,'assistant','',%s,'pending',now()) RETURNING id""", (user["id"], data.project_id, key)).fetchone()["id"]
+                        return None, None, agent_stored_result(row, role), access
+                    entry_id = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,heartbeat_at,payload)
+                        VALUES(%s,%s,'assistant','',%s,'pending',now(),%s::jsonb) RETURNING id""",
+                        (user["id"], data.project_id, key, json.dumps({'access': access}))).fetchone()["id"]
                 busy = db.execute("""SELECT count(*) FILTER (WHERE heartbeat_at > now() - make_interval(secs => %s)) AS running,
                         count(*) FILTER (WHERE created_at > now() - interval '1 minute') AS recent
                     FROM agent_requests WHERE user_id=%s""", (AGENT_PENDING_SECONDS, user["id"])).fetchone()
                 if busy["running"] >= AGENT_MAX_CONCURRENT or busy["recent"] >= AGENT_MAX_PER_MINUTE:
                     raise HTTPException(429, "Too many assistant requests. Wait for the current answers and try again.")
                 lease = db.execute("INSERT INTO agent_requests(user_id) VALUES(%s) RETURNING id", (user["id"],)).fetchone()
-                return lease["id"], entry_id, None
+                return lease["id"], entry_id, None, access
 
-        lease_id, entry_id, existing = await asyncio.to_thread(begin)
+        lease_id, entry_id, existing, access = await asyncio.to_thread(begin)
         if existing:
             return existing
 
@@ -213,7 +264,12 @@ def router_for(main):
                 db.execute("UPDATE agent_requests SET heartbeat_at=NULL WHERE id=%s", (lease_id,))
                 if entry_id:
                     db.execute("UPDATE agent_history SET status=%s,content=%s,payload=%s::jsonb,sources=%s::jsonb WHERE id=%s",
-                               (status, content, json.dumps(jsonable_encoder(payload)), json.dumps(source_ids(jsonable_encoder(sources))), entry_id))
+                               (status, content, json.dumps(jsonable_encoder({**payload, "access": access})), json.dumps(source_ids(jsonable_encoder(sources))), entry_id))
+
+        def check_current_access():
+            with main.connect() as db:
+                _, current = access_snapshot(db, user, data.project_id)
+                return can_replay({"payload": {"access": access}}, current)
 
         def beat():
             with main.connect() as db:
@@ -249,12 +305,19 @@ def router_for(main):
                 raise
             payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts", "screen_action")}
             await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])
+            if not await asyncio.to_thread(check_current_access):
+                lang = main.agent.language(request.headers.get("accept-language"))
+                return {"message": {
+                    "en": "The requested information is no longer available. Please ask again.",
+                    "ko": "접근 권한이 변경되어 답변을 표시할 수 없습니다. 다시 질문해 주세요.",
+                    "ja": "アクセス権が変更されたため回答を表示できません。再度質問してください。",
+                }[lang], "proposals": [], "receipts": [], "tools": [], "question": None}
             if not entry_id:
                 return result
             if time.monotonic() - started > 20:
                 def tell():
                     with main.connect() as db:
-                        main.notifications.notify(db, user["id"], "agent_reply", project_id=data.project_id, title=data.message[:120], body="" if result.get("sources") else (result.get("message") or "")[:200])
+                        main.notifications.notify(db, user["id"], "agent_reply", project_id=data.project_id, title="Taskline", body="")
                 await asyncio.to_thread(tell)
             return {**result, "history_id": entry_id, "status": "done"}
 

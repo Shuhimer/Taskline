@@ -45,11 +45,14 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
         with psycopg.connect(self.url, autocommit=True) as db:
             db.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(self.schema)))
 
-    async def rpc(self, user, name, arguments):
+    async def rpc_packet(self, user, name, arguments):
         response = await self.client.post('/api/mcp', headers={'Authorization': 'Bearer '+self.tokens[user]}, json={
             'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}})
         self.assertEqual(response.status_code, 200, response.text)
-        packet = response.json()
+        return response.json()
+
+    async def rpc(self, user, name, arguments):
+        packet = await self.rpc_packet(user, name, arguments)
         self.assertNotIn('error', packet, packet)
         result = packet['result']
         return result.get('isError', False), json.loads(result['content'][0]['text'])
@@ -59,18 +62,40 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(error, (name, data))
         return data
 
+    async def test_export_reuses_task_visibility_and_delete_rechecks_confirmation(self):
+        project = await self.call('owner', 'create_project', body={'name': 'Export test', 'public_intake': True})
+        pid = project['id']
+        await self.call('owner', 'create_task', project_id=pid, body={'title': 'Member only'})
+        await self.call('outsider', 'create_task', project_id=pid, body={'title': '=Requester task'})
+        for user in ('owner', 'outsider'):
+            packet = await self.rpc_packet(user, 'export_tasks', {'project_id': pid})
+            result = packet['result']
+            self.assertFalse(result['isError'])
+            csv = result['content'][0]['text']
+            self.assertIn("'=Requester task,0,", csv)
+            self.assertEqual('Member only,0,' in csv, user == 'owner')
+        await self.call('owner', 'project_access', project_id=pid, confirm=True, body={'public_intake': False})
+        error, result = await self.rpc('outsider', 'export_tasks', {'project_id': pid})
+        self.assertTrue(error)
+        self.assertEqual(result['status'], 404)
+        await self.call('owner', 'archive_project', project_id=pid)
+        arguments = {'project_id': pid, 'confirm_name': 'Export test'}
+        packet = await self.rpc_packet('owner', 'delete_project', arguments)
+        self.assertEqual(packet['error']['code'], -32602)
+        self.assertEqual(await self.call('owner', 'delete_project', confirm=True, **arguments), {'ok': True})
+
     async def test_project_task_lifecycle_and_management(self):
         project = await self.call('owner', 'create_project', body={'name': 'MCP project', 'description': 'Keep this description', 'public_intake': True})
         pid = project['id']
-        await self.call('owner', 'assign_member', project_id=pid, body={'email': 'dev@example.test', 'role': 'developer'})
+        await self.call('owner', 'assign_member', project_id=pid, confirm=True, body={'email': 'dev@example.test', 'role': 'developer'})
         await self.call('owner', 'update_project_fields', project_id=pid, body={'name': 'Renamed'})
         workspace = await self.call('owner', 'project_workspace', project_id=pid)
         self.assertEqual((workspace['project']['name'], workspace['project']['description'], workspace['project']['public_intake']), ('Renamed', 'Keep this description', True))
         error, data = await self.rpc('dev', 'update_project_fields', {'project_id': pid, 'body': {'name': 'Forbidden'}})
         self.assertTrue(error); self.assertEqual(data['status'], 403)
-        error, data = await self.rpc('outsider', 'assign_member', {'project_id': pid, 'body': {'email': 'outsider@example.test'}})
+        error, data = await self.rpc('outsider', 'assign_member', {'project_id': pid, 'confirm': True, 'body': {'email': 'outsider@example.test'}})
         self.assertTrue(error); self.assertEqual(data['status'], 403)
-        await self.call('owner', 'update_project_fields', project_id=pid, body={'public_intake': False})
+        await self.call('owner', 'update_project_fields', project_id=pid, confirm=True, body={'public_intake': False})
         error, data = await self.rpc('outsider', 'project_workspace', {'project_id': pid})
         self.assertTrue(error); self.assertEqual(data['status'], 404)
         parent = await self.call('owner', 'create_task', project_id=pid, body={'title': 'Parent', 'planned_start': None, 'due_date': None})
@@ -95,8 +120,8 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
         source = await self.call('owner', 'create_project', body={'name': 'Source', 'description': 'Preserve me', 'public_intake': False})
         dest = await self.call('owner', 'create_project', body={'name': 'Destination'})
         pid, target = source['id'], dest['id']
-        await self.call('owner', 'assign_member', project_id=pid, body={'email': 'dev@example.test', 'role': 'developer'})
-        await self.call('owner', 'assign_member', project_id=target, body={'email': 'dev@example.test', 'role': 'developer'})
+        await self.call('owner', 'assign_member', project_id=pid, confirm=True, body={'email': 'dev@example.test', 'role': 'developer'})
+        await self.call('owner', 'assign_member', project_id=target, confirm=True, body={'email': 'dev@example.test', 'role': 'developer'})
         root = await self.call('owner', 'create_task', project_id=pid, body={'title': 'Find root'})
         child = await self.call('owner', 'create_task', project_id=pid, body={'title': 'Find child', 'parent_id': root['id']})
         other = await self.call('owner', 'create_task', project_id=pid, body={'title': 'Find other'})
@@ -146,11 +171,11 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             return {tool['name'] for tool in response.json()['result']['tools']}
         self.assertNotIn('create_project', await names())
-        await self.call('admin', 'creation_permission', body={'email': 'outsider@example.test', 'allowed': True})
+        await self.call('admin', 'creation_permission', confirm=True, body={'email': 'outsider@example.test', 'allowed': True})
         self.assertIn('create_project', await names())
         created = await self.call('outsider', 'create_project', body={'name': 'Allowed'})
         self.assertEqual(created['name'], 'Allowed')
-        await self.call('admin', 'creation_permission', body={'email': 'outsider@example.test', 'allowed': False})
+        await self.call('admin', 'creation_permission', confirm=True, body={'email': 'outsider@example.test', 'allowed': False})
         self.assertNotIn('create_project', await names())
         response = await self.client.delete('/api/auth/token', headers={'Cookie': 'taskline_session=session-outsider'})
         self.assertEqual(response.status_code, 204)

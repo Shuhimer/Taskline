@@ -139,3 +139,16 @@ test('reset deletes the stored conversation and keeps it on failure', async () =
   assert.equal(store.getState(path).turns.length, 0)
   assert.equal(store.getState(path).message, '')
 })
+
+test('a role change discards cached turns before authorized history is restored', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history?project_id=16'
+  globalThis.nextReply = { body: [{ role: 'assistant', content: 'Member task' }] }
+  await store.refreshHistory(path, 'developer')
+  assert.equal(store.getState(path).turns.length, 1)
+  globalThis.nextReply = { body: [] }
+  const refresh = store.refreshHistory(path, 'requester')
+  assert.equal(store.getState(path).turns.length, 0)
+  await refresh
+  assert.equal(store.getState(path).turns.length, 0)
+})
