@@ -1,6 +1,8 @@
 """Stateless, JSON-response Streamable HTTP tools backed by Taskline REST handlers."""
 import json
 import os
+import re
+from urllib.request import parse_http_list
 
 import httpx
 from fastapi import Request
@@ -14,6 +16,32 @@ except ImportError:
     from locale_messages import language, translate
 
 VERSIONS = ("2025-11-25", "2025-06-18")
+JSON_MEDIA_TYPE = "application/json"
+JSON_MEDIA_RANGES = ("*/*", "application/*", JSON_MEDIA_TYPE)
+QUALITY_VALUE = re.compile(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)")
+
+
+def accepts_json(values: list[str]) -> bool:
+    if not values:
+        return True
+    best = (-1, 0.0)
+    for item in parse_http_list(",".join(values)):
+        media_range, _, parameters = item.partition(";")
+        media_range = media_range.strip().lower()
+        if media_range not in JSON_MEDIA_RANGES:
+            continue
+        quality = 1.0
+        if parameters:
+            # The JSON response has no media type parameters to match before the weight.
+            weight, _, _ = parameters.partition(";")
+            name, _, value = weight.partition("=")
+            value = value.strip()
+            if name.strip().lower() != "q" or not QUALITY_VALUE.fullmatch(value):
+                continue
+            quality = float(value)
+        # A more specific range overrides a wildcard, including when its weight is zero.
+        best = max(best, (JSON_MEDIA_RANGES.index(media_range), quality))
+    return best[1] > 0
 
 
 def reply(request_id, result):
@@ -55,9 +83,14 @@ async def handle(request: Request, user, catalog):
     # This endpoint is for server-to-server agents. Reject browser origins.
     if "origin" in request.headers:
         return error(None, -32600, "Browser origins are not supported.", 403)
-    version = request.headers.get("mcp-protocol-version")
-    if version and version not in VERSIONS:
+    versions = request.headers.getlist("mcp-protocol-version")
+    if versions and (len(versions) != 1 or versions[0].strip() not in VERSIONS):
         return error(None, -32600, "Unsupported MCP protocol version.", 400)
+    content_types = request.headers.getlist("content-type")
+    if len(content_types) != 1 or content_types[0].partition(";")[0].strip().lower() != JSON_MEDIA_TYPE:
+        return error(None, -32600, "Content-Type must be application/json.", 415)
+    if not accepts_json(request.headers.getlist("accept")):
+        return error(None, -32600, "Accept must allow application/json.", 406)
     try:
         msg = await request.json()
     except (ValueError, UnicodeError):

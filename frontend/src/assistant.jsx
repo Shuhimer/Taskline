@@ -194,7 +194,7 @@ export function Assistant({ navigate, project, applyScreenAction, screen, viewLa
         {turn.status === 'pending' && <p role="status" className="muted">{tr("Processing your request…")}</p>}
         {turn.status === 'failed' && <p role="alert" className="error">{turn.failure || tr('The assistant could not answer this request. Ask again.', '요청에 답하지 못했습니다. 다시 질문해 주세요.', 'このリクエストには回答できませんでした。もう一度お試しください。')}</p>}
         {turn.proposals?.map((action, j) => <Proposal key={(turn.id || i) + ':' + j} action={action} changed={changed} openToken={openToken} logout={logout}
-          record={recordAction} applied={turn.applied?.includes(j)} onApplied={() => store.markApplied(historyPath, turn, j)} />)}
+          record={recordAction} applied={turn.applied?.includes(action.history_index ?? j)} onApplied={() => store.markApplied(historyPath, turn, action.history_index ?? j)} />)}
         {turn.question && i === turns.length - 1 && <div className="agent-options">
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}

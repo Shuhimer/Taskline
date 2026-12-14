@@ -97,6 +97,23 @@ Document search, citations, wiki sources, and agent access must respect the call
 
 When project documents are enabled and the deployment has `TASKLINE_DOCUMENT_MODEL_ENABLED=true` and `OPENAI_MODEL` configured, the worker automatically recommends a scope for indexed current versions, including existing documents. It is advisory only and never changes the access level; the author who is still a project member or an effective administrator can apply a change. Guests can search accessible current passages, while the AI-generated project overview is member-only.
 
+### Check document tools
+
+To enable external document tools, first enable documents globally, configure shared storage and the worker, and enable documents in the project as described in [installation](install.md#optional-project-documents). Set `TASKLINE_DOCUMENT_MCP_ENABLED=true` in the API environment and restart the API. This flag does not grant access: the token owner still needs access to the project and document.
+
+Check from the agent host with a personal token (keep it secret):
+
+```sh
+curl -sS https://taskline.example.com/api/mcp \
+  -H "Authorization: Bearer $TASKLINE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Inspect the JSON-RPC result for document tools, then call an appropriate read tool against an accessible project. If tools are absent, check both flags and restart; if a call is denied or returns no document, check project membership, document audience, and project document settings. Browser Origin headers are rejected; use a server-side client.
+
 ## User-authored wiki pages
 
 The user-authored page API is rooted at `/api/projects/{project_id}/wiki/pages`. Members can create pages; the author or an effective project administrator can edit and publish a saved draft. Publication visibility is `members`, `admin`, or `everyone`; only administrators can publish to everyone. Visibility never overrides project access. Administrators can archive and restore pages. Read accessible published history from `GET .../pages/{page_id}/revisions` and `GET .../pages/{page_id}/revisions/{revision}`. Reads apply current project and revision permissions.
@@ -138,7 +155,9 @@ Check activation and model name with `GET /api/agent/status`. Call `POST /api/ag
 {"project_id": 1, "message": "Summarize ongoing work and deadlines", "apply_changes": false}
 ```
 
-The right-hand chat panel opens alongside the project screen. The model can ask for information with the `ask_user` tool. The response's `question` contains the question and choices, and `tools` contains executed tool names and HTTP statuses. Send a unique `request_key` (8-64 letters, digits, `-` or `_`) with `POST /api/agent/chat` to have the server store both turns itself: the answer is kept even if the connection drops, a retry with the same key returns the stored answer instead of calling the model again, and `GET /api/agent/history` returns each entry's `status` (`pending`, `done`, `failed`), restored `proposals`, `question`, `receipts`, and `applied` indexes (mark one with `POST /api/agent/history/{id}/applied`). Without `request_key` the earlier client-persisted flow applies: for document-enabled conversations, persist each turn through `POST /api/agent/history?project_id=…` using role, content and the returned source identifiers (omit display-only title and page). Send the next question in `message`. The server rechecks saved evidence before replay. Legacy installations with documents disabled accept plain client history for accounts that have never used document evidence.
+The right-hand chat panel opens alongside the project screen. The response includes `question` and executed `tools`. Without `request_key`, chat remains stateless and is still subject to the same rate and concurrency limits. To safely retry a request after a connection drops, supply an optional `request_key` of 8–64 letters, digits, `-` or `_`, unique per user for each new request. Reuse it only to retry the same request with the same project scope and payload. `GET /api/agent/history` returns stored status and results; saved evidence is checked again before replay. A mismatched retry returns HTTP 409. Requests made before the upgrade have no input fingerprint and cannot be retried with their old keys. Check history before repeating any change.
+
+With a key, the server stores both turns. Match the assistant entry by `request_key` and check its `status` (`pending`, `done`, or `failed`). Mark an applied proposal with `POST /api/agent/history/{id}/applied` using the proposal's `history_index` if present, otherwise its zero-based position. Apply a returned `screen_action` only once while its originating view is still active. Without a key, clients can save turns explicitly through `POST /api/agent/history?project_id=…` using role, content and source identifiers, omitting display fields `title`, `page` and `superseded`.
 
 Responses contain `message`, `proposals` (method, path, body), and `receipts` (executed changes and HTTP results). Omitting the project ID uses the home scope. The default mode proposes changes. When an external agent explicitly sets `apply_changes: true`, it directly executes work API changes with the current user's permissions. Duplicate tool calls within the same request are reused. Each separate chat request is a new execution, so check POST results before retrying.
 

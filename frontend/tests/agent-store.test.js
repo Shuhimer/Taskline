@@ -6,6 +6,7 @@ const calls = []
 globalThis.fetch = async (url, options = {}) => {
   calls.push([url, options.method || 'GET', options.body && JSON.parse(options.body)])
   const reply = globalThis.nextReply
+  if (reply instanceof Error) throw reply
   return { status: reply.status || 200, ok: (reply.status || 200) < 400, json: async () => reply.body }
 }
 const store = await import('../src/agent-store.js')
@@ -55,6 +56,71 @@ test('a pending answer is re-read until the server finishes it', async () => {
   assert.equal(store.getState(path).busy, false)
   assert.equal(store.getState(path).turns[1].content, 'a')
   store.resetAgentStore()
+})
+
+const wbsAction = { type: 'set_wbs_view', period_mode: 'auto' }
+const poll = async t => {
+  t.mock.timers.tick(2000)
+  await new Promise(resolve => setImmediate(resolve))
+}
+
+async function sendWbs(reply, onScreenAction) {
+  store.resetAgentStore()
+  const path = '/agent/history?project_id=4'
+  globalThis.nextReply = { body: [] }
+  await store.loadHistory(path)
+  globalThis.nextReply = reply
+  await store.send(path, { text: 'Show the WBS automatically', projectId: 4, screen: { view: 'wbs' }, applyChanges: false,
+    onScreenAction, onChanged() {}, failedScreenText: 'The requested view is unavailable.' })
+  return { path, key: calls.at(-1)[2].request_key }
+}
+
+function wbsReply(key, status = 'done') {
+  return { id: 19, role: 'assistant', request_key: key, status, content: 'WBS updated', screen_action: wbsAction }
+}
+
+test('a disconnected request applies only its own completed WBS action, once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const actions = []
+  const { path, key } = await sendWbs(new Error('Disconnected'), action => { actions.push(action); return true })
+  globalThis.nextReply = { body: [] }
+  await poll(t)
+  assert.equal(store.getState(path).busy, true)
+  globalThis.nextReply = { body: [wbsReply('another-request'), wbsReply(key, 'pending')] }
+  await poll(t)
+  assert.deepEqual(actions, [])
+  globalThis.nextReply = { body: [wbsReply('another-request'), wbsReply(key)] }
+  await poll(t)
+  assert.equal(store.getState(path).busy, false)
+  assert.deepEqual(actions, [wbsAction])
+  await store.loadHistory(path, { force: true })
+  assert.deepEqual(actions, [wbsAction])
+})
+
+test('a pending POST reply waits for completion and reports an unavailable originating screen', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  const { path, key } = await sendWbs({ body: { status: 'pending', history_id: 19, screen_action: wbsAction } }, () => { calls++; return false })
+  assert.equal(store.getState(path).turns.at(-1).status, 'pending')
+  assert.equal(calls, 0)
+  globalThis.nextReply = { body: [wbsReply(key)] }
+  await poll(t)
+  assert.equal(calls, 1)
+  assert.equal(store.getState(path).turns.at(-1).content, 'The requested view is unavailable.')
+})
+
+test('reloading a pending conversation restores its answer without replaying a WBS action', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const actions = []
+  const { path, key } = await sendWbs(new Error('Disconnected'), action => { actions.push(action); return true })
+  store.resetAgentStore()
+  globalThis.nextReply = { body: [wbsReply(key, 'pending')] }
+  await store.loadHistory(path)
+  globalThis.nextReply = { body: [wbsReply(key)] }
+  await poll(t)
+  assert.deepEqual(actions, [])
+  assert.equal(store.getState(path).busy, false)
+  assert.equal(store.getState(path).turns.at(-1).content, 'WBS updated')
 })
 
 test('reset deletes the stored conversation and keeps it on failure', async () => {

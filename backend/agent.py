@@ -92,6 +92,20 @@ def expand(schema, components):
     return {key: expand(value, components) for key, value in schema.items()}
 
 
+def role_allows_action(role, name, method):
+    """Shared by the model catalog and restored proposals."""
+    method = method.lower()
+    if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",
+                                                "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
+                                                "transfer_owner", "reassign_task", "delete_task"):
+        return False
+    if role == "requester" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):
+        return False
+    if role == "viewer" and method != "get":
+        return False
+    return True
+
+
 def catalog(app, user, project_id, role, permissions=None, document_mode=False):
     spec = app.openapi()
     components = spec["components"]["schemas"]
@@ -117,13 +131,7 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
                 continue  # Binary I/O belongs to the client. Tools use partial project settings updates; bulk edits stay a user action.
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
                 continue
-            if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",
-                                                        "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
-                                                        "transfer_owner", "reassign_task", "delete_task"):
-                continue
-            if role == "requester" and method != "get" and name not in ("create_task", "import_tasks", "add_comment", "add_attachment", "edit_comment", "replace_attachment"):
-                continue
-            if role == "viewer" and method != "get":
+            if not role_allows_action(role, name, method):
                 continue
             if role in ("requester", "viewer") and name in ("transfer_destinations", "preview_task_transfer"):
                 continue

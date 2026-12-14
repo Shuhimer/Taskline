@@ -572,3 +572,23 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         sent = json.dumps(prompts[0]['messages'])
         self.assertNotIn('forged sensitive stale answer', sent)
         self.assertNotIn('An answer based on private evidence.', sent)
+
+    async def test_keyed_chat_reauthorizes_stored_evidence_and_binds_screen(self):
+        payload = {'message': 'Summarize', 'project_id': self.pid, 'request_key': 'document-retry',
+                   'screen': {'view': 'documents', 'document_id': self.did}}
+        result = {'message': 'Private answer', 'sources': [{**self.source, 'title': 'Old', 'page': 1, 'superseded': False}]}
+        with patch.object(app.agent, 'run_chat', return_value=result) as model:
+            async def send(**changes):
+                return await self.client.post('/api/agent/chat', json={**payload, **changes})
+            self.assertEqual((await send()).status_code, 200)
+            rows = (await self.client.get(self.path)).json()
+            self.assertEqual(rows[-1]['sources'][0]['title'], 'Source document')
+            self.assertEqual((await send()).json()['sources'], rows[-1]['sources'])
+            self.assertEqual((await send(apply_changes=True)).status_code, 409)
+            self.assertEqual((await send(screen={'view': 'wbs'})).status_code, 409)
+            with app.connect() as db:
+                db.execute('UPDATE project_documents SET archived_at=now() WHERE id=%s', (self.did,))
+            blocked = await send()
+            self.assertEqual(blocked.status_code, 409)
+            self.assertNotIn('Private answer', blocked.text)
+            self.assertEqual(model.call_count, 1)

@@ -168,6 +168,7 @@ def connect():
 def purge_agent_history():
     with connect() as db:
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
+        db.execute("DELETE FROM agent_requests WHERE greatest(created_at,heartbeat_at) < now() - interval '1 hour'")
         ops.purge(db)
 
 

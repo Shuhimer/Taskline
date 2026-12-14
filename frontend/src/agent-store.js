@@ -5,8 +5,11 @@ import { api } from './api.js'
 const states = new Map()
 const listeners = new Set()
 const polls = new Map()
+// Only the originating page can apply a screen action from a stored reply.
+const requests = new Map()
 const POLL_MS = 2000
 const POLL_LIMIT = 600
+const MISSING_REPLY_LIMIT = 5
 const empty = { turns: [], ready: false, loadError: '', busy: false, error: '', message: '', autoApply: false }
 
 function storage() { try { return globalThis.sessionStorage } catch { return null } }
@@ -46,6 +49,16 @@ export function rowToTurn(row) {
 
 export function hasPending(turns) { return turns.some(turn => turn.status === 'pending') }
 
+function completeReply(path, request, row) {
+  requests.delete(path)
+  if (row.status !== 'done') return row
+  if (row.screen_action && !request.onScreenAction(row.screen_action)) {
+    row = { ...row, content: request.failedScreenText }
+  }
+  if (row.receipts?.length) request.onChanged()
+  return row
+}
+
 export async function loadHistory(path, { force = false } = {}) {
   const current = getState(path)
   if (current.ready && !force) return
@@ -60,16 +73,39 @@ export async function loadHistory(path, { force = false } = {}) {
 
 // A reply that is still being generated on the server is re-read until it finishes.
 export function schedulePoll(path, attempt = 0) {
-  clearTimeout(polls.get(path))
-  polls.delete(path)
+  if (polls.has(path)) return
   const state = getState(path)
+  const request = requests.get(path)
+  if (request && !request.waiting) return
   if (!hasPending(state.turns)) { if (state.busy) update(path, { busy: false }); return }
-  if (attempt >= POLL_LIMIT) { update(path, { busy: false }); return }
+  if (attempt >= POLL_LIMIT) { requests.delete(path); update(path, { busy: false }); return }
   update(path, { busy: true })
-  polls.set(path, setTimeout(async () => {
-    try { update(path, { turns: (await api(path)).map(rowToTurn) }) } catch { /* retry on the next tick */ }
+  const timer = setTimeout(async () => {
+    let rows
+    try { rows = await api(path) } catch { /* retry on the next tick */ }
+    if (polls.get(path) !== timer) return
+    polls.delete(path)
+    if (rows) {
+      if (request) {
+        const index = rows.findIndex(row => row.role === 'assistant' && row.request_key === request.key)
+        if (index === -1) {
+          // A disconnect can beat the server's insert of the pending history row.
+          if (++request.missing < MISSING_REPLY_LIMIT) {
+            schedulePoll(path, attempt + 1)
+            return
+          }
+          requests.delete(path)
+        } else if (rows[index].status === 'pending') {
+          request.missing = 0
+        } else {
+          rows[index] = completeReply(path, request, rows[index])
+        }
+      }
+      update(path, { turns: rows.map(rowToTurn) })
+    }
     schedulePoll(path, attempt + 1)
-  }, POLL_MS))
+  }, POLL_MS)
+  polls.set(path, timer)
 }
 
 export function newKey() {
@@ -81,24 +117,31 @@ export async function send(path, { text, projectId, screen, applyChanges, onScre
   const state = getState(path)
   if (!question || state.busy || !state.ready) return
   const key = newKey()
+  const request = { key, onScreenAction, onChanged, failedScreenText, waiting: false, missing: 0 }
+  requests.set(path, request)
   update(path, { busy: true, error: '', message: '', turns: [...state.turns, { role: 'user', content: question, status: 'done' }, { role: 'assistant', content: '', status: 'pending', local: key }] })
+  let answer
   try {
-    const answer = await api('/agent/chat', { method: 'POST', body: { message: question, screen, project_id: projectId, apply_changes: applyChanges, request_key: key } })
-    let message = answer.message
-    if (answer.screen_action && !onScreenAction(answer.screen_action)) message = failedScreenText
-    update(path, current => ({ busy: false, turns: current.turns.map(turn => turn.local === key
-      ? rowToTurn({ ...answer, id: answer.history_id, role: 'assistant', content: message, status: 'done' }) : turn) }))
-    if (answer.receipts?.length) onChanged()
+    answer = await api('/agent/chat', { method: 'POST', body: { message: question, screen, project_id: projectId, apply_changes: applyChanges, request_key: key } })
   } catch (failure) {
+    if (requests.get(path) !== request) return
     if (failure.status === undefined) {
       // The connection dropped; the server finishes the request on its own, so wait for the stored answer.
-      update(path, { error: '' })
+      request.waiting = true
       schedulePoll(path)
       return
     }
+    requests.delete(path)
     update(path, current => ({ busy: false, error: failure.message, message: question, turns: current.turns.filter(turn => turn.local !== key).slice(0, -1) }))
     await loadHistory(path, { force: true })
+    return
   }
+  if (requests.get(path) !== request) return
+  const reply = { ...answer, id: answer.history_id, role: 'assistant', content: answer.message, status: answer.status || 'done' }
+  request.waiting = reply.status === 'pending'
+  const turn = rowToTurn(request.waiting ? reply : completeReply(path, request, reply))
+  update(path, current => ({ busy: request.waiting, turns: current.turns.map(item => item.local === key ? turn : item) }))
+  if (request.waiting) schedulePoll(path)
 }
 
 export async function reset(path) {
@@ -110,6 +153,7 @@ export async function reset(path) {
   }
   clearTimeout(polls.get(path))
   polls.delete(path)
+  requests.delete(path)
   update(path, { turns: [], error: '', loadError: '', busy: false, message: '' })
   return true
 }
@@ -128,6 +172,7 @@ export async function markApplied(path, turn, index) {
 export function resetAgentStore() {
   polls.forEach(timer => clearTimeout(timer))
   polls.clear()
+  requests.clear()
   states.clear()
   try {
     const s = storage()

@@ -433,8 +433,9 @@ function SignedIn({ user, onExpired }) {
   const globalView = dashboard ? 'dashboard_' + dashboardView : 'home'
   const agentContext = agentProject && workspaceScreen?.projectId === agentProject.id ? workspaceScreen : null
   const screen = agentContext?.screen ?? { view: project ? 'board' : globalView }
-  // Discard a delayed calendar command if the user has left its originating view.
-  const screenOrigin = useMemo(() => ({}), [agentProject?.id, screen.view, screen.task_id])
+  // Discard delayed commands after navigation or a change to the originating WBS view.
+  const screenSnapshot = JSON.stringify(screen)
+  const screenOrigin = useMemo(() => ({}), [agentProject?.id, linkRevision, screenSnapshot])
   const liveOrigin = useRef(null)
   const wbsScopes = useRef(null)
   useLayoutEffect(() => { wbsScopes.current = agentContext?.wbsScopes }, [agentContext])

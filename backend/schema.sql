@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS projects (
     description text NOT NULL DEFAULT ''
 );
 
+-- Short-lived request leases also cover stateless clients and survive history resets.
+CREATE TABLE IF NOT EXISTS agent_requests (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    heartbeat_at timestamptz DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_requests_user ON agent_requests (user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS agent_history (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,

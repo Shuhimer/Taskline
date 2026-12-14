@@ -187,7 +187,7 @@ class StoredChatLimitsTest(StoredChatTest):
     def test_concurrent_and_rapid_requests_are_limited(self):
         with app.connect() as db:
             for n in range(app.AGENT_MAX_CONCURRENT):
-                db.execute("INSERT INTO agent_history(user_id,role,content,request_key,status,heartbeat_at) VALUES(%s,'assistant','',%s,'pending',now())", (self.ids[0], f'running-key-{n}'))
+                db.execute("INSERT INTO agent_requests(user_id) VALUES(%s)", (self.ids[0],))
         with self.assertRaises(HTTPException) as limited:
             self.chat(self.users[0], 'one more', 'key-limited01')
         self.assertEqual(limited.exception.status_code, 429)
@@ -201,3 +201,106 @@ class StoredChatLimitsTest(StoredChatTest):
         again, calls = self.chat(self.users[1], 'Hi', 'key-rolecheck1', self.project, result)
         self.assertEqual(calls, [])
         self.assertEqual([p['name'] for p in again['proposals']], ['b'])
+
+    def test_retry_is_bound_to_scope_and_original_request(self):
+        user = self.users[1]
+        key = 'retry-secret-123'
+        self.chat(user, 'Review', key, self.project, {'message': 'Confidential'})
+        with app.connect() as db:
+            other = db.execute("INSERT INTO projects(name,owner_id,public_intake) VALUES('B',%s,true) RETURNING id",
+                               (self.ids[0],)).fetchone()['id']
+        for text, project in [('Review', other), ('Review', None), ('Different', self.project)]:
+            with self.assertRaises(HTTPException) as conflict:
+                self.chat(user, text, key, project)
+            self.assertEqual(conflict.exception.status_code, 409)
+        with app.connect() as db:
+            db.execute('DELETE FROM project_members WHERE user_id=%s', (user['id'],))
+        for project, status in [(self.project, 404), (None, 409)]:
+            with self.assertRaises(HTTPException) as revoked:
+                self.chat(user, 'Review', key, project)
+            self.assertEqual(revoked.exception.status_code, status)
+
+    def test_requester_restores_only_permitted_proposals_and_original_indices(self):
+        with app.connect() as db:
+            db.execute("UPDATE projects SET public_intake=true WHERE id=%s", (self.project,))
+            db.execute("DELETE FROM project_members WHERE user_id=%s", (self.ids[1],))
+        proposals = [{'name': name, 'method': 'POST'} for name in
+                     ('delete_task', 'create_task', 'import_tasks', 'add_comment')]
+        proposals.append({'name': 'create_task', 'method': 'POST', 'body': {'parent_id': 42}})
+        args = (self.users[1], 'Create', 'requester-key', self.project)
+        first, _ = self.chat(*args, result={'message': 'Review', 'proposals': proposals})
+        app.mark_agent_applied(first['history_id'], app.AgentApplied(index=1), self.users[1])
+        retry, calls = self.chat(*args)
+        self.assertEqual(calls, [])
+        for row in (app.get_agent_history(self.users[1], self.project)[1], retry):
+            self.assertEqual([p['name'] for p in row['proposals']], ['create_task', 'import_tasks', 'add_comment'])
+            self.assertEqual([p['history_index'] for p in row['proposals']], [1, 2, 3])
+            self.assertEqual(row['applied'], [1])
+
+    def test_wbs_action_is_correlated_to_request(self):
+        action = {'type': 'set_wbs_view', 'period_mode': 'auto'}
+        args = (self.users[0], 'WBS', 'screen-key-123', self.project)
+        self.chat(*args, result={'message': 'Updating', 'screen_action': action})
+        row = app.get_agent_history(self.users[0], self.project)[1]
+        self.assertEqual(row['request_key'], args[2])
+        self.assertEqual(row['screen_action'], action)
+        self.assertEqual(self.chat(*args)[0]['screen_action'], action)
+
+    def test_keyless_chat_shares_limits_and_does_not_store_content(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from backend import agent
+
+        async def send(key=None):
+            data = agent.Chat(message='Test', request_key=key)
+            return await app.agent_chat(SimpleNamespace(headers={}), data, self.users[0])
+
+        with patch.object(agent, 'run_chat', return_value={'message': 'OK'}) as model:
+            for _ in range(app.AGENT_MAX_PER_MINUTE):
+                self.assertEqual(asyncio.run(send()), {'message': 'OK'})
+            for key in (None, 'another-key'):
+                with self.assertRaises(HTTPException) as limited:
+                    asyncio.run(send(key))
+                self.assertEqual(limited.exception.status_code, 429)
+            self.assertEqual(model.call_count, app.AGENT_MAX_PER_MINUTE)
+        self.assertEqual(app.get_agent_history(self.users[0]), [])
+
+    def test_simultaneous_keyed_and_keyless_requests_share_slots(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from backend import agent
+
+        async def exercise():
+            release = asyncio.Event()
+            started = asyncio.Event()
+            count = 0
+
+            async def wait_for_release(*args):
+                nonlocal count
+                count += 1
+                if count == app.AGENT_MAX_CONCURRENT:
+                    started.set()
+                await release.wait()
+                return {'message': 'OK'}
+
+            async def send(key):
+                return await app.agent_chat(SimpleNamespace(headers={}), agent.Chat(message='Test', request_key=key), self.users[0])
+
+            with patch.object(agent, 'run_chat', side_effect=wait_for_release):
+                active = [asyncio.create_task(send(key)) for key in ('active-key', None)]
+                try:
+                    await asyncio.wait_for(started.wait(), 5)
+                    self.assertEqual((await send('active-key'))['status'], 'pending')
+                    for key in (None, 'extra-key'):
+                        with self.assertRaises(HTTPException) as limited:
+                            await asyncio.wait_for(send(key), 5)
+                        self.assertEqual(limited.exception.status_code, 429)
+                finally:
+                    release.set()
+                    await asyncio.gather(*active)
+                self.assertEqual((await send('extra-key'))['status'], 'done')
+                self.assertEqual(count, 3)
+
+        asyncio.run(exercise())

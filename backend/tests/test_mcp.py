@@ -62,6 +62,66 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 202)
         self.assertFalse(response.content)
 
+    async def test_post_requires_json_content_type(self):
+        headers = {"Authorization": HEADERS["Authorization"]}
+        body = b'{"jsonrpc":"2.0","method":"ping","id":1}'
+        for content_type in (None, "text/plain", "application/jsonp", "application/problem+json"):
+            with self.subTest(content_type=content_type):
+                request_headers = headers if content_type is None else {**headers, "Content-Type": content_type}
+                response = await self.client.post("/api/mcp", content=body, headers=request_headers)
+                self.assertEqual(response.status_code, 415)
+                self.assertEqual(response.json()["error"]["code"], -32600)
+        response = await self.client.post(
+            "/api/mcp", content=body, headers={**headers, "Content-Type": "Application/JSON; charset=utf-8"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"], {})
+
+    async def test_post_negotiates_json_response(self):
+        for accept in ("application/json", "application/*", "*/*", "text/event-stream, Application/JSON; Q=0.5"):
+            with self.subTest(accept=accept):
+                response = await self.rpc("ping", headers={**HEADERS, "Accept": accept})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["content-type"], "application/json")
+        request = self.client.build_request(
+            "POST", "/api/mcp", headers=HEADERS, json={"jsonrpc": "2.0", "method": "ping", "id": 1},
+        )
+        del request.headers["accept"]
+        self.assertEqual((await self.client.send(request)).status_code, 200)
+        for accept in ("", "text/event-stream", "application/jsonp", "application/json;q=0, */*"):
+            with self.subTest(accept=accept):
+                response = await self.rpc("ping", headers={**HEADERS, "Accept": accept})
+                self.assertEqual(response.status_code, 406)
+                self.assertEqual(response.json()["error"]["code"], -32600)
+        response = await self.rpc("ping", headers=[
+            ("Authorization", HEADERS["Authorization"]),
+            ("Accept", "text/event-stream"),
+            ("Accept", "application/json"),
+        ])
+        self.assertEqual(response.status_code, 200)
+
+    async def test_protocol_version_negotiation_and_header_validation(self):
+        for requested, expected in (
+            ("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("unsupported", "2025-11-25"),
+        ):
+            with self.subTest(requested=requested):
+                response = await self.rpc("initialize", {"protocolVersion": requested})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["result"]["protocolVersion"], expected)
+                response = await self.rpc("ping", headers={**HEADERS, "MCP-Protocol-Version": expected})
+                self.assertEqual(response.status_code, 200)
+        for version in ("", "unsupported"):
+            with self.subTest(version=version):
+                response = await self.rpc("ping", headers={**HEADERS, "MCP-Protocol-Version": version})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"]["message"], "Unsupported MCP protocol version.")
+
+    async def test_origin_rejection_precedes_media_validation(self):
+        response = await self.rpc("ping", headers={
+            **HEADERS, "Origin": "https://example.com", "Content-Type": "text/plain",
+        })
+        self.assertEqual(response.status_code, 403)
+
     async def test_call_dispatches_with_authenticated_user(self):
         def fetchone(sql, params=None):
             result = MagicMock()
