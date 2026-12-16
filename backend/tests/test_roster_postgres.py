@@ -41,6 +41,19 @@ class RosterPostgresTest(unittest.TestCase):
         with app.connect() as db:
             return {(r['user_id'], r['day']): r['capacity'] for r in db.execute('SELECT * FROM availability')}
 
+    def test_effective_roster_includes_defaults_and_only_managed_members(self):
+        with app.connect() as db:
+            db.execute("UPDATE users SET roster_managed=false WHERE id=%s", (self.ids[2],))
+            db.execute("INSERT INTO availability VALUES (%s,'2024-02-01',0),(%s,'2024-02-03',100)",
+                       (self.ids[1], self.ids[1]))
+        month = date(2024, 2, 15)
+        self.assertEqual(len(app.monthly_roster(self.project, month, self.admin)), 2)
+        data = app.monthly_roster(self.project, month, self.admin, effective=True)
+        self.assertEqual(data['month'], '2024-02')
+        days = {m['user_id']: m['working_days'] for m in data['members']}
+        defaults = [n for n in range(1, 30) if date(2024, 2, n).weekday() < 5]
+        self.assertEqual(days, {self.ids[0]: defaults, self.ids[1]: sorted(defaults[1:] + [3])})
+
     def test_reset_leap_month_only_and_global_user(self):
         with app.connect() as db:
             db.execute('INSERT INTO availability VALUES (%s,%s,100),(%s,%s,100),(%s,%s,100)',

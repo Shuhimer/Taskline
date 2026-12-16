@@ -807,14 +807,16 @@ else:
     import documents
 
 if __package__:
-    from . import agent_executions, knowledge_writes, project_report
+    from . import agent_executions, document_ai, knowledge_writes, project_report
 else:
     import agent_executions
+    import document_ai
     import knowledge_writes
     import project_report
 
 app.include_router(agent_executions.router_for(sys.modules[__name__]))
 app.include_router(project_report.router_for(sys.modules[__name__]))
+app.include_router(document_ai.router_for(sys.modules[__name__]))
 app.include_router(knowledge_writes.router_for(sys.modules[__name__]))
 document_search.install_document_search(app)
 app.include_router(document_sharing.router_for(sys.modules[__name__]))

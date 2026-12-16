@@ -185,9 +185,9 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
     screen.include_closed = tab === 'tasks' ? ['done', 'rejected', 'all'].includes(taskFilter) : tab !== 'board' && includeClosed
     if (tab === 'board') screen.leaf_only = true
     if (tab === 'tasks') Object.assign(screen, { status: taskFilter || 'open', leaf_only: leafOnly })
-    if (screenDetails?.view === tab) Object.assign(screen, screenDetails)
     if (tab === 'wbs') Object.assign(screen, wbsDetails)
   }
+  if (!deadline && data && screenDetails?.view === tab) Object.assign(screen, screenDetails)
   const snapshot = JSON.stringify({ projectId: project.id, screen, taskTitle: current?.title,
     wbsScopes: view === 'wbs' ? visibleTasks.filter(task => !task.is_leaf).map(task => task.id) : undefined })
   useLayoutEffect(() => {
@@ -290,9 +290,10 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList user={user} onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} onBulk={canEditTasks ? setBulkIds : null} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
-          {tab === 'roster' && <React.Suspense fallback={null}><Roster refresh={refresh} path={path} members={data.members} project={data.project} user={user}/></React.Suspense>}
+          {tab === 'roster' && <React.Suspense fallback={null}><Roster onScreenDetails={setScreenDetails} refresh={refresh} path={path} members={data.members} project={data.project} user={user}/></React.Suspense>}
           {tab === 'documents' && <React.Suspense fallback={<p role="status">{t('Loading documents…', '문서를 불러오는 중입니다…', '文書を読み込み中…')}</p>}>
-            <Documents onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
+            <Documents documentsEnabled={data.project.documents_enabled} settingsOpen={dialog?.kind === 'members'}
+              onDirtyChange={wikiNavigation.onDirtyChange} requestLeave={wikiNavigation.requestLeave} path={path} tasks={data.tasks} userId={user.id} readOnly={viewerRole} isGuest={requesterRole} isManager={data.project.role === 'admin'}
               publicIntake={data.project.public_intake} openTask={openTask} onScreenDetails={setScreenDetails}
               initialDocumentId={Number(locationParams.get('document')) || null} initialRevision={locationParams.get('revision')}
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
@@ -448,7 +449,7 @@ function SignedIn({ user, onExpired }) {
     return true
   }
   const viewLabel = tabItems.find(item => item.id === screen.view)?.label ?? ({
-    roster: t("Work schedule"), home: t("Project home"), dashboard_projects: t("Projects","프로젝트별 현황","プロジェクト別状況"),
+    documents: t('Documents', '문서', '文書'), roster: t("Work schedule"), home: t("Project home"), dashboard_projects: t("Projects","프로젝트별 현황","プロジェクト別状況"),
     dashboard_developers: t("Developer workload"),
   })[screen.view]
   function selectProject(id, showDashboard = false) {

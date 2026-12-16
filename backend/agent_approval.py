@@ -1,5 +1,4 @@
 """Apply saved assistant proposals through the authenticated application routes."""
-import os
 import re
 
 import httpx
@@ -72,8 +71,7 @@ def router_for(main, authorized_entry):
                 raise HTTPException(404, "Proposal not found.")
             if data.index in row["applied"]:
                 return {"applied": True}
-            document_mode = bool(row["project_id"] and main.document_storage.enabled()
-                                 and os.getenv("TASKLINE_DOCUMENT_MODEL_ENABLED", "").lower() == "true")
+            document_mode = main.document_ai.document_ai_enabled(db, row["project_id"])
             catalog = main.agent.catalog(request.app, user, row["project_id"], row["role"], document_mode=document_mode)
             try:
                 method, path, params, body = resolve_proposal(catalog, proposal, row["project_id"])

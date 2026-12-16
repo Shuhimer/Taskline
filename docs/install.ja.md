@@ -120,7 +120,9 @@ docker compose -f compose.external.yaml up --build -d
 
 Taskline は現在の版を含む文書ごとの最新3バージョンを保持します。新しい版が受理されると、超過した版のメタデータ、ジョブ、抽出本文は削除され、原本オブジェクトはワーカーの削除キューに入ります。既存文書に3版を超える版がある場合もワーカーがバッチで整理します。削除された版のリンクと引用は利用できません。文書のアーカイブ保持期間は別の設定です。ストレージ提供元のバージョニング、ライフサイクル規則、オブジェクトロック、複製、バックアップに追加のコピーが残る場合があるため、保持と削除の方針を別途設定・確認してください。バックアップの復元により、稼働中のアプリケーションで整理済みの版が戻る場合もあります。
 
-`TASKLINE_DOCUMENT_MODEL_ENABLED=true` は権限を持つユーザーの文書内容を設定済みの共通 LLM および設定済みの埋め込みプロバイダーへ送信できるようにします。`TASKLINE_DOCUMENT_MCP_ENABLED=true` はトークンを使用する外部エージェントの文書ツールを別途有効にします。いずれも既定値は `false` です。
+**プロジェクト設定 → 機能管理**で、システム管理者はアシスタントがユーザーの閲覧できる文書、公開済みの Wiki ページとプロジェクト概要を設定済みのモデルに送信することを許可できます。プロジェクト管理者は概要の自動提案を設定できます。既定値はそれぞれ `TASKLINE_DOCUMENT_MODEL_ENABLED` と `TASKLINE_WIKI_ENABLED` で、どちらも初期値は `false` です。プロジェクトごとに変更して保存した値が環境変数より優先されます。
+
+プロジェクト設定にかかわらず、埋め込みと文書のアクセスレベルの推奨にはサーバーの `TASKLINE_DOCUMENT_MODEL_ENABLED=true` が必要です。外部エージェントの MCP 文書ツールは `TASKLINE_DOCUMENT_MCP_ENABLED=true` で別途有効にします（既定値 `false`）。
 
 オプションの意味検索には `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` と `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`（モデル使用時に必須、1–16000）が必要で、`OPENAI_BASE_URL` と `OPENAI_API_KEY` を使用します。PostgreSQL に pgvector が必要です。アプリのマイグレーション後、DB とモデルの設定を使ってベクトルスキーマを初期化し再インデックスします。
 
@@ -133,7 +135,7 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 
 アーカイブした文書の保持期間は既定で 30 日です。`TASKLINE_DOCUMENT_RETENTION_DAYS` で変更でき、最小は 1 日です。ワーカーが期限後の文書レコードとオブジェクトの削除を予約・再試行するため、クリーンアップにはワーカーを稼働させてください。ストレージのバージョン管理とバックアップには別の保持ポリシーが適用されます。
 
-Wiki の提案を自動生成するには `TASKLINE_WIKI_ENABLED=true`、`TASKLINE_DOCUMENT_MODEL_ENABLED=true`、`OPENAI_MODEL` を設定し、ワーカーを起動します。Compose を使用しない場合は、API と同じ仮想環境と設定でリポジトリのルートから `python -m backend.document_search worker` を実行します。
+Wiki の提案を自動生成するにはサーバーとプロジェクトで文書を有効にし、上記の両方のプロジェクト設定をオンにして、`OPENAI_MODEL` を設定し、文書ワーカーを起動します。 Compose を使用しない場合は、API と同じ仮想環境と設定でリポジトリのルートから `python -m backend.document_search worker` を実行します。
 
 文書のレベルはプロジェクトへのアクセスを前提とした全員、開発者（既定）、管理者です。変更できるのは現在もプロジェクトメンバーである文書作成者または実効プロジェクト管理者です。全員レベルは公開受付プロジェクトのゲストに現在版を許可し、版が変わっても維持されます。開発者文書の従来の明示的共有は現在のファイル 1 版に固定されます。プロジェクト文書が有効で、配備環境に `TASKLINE_DOCUMENT_MODEL_ENABLED=true` と `OPENAI_MODEL` が設定されている場合、ワーカーは既存文書を含むインデックス済み現在版のレベルを自動で推奨しますが、推奨が権限を変更することはありません。AI が生成するプロジェクト概要の公開は管理者が行い、出典にも読者の文書権限が適用されます。
 

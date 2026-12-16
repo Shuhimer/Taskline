@@ -1,5 +1,5 @@
 import { t, locale, isKorean } from './i18n.js'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react'
 import { api } from './api'
 import './roster-navigation.css'
@@ -12,7 +12,7 @@ const monthAt = offset => {
   return new Date(now.getFullYear(), now.getMonth() + offset, 1)
 }
 
-function MonthGrid({offset, navigate, editable, members, project, user, path, notify}) {
+function MonthGrid({offset, navigate, editable, members, project, user, path, notify, onScreenDetails}) {
   const groups = Array.from({length: editable ? 1 : 2}, (_, index) => {
     const month = monthAt(offset + index)
     const count = new Date(month.getFullYear(), month.getMonth()+1, 0).getDate()
@@ -20,6 +20,10 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
     return {days, title:month.toLocaleDateString(locale, {year:'numeric', month:'long'})}
   })
   const monthKeys = groups.map(group=>iso(group.days[0])).join(',')
+  useLayoutEffect(() => {
+    onScreenDetails?.({ view: 'roster', roster_months: monthKeys.split(',').map(day => day.slice(0, 7)) })
+    return () => onScreenDetails?.(null)
+  }, [monthKeys, onScreenDetails])
   const days = groups.flatMap(group=>group.days)
   const today = iso(new Date())
   const [saved, setSaved] = useState(null)
@@ -165,7 +169,7 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
   </section>
 }
 
-export function Roster({path,members,project,user,refresh}) {
+export function Roster({path,members,project,user,refresh,onScreenDetails}) {
   const [edit,setEdit]=useState(false)
   const [left,setLeft]=useState(0)
   const [notice,setNotice]=useState('')
@@ -182,7 +186,7 @@ export function Roster({path,members,project,user,refresh}) {
     } catch(e){setError(e.message)}
     finally {setSavingMember(null)}
   }
-  const props={path,members:managed,project,user,notify:setNotice}
+  const props={path,members:managed,project,user,onScreenDetails,notify:setNotice}
   return <div className="roster">
     <header className="roster-heading"><div><h2>{t("Work schedule")}</h2><p>{t(`Scheduled members: ${managed.length}. Each person’s settings and workdays apply across all their projects.`, `관리 대상 ${managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.`, `対象メンバー：${managed.length}名。勤務予定と対象者の設定は、その人が参加するすべてのプロジェクトに適用されます。`)}</p></div>
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>{t("View mode")}</button>

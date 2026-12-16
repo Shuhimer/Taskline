@@ -123,7 +123,9 @@ docker compose -f compose.external.yaml up --build -d
 
 Taskline은 현재 버전을 포함해 문서별 최신 3개 버전을 보존합니다. 새 버전이 승인되면 초과 버전의 메타데이터, 작업 및 추출 본문을 삭제하고 원본 객체는 워커 삭제 대기열에 넣습니다. 기존 문서에 3개를 넘는 버전이 있으면 워커가 배치로 정리합니다. 삭제된 버전의 링크와 인용은 사용할 수 없습니다. 문서 보관 기간은 별도 설정입니다. 저장소 공급자의 버전 관리, 수명 주기 규칙, 객체 잠금, 복제 및 백업에는 추가 사본이 남을 수 있으므로 보존과 삭제 정책을 별도로 설정하고 확인하세요. 백업을 복원하면 실행 중인 애플리케이션에서 정리한 버전이 다시 나타날 수도 있습니다.
 
-`TASKLINE_DOCUMENT_MODEL_ENABLED=true`는 권한 있는 사용자의 문서 내용을 설정한 공통 LLM 및 설정된 임베딩 공급자에 전송할 수 있게 합니다. `TASKLINE_DOCUMENT_MCP_ENABLED=true`는 토큰 기반 외부 에이전트의 문서 도구를 별도로 켭니다. 둘 다 기본값은 `false`입니다.
+**프로젝트 설정 → 기능관리**에서 전체 관리자는 에이전트가 사용자의 열람 권한에 따라 문서와 게시된 위키 페이지 및 프로젝트 개요를 설정된 모델로 전송하도록 허용할 수 있습니다. 프로젝트 관리자는 개요 자동 제안 기능을 설정할 수 있습니다. 두 설정의 기본값은 각각 `TASKLINE_DOCUMENT_MODEL_ENABLED`와 `TASKLINE_WIKI_ENABLED`이며 둘 다 기본적으로 `false`입니다. 프로젝트별로 변경해 저장한 값이 환경 변수보다 우선합니다.
+
+프로젝트 설정과 관계없이 임베딩과 문서 접근 수준 추천에는 서버의 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`가 필요합니다. 외부 에이전트의 MCP 문서 도구는 `TASKLINE_DOCUMENT_MCP_ENABLED=true`로 별도 활성화합니다(기본값 `false`).
 
 선택적인 의미 검색에는 `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL`과 `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`(모델 사용 시 필수, 1–16000)가 필요하며 `OPENAI_BASE_URL`과 `OPENAI_API_KEY`를 사용합니다. PostgreSQL에 pgvector가 설치되어 있어야 합니다. 앱 마이그레이션 후 DB와 모델 설정을 사용해 벡터 스키마를 초기화하고 재색인합니다.
 
@@ -136,7 +138,7 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 
 보관 처리된 문서는 기본 30일 동안 유지되며 `TASKLINE_DOCUMENT_RETENTION_DAYS`로 기간을 바꿀 수 있습니다(최소 1일). 워커가 기간이 지난 문서 기록과 객체의 삭제를 예약하고 재시도하므로 정리를 위해 워커를 계속 실행하세요. 저장소의 버전 관리와 백업 보존 정책은 별도로 적용됩니다.
 
-자동 위키 초안을 사용하려면 `TASKLINE_WIKI_ENABLED=true`, `TASKLINE_DOCUMENT_MODEL_ENABLED=true`, `OPENAI_MODEL`을 지정하고 워커를 실행하세요. 컨테이너 없이 실행할 때는 API와 동일한 가상 환경과 설정으로 저장소 루트에서 `python -m backend.document_search worker`를 실행합니다.
+위키 제안을 자동으로 생성하려면 서버와 프로젝트에서 문서 기능을 켜고 위의 프로젝트 설정 두 가지를 모두 활성화한 뒤 `OPENAI_MODEL`을 설정하고 문서 워커를 실행하세요. 컨테이너 없이 실행할 때는 API와 동일한 가상 환경과 설정으로 저장소 루트에서 `python -m backend.document_search worker`를 실행합니다.
 
 문서 수준은 프로젝트 접근 범위 안에서 전체, 개발자(기본), 관리자입니다. 수준 변경은 현재 프로젝트 멤버인 문서 작성자 또는 유효 프로젝트 관리자가 할 수 있습니다. 전체 수준은 공개 접수 프로젝트의 게스트에게 현재 버전을 허용하며 버전이 바뀌어도 유지됩니다. 개발자 문서의 기존 명시적 공유는 현재 파일의 한 버전에 고정됩니다. 프로젝트 문서가 활성화되고 배포 환경에 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`와 `OPENAI_MODEL`이 설정되면 워커가 기존 문서를 포함해 색인된 현재 버전의 수준을 자동 추천하지만 접근 권한을 바꾸지는 않습니다. AI가 생성한 프로젝트 개요의 게시는 관리자만 할 수 있으며 문서 원본에도 독자의 접근 권한이 적용됩니다.
 

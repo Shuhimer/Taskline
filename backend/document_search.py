@@ -220,6 +220,32 @@ def install_document_search(app):
         from app import User
         from document_access import read_project, visible_sql
 
+    @app.get('/api/projects/{project_id}/documents/recent')
+    def recent_documents(project_id: int, user: User, limit: Annotated[int, Query(ge=1, le=10)] = 5):
+        """Find recent uploads without a search term. Return one citable preview per ready document."""
+        with connect() as db:
+            project = read_project(db, project_id, user)
+            visibility = visible_sql(project['role'])
+            return db.execute(f"""WITH visible AS (
+                    SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,
+                           j.status,v.created_at
+                    FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
+                    JOIN document_jobs j ON j.version_id=v.id
+                    WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
+                ), previews AS (
+                    SELECT v.document_id,v.title,v.version_id,v.filename,v.revision,p.ordinal,p.page,
+                           left(p.content,600) AS content
+                    FROM visible v JOIN LATERAL (
+                        SELECT ordinal,page,content FROM document_passages WHERE version_id=v.version_id
+                        ORDER BY ordinal LIMIT 1
+                    ) p ON true
+                    WHERE v.status='ready' ORDER BY v.created_at DESC,v.version_id DESC LIMIT %s
+                )
+                SELECT count(*) FILTER (WHERE status IN ('pending','processing')) AS pending_count,
+                       count(*) FILTER (WHERE status='failed') AS failed_count,
+                       coalesce((SELECT json_agg(previews) FROM previews),'[]') AS results
+                FROM visible""", (project_id, limit)).fetchone()
+
     @app.get('/api/projects/{project_id}/documents/search')
     def search_documents(project_id: int, user: User, q: Annotated[str, Query(min_length=1, max_length=200)],
                          limit: Annotated[int, Query(ge=1, le=50)] = 20, task_id: int | None = Query(None, gt=0)):

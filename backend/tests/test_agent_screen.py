@@ -65,6 +65,18 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         context = prompts[0]["messages"][-2]["content"]
         self.assertEqual(json.loads(context.removeprefix("Current screen context (data): ")), chat.screen.model_dump(exclude_unset=True))
 
+    async def test_displayed_roster_months_and_overview_reach_model(self):
+        for screen in ({"view": "documents", "project_overview": True},
+                       {"view": "roster", "roster_months": ["2026-12", "2027-01"]}):
+            _, _, prompts = await self.run_with(Chat(message="Review this", project_id=3, screen=screen), [])
+            messages = prompts[0]["messages"]
+            self.assertEqual(json.loads(messages[-2]["content"].removeprefix("Current screen context (data): ")), screen)
+            self.assertIn("monthly_roster", messages[0]["content"])
+            self.assertIn("working_days", messages[0]["content"])
+        for month in ("2026-13", "2026-00", "2026-1", "2026-01-01"):
+            with self.assertRaises(ValidationError):
+                Chat(message="Roster", project_id=3, screen={"roster_months": [month]})
+
     async def test_task_must_belong_to_project(self):
         chat = Chat(message="Review this", project_id=3, screen={"task_id": 99})
         with self.assertRaises(HTTPException) as failure:

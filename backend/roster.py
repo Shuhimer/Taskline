@@ -43,9 +43,23 @@ def router_for(main):
 
 
     @router.get("/api/projects/{project_id}/roster")
-    def monthly_roster(project_id: main.TaskId, month: date, user: main.User):
+    def monthly_roster(project_id: main.TaskId, month: date, user: main.User, effective: bool = False):
         with main.connect() as db:
             roster_project(db, project_id, user)
+            if effective:
+                # Match the calendar defaults even when nobody has entered an override.
+                members = db.execute("""WITH days AS (
+                        SELECT %s::date + n AS day FROM generate_series(0,30) n
+                        WHERE %s::date + n < %s::date + interval '1 month'
+                    )
+                    SELECT u.id AS user_id,u.name,
+                        coalesce(array_agg(extract(day FROM d.day)::int ORDER BY d.day)
+                            FILTER (WHERE coalesce(a.capacity>0,extract(isodow FROM d.day)<=5)), '{}') AS working_days
+                    FROM project_members m JOIN users u ON u.id=m.user_id CROSS JOIN days d
+                    LEFT JOIN availability a ON a.user_id=u.id AND a.day=d.day
+                    WHERE m.project_id=%s AND u.roster_managed
+                    GROUP BY u.id ORDER BY u.name,u.id""", (month.replace(day=1),)*3 + (project_id,)).fetchall()
+                return {"month": month.strftime("%Y-%m"), "members": members}
             return db.execute("""SELECT a.user_id,a.day,CASE WHEN a.capacity > 0 THEN 100 ELSE 0 END AS capacity FROM availability a
                 JOIN project_members m ON m.user_id=a.user_id AND m.project_id=%s
                 JOIN users u ON u.id=m.user_id

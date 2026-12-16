@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { aiChanges, generationHint, useProjectAI } from './project-ai'
 import { api } from './api'
 import { t as tr } from './i18n'
 
@@ -295,7 +296,17 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
   const [documentsOverride, setDocuments] = useState(null)
   const roster = rosterOverride ?? !!project.roster_enabled
   const documents = documentsOverride ?? !!project.documents_enabled
-  const featureDirty = roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
+  const ai = useProjectAI(path, section === 'features')
+  const [aiDraft, setAiDraft] = useState({})
+  const aiUpdates = aiChanges(ai.settings, aiDraft)
+  const aiDirty = Object.keys(aiUpdates).length > 0
+  const aiValues = { ...ai.settings, ...aiDraft }
+  const overviewHint = ai.settings && aiValues.wiki_enabled && generationHint(aiValues, documents && project.documents_available)
+  function toggleAI(event) {
+    setAiDraft({ ...aiDraft, [event.target.name]: event.target.checked })
+    setNotice(null)
+  }
+  const featureDirty = aiDirty || roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
   function navigate(target) {
     if (saving || target === section) return
     if (dirty || featureDirty) setPending(target)
@@ -313,6 +324,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     setDirty(false)
     setRoster(null)
     setDocuments(null)
+    setAiDraft({})
     const target = pending
     setPending(null)
     if (target === 'close') close()
@@ -356,6 +368,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     event?.preventDefault()
     if (!featureDirty || saving) return false
     setSaving(true)
+    let featuresSaved = false
     try {
       const changes = {}
       if (roster !== !!project.roster_enabled) changes.roster_enabled = roster
@@ -363,13 +376,23 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
         if (!documents && !await confirmDisableDocuments()) return false
         changes.documents_enabled = documents
       }
-      await request('/features', 'PUT', changes)
-      setRoster(null)
-      setDocuments(null)
+      if (Object.keys(changes).length) {
+        await request('/features', 'PUT', changes)
+        featuresSaved = true
+        setRoster(null)
+        setDocuments(null)
+      }
+      if (aiDirty) {
+        await ai.save(aiUpdates)
+        setAiDraft({})
+      }
       setNotice({text:tr('Feature settings saved.', '기능 설정을 저장했습니다.', '機能設定を保存しました。')})
       return true
     } catch (error) {
-      setNotice({text:error.message, error:true})
+      const prefix = featuresSaved
+        ? tr('Other features were saved. Check the AI settings and try again.', '다른 기능은 저장했습니다. AI 설정을 확인하고 다시 시도하세요.', '他の機能は保存されました。AI 設定を確認し、もう一度お試しください。')
+        : ''
+      setNotice({text: [prefix, error.message].filter(Boolean).join(' '), error:true})
       return false
     } finally { setSaving(false) }
   }
@@ -437,6 +460,20 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
             ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
             : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
         </div>
+        {ai.error ? <p role="alert" className="error">{ai.error} <button type="button" className="date-link" onClick={ai.retry}>{tr('Retry', '다시 시도', '再試行')}</button></p>
+          : !ai.settings ? <p role="status">{generationHint(null)}</p> : <>
+            <div className="feature-setting">
+              <label><input type="checkbox" name="document_ai_enabled" checked={aiValues.document_ai_enabled} disabled={saving || !ai.settings.can_manage_document_ai} aria-describedby="document-ai-help" onChange={toggleAI} />
+                {tr('Allow AI access to documents', 'AI 문서 접근 허용', 'AI の文書へのアクセスを許可する')}</label>
+              <small id="document-ai-help">{tr('Document content may be sent to the configured AI provider. Only system administrators can change this setting.', '문서 내용이 설정된 AI 제공업체에 전송될 수 있습니다. 전체 관리자만 이 설정을 변경할 수 있습니다.', '文書の内容が設定済みの AI プロバイダーに送信される場合があります。システム管理者のみがこの設定を変更できます。')}</small>
+            </div>
+            <div className="feature-setting">
+              <label><input type="checkbox" name="wiki_enabled" checked={aiValues.wiki_enabled} disabled={saving || !ai.settings.can_manage_wiki} aria-describedby="overview-ai-help" onChange={toggleAI} />
+                {tr('Enable project overview generation', '프로젝트 개요 생성 사용', 'プロジェクト概要の生成を有効にする')}</label>
+              <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
+              {overviewHint && <small role="status">{overviewHint}</small>}
+            </div>
+          </>}
         <button className="button secondary" disabled={!featureDirty || saving}>{tr("Save feature settings")}</button>
       </form>
       {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}

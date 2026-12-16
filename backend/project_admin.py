@@ -134,6 +134,7 @@ def router_for(main):
                     (project_id, user["id"])).fetchone()
             result = {
                 "project_id": project_id, "role": project["role"],
+                "document_ai_enabled": main.document_ai.document_ai_enabled(db, project_id),
                 "is_owner": owner, "is_system_admin": bool(user["is_admin"]),
                 "project": {
                     "view": True, "create_top_level_task": main.permissions.can_create_task(role),

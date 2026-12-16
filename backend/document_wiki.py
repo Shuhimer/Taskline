@@ -11,18 +11,15 @@ from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 
-def enabled():
-    return (os.getenv('TASKLINE_WIKI_ENABLED', '').lower() == 'true'
-            and os.getenv('TASKLINE_DOCUMENT_MODEL_ENABLED', '').lower() == 'true'
-            and os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true'
-            and bool(os.getenv('OPENAI_MODEL', '').strip()))
+if __package__:
+    from .document_ai import generation_available, generation_enabled
+else:
+    from document_ai import generation_available, generation_enabled
 
 
 def enqueue_document(db, project_id, document_id, revision):
     """Coalesce successful indexing events into one project-wide generation job."""
-    if not enabled():
-        return
-    if not db.execute('SELECT 1 FROM projects WHERE id=%s AND documents_enabled', (project_id,)).fetchone():
+    if not generation_enabled(db, project_id):
         return
     db.execute('INSERT INTO project_wiki(project_id) VALUES(%s) ON CONFLICT DO NOTHING', (project_id,))
     db.execute("""INSERT INTO project_wiki_jobs(project_id) VALUES(%s)
@@ -199,7 +196,7 @@ def router_for(main):
     def regenerate_wiki(project_id: main.TaskId, user: dict = User):
         with main.connect() as db:
             authorize(db, project_id, user, True)
-            if not enabled():
+            if not generation_enabled(db, project_id):
                 raise HTTPException(503, 'Wiki generation is not enabled.')
             db.execute('INSERT INTO project_wiki(project_id) VALUES(%s) ON CONFLICT DO NOTHING', (project_id,))
             enqueue_document(db, project_id, None, None)
@@ -289,7 +286,7 @@ def _generate(passages):
 
 def process_one():
     """Process one queued project job; reclaim jobs whose worker lease expired."""
-    if not enabled():
+    if not generation_available():
         return False
     if __package__:
         from . import app as main
@@ -312,8 +309,7 @@ def process_one():
         db.execute("UPDATE project_wiki_jobs SET status='running',attempt=%s,locked_at=now(),claim_token=%s,error=NULL WHERE project_id=%s", (job['attempt'], claim_token, job['project_id']))
     try:
         with main.connect() as db:
-            active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
-            if not enabled() or not active or not active['documents_enabled']:
+            if not generation_enabled(db, job['project_id']):
                 raise ValueError('Document generation disabled')
             passages = db.execute("""WITH ranked AS (
                 SELECT d.id AS document_id,d.title,v.id AS version_id,v.revision,p.ordinal,p.page,p.content,
@@ -330,8 +326,7 @@ def process_one():
             row['content'] = row['content'][:4000]
         dependencies = [{k: row[k] for k in ('document_id', 'version_id', 'revision', 'ordinal', 'page')} for row in passages]
         with main.connect() as db:
-            active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s', (job['project_id'],)).fetchone()
-            if not enabled() or not active or not active['documents_enabled']:
+            if not generation_enabled(db, job['project_id']):
                 raise ValueError('Document generation disabled')
             if inaccessible(db, job['project_id'], dependencies, [], 'developer'):
                 db.execute("""UPDATE project_wiki_jobs SET status='queued',attempt=0,locked_at=NULL,claim_token=NULL,updated_at=now()
@@ -355,17 +350,18 @@ def process_one():
                      job['project_id'], job['generation'], claim_token))
             return True
         with main.connect() as db:
-            active = db.execute('SELECT documents_enabled FROM projects WHERE id=%s FOR SHARE', (job['project_id'],)).fetchone()
+            db.execute('SELECT id FROM projects WHERE id=%s FOR SHARE', (job['project_id'],))
+            active = generation_enabled(db, job['project_id'])
             current = db.execute("SELECT status,generation,claim_token,locked_at > now()-interval '15 minutes' AS active FROM project_wiki_jobs WHERE project_id=%s FOR UPDATE", (job['project_id'],)).fetchone()
             ours = current and current['status'] == 'running' and current['generation'] == job['generation'] and current['claim_token'] == claim_token and current['active']
-            if ours and enabled() and active and active['documents_enabled'] and not inaccessible(db, job['project_id'], dependencies, citations, 'developer'):
+            if ours and active and not inaccessible(db, job['project_id'], dependencies, citations, 'developer'):
                 db.execute("""INSERT INTO project_wiki(project_id,suggestion,suggestion_citations,suggestion_dependencies) VALUES(%s,%s,%s,%s)
                     ON CONFLICT(project_id) DO UPDATE SET suggestion=excluded.suggestion,
                     suggestion_citations=excluded.suggestion_citations,suggestion_dependencies=excluded.suggestion_dependencies,
                     suggestion_version=project_wiki.suggestion_version+1,
                     updated_at=now()""", (job['project_id'], body, Jsonb(citations), Jsonb(dependencies)))
                 db.execute("UPDATE project_wiki_jobs SET status='done',locked_at=NULL,claim_token=NULL,updated_at=now() WHERE project_id=%s", (job['project_id'],))
-            elif ours and (not enabled() or not active or not active['documents_enabled']):
+            elif ours and not active:
                 db.execute("UPDATE project_wiki_jobs SET status='failed',locked_at=NULL,claim_token=NULL,error='Generation disabled',updated_at=now() WHERE project_id=%s", (job['project_id'],))
             elif ours:
                 db.execute("UPDATE project_wiki_jobs SET status='queued',attempt=0,locked_at=NULL,claim_token=NULL,updated_at=now() WHERE project_id=%s", (job['project_id'],))

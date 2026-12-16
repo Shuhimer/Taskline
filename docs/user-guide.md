@@ -260,7 +260,12 @@ The library distinguishes searchable documents, files still processing, storage-
 
 ![Document library with a selected document and its versions](images/user-guide/en/documents.webp)
 
-Search finds authorized document passages and published wiki pages together. The AI-generated project overview can be edited and published by project administrators. Where enabled, AI can suggest a wiki draft; review the suggestion before applying it and publishing. Source changes may mark a generated overview as stale. The server operator controls whether document content can be sent to the model and whether external MCP agents can use document tools; see [installation](install.md#optional-project-documents).
+Search finds document passages and published wiki pages you can access. To configure AI for this project, open **Project settings → Features**, change the relevant settings and save.
+
+- **Allow AI access to documents** (system administrators only) lets the assistant use documents you can read, published wiki pages and the published project overview. It can list recent indexed documents and report how many are awaiting indexing or failed. Wiki and overview drafts stay out of its answers.
+- **Enable project overview generation** is managed by project administrators. When indexing finishes, the worker generates a suggestion from documents visible to developers. For previously indexed files, select **Documents → Project overview → Generate suggestion**. Generation requires both settings, enabled project documents, a configured model and a running document worker. Review the suggestion before applying it to the draft and publishing. Changes to sources can mark an overview as stale.
+
+Saved changes override the server defaults for this project. The server controls embeddings, document access recommendations and external MCP tools separately. See [installation](install.md#optional-project-documents). The assistant can also use the **Work schedule** when enabled, independently of the document settings.
 
 ## Wiki pages
 

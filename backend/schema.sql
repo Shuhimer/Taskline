@@ -262,6 +262,8 @@ CREATE OR REPLACE TRIGGER audit_attachments AFTER INSERT OR UPDATE ON task_attac
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT floor(random()*360)::smallint;
 
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS documents_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS document_ai_enabled boolean;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS wiki_enabled boolean;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS roster_managed boolean;

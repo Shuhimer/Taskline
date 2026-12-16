@@ -1,16 +1,25 @@
+import json
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import httpx
 from fastapi import FastAPI
 
-from backend.agent import catalog
+from backend.agent import Chat, catalog, run_chat
 from backend.mcp_service import external_tools
 
 
-class DocumentToolGatingTest(unittest.TestCase):
+class DocumentToolGatingTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = FastAPI()
+        @self.app.get('/api/projects/{project_id}/ai-settings')
+        def read_ai_settings(project_id: int): return {}
+        @self.app.put('/api/projects/{project_id}/ai-settings')
+        def save_ai_settings(project_id: int): return {}
+        @self.app.get('/api/projects/{project_id}/documents/recent')
+        def recent_documents(project_id: int): return {}
         @self.app.get('/api/projects/{project_id}/documents/search')
         def search_documents(project_id: int, q: str): return {}
         @self.app.get('/api/projects/{project_id}/documents/{document_id}/passages')
@@ -31,16 +40,18 @@ class DocumentToolGatingTest(unittest.TestCase):
         def get_wiki_page(project_id: int, page_id: int): return {}
         @self.app.post('/api/projects/{project_id}/wiki/publish')
         def publish_wiki(project_id: int): return {}
-        self.user = {'is_admin': False, 'can_create': False}
+        self.user = {'id': 1, 'is_admin': False, 'can_create': False}
 
     def test_assistant_is_opt_in_and_read_only(self):
         default = catalog(self.app, self.user, 1, 'developer')
+        self.assertNotIn('recent_documents', default)
         self.assertNotIn('search_documents', default)
         self.assertNotIn('get_wiki', default)
         self.assertNotIn('read_project_wiki', default)
         self.assertNotIn('read_wiki_page', default)
         self.assertNotIn('list_published_wiki_pages', default)
         enabled = catalog(self.app, self.user, 1, 'developer', document_mode=True)
+        self.assertIn('recent_documents', enabled)
         self.assertIn('search_documents', enabled)
         self.assertIn('document_passages', enabled)
         self.assertIn('read_project_wiki', enabled)
@@ -55,6 +66,53 @@ class DocumentToolGatingTest(unittest.TestCase):
         self.assertNotIn('publish_wiki', enabled)
         self.assertNotIn('download_document', enabled)
         self.assertNotIn('upload_document', enabled)
+
+    def test_ai_settings_are_never_assistant_tools(self):
+        for project, role in ((1, "admin"), (None, None)):
+            tools = catalog(self.app, dict(self.user, is_admin=True), project, role, document_mode=True)
+            self.assertNotIn("read_ai_settings", tools)
+            self.assertNotIn("save_ai_settings", tools)
+
+    async def test_recent_uploads_follow_project_setting_and_revalidate_sources(self):
+        source = {"document_id": 12, "revision": 2, "ordinal": 0}
+        client = httpx.AsyncClient
+
+        def local(request):
+            if request.url.path.endswith("/capabilities"):
+                return httpx.Response(200, json={"role": "developer", "project": {"view_documents": True},
+                                                 "document_ai_enabled": enabled})
+            self.assertEqual(request.url.path, "/api/projects/1/documents/recent")
+            return httpx.Response(200, json={"results": [dict(source, content="opening passage")]})
+
+        def provider(request):
+            prompts.append(json.loads(request.content))
+            message = {"role": "assistant", "content": "Done"}
+            if enabled and len(prompts) == 1:
+                message["tool_calls"] = [{"id": "one", "type": "function", "function": {
+                    "name": "recent_documents", "arguments": json.dumps({"project_id": 1})}}]
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        def create_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(local if "transport" in kwargs else provider)
+            return client(**kwargs)
+
+        for enabled, still_allowed in ((False, False), (True, True), (True, False)):
+            prompts = []
+            with patch.dict(os.environ, OPENAI_MODEL="test", TASKLINE_DOCUMENT_MODEL_ENABLED=str(not enabled)), \
+                    patch("backend.agent.httpx.AsyncClient", side_effect=create_client), \
+                    patch("backend.app.connect"), patch("backend.agent.document_ai_enabled", return_value=still_allowed), \
+                    patch("backend.agent.valid_sources", side_effect=lambda db, uid, pid, sources: sources):
+                result = await run_chat(SimpleNamespace(headers={}, app=self.app),
+                                        Chat(message="What was uploaded?", project_id=1), self.user)
+            self.assertEqual("recent_documents" in {t["function"]["name"] for t in prompts[0]["tools"]}, enabled)
+            system = prompts[0]["messages"][0]["content"]
+            self.assertIn("page_id=project_id" if enabled else "tools are unavailable", system)
+            if still_allowed:
+                self.assertIn("opening passage", prompts[1]["messages"][-1]["content"])
+                self.assertEqual(result["sources"], [dict(source, project_id=1)])
+            else:
+                self.assertEqual(len(prompts), 1)
+                self.assertNotIn("sources", result)
 
     def test_mcp_has_separate_opt_in(self):
         with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true'}, clear=True):

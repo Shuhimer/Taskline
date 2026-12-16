@@ -35,9 +35,9 @@ class MarkdownDocument(WikiDraft):
         return self
 
 
-def require_knowledge_writes():
-    enabled = any(os.getenv(flag, "").lower() == "true"
-                  for flag in ("TASKLINE_DOCUMENT_MODEL_ENABLED", "TASKLINE_DOCUMENT_MCP_ENABLED"))
+def require_knowledge_writes(main, db, project_id):
+    enabled = (os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true"
+               or main.document_ai.document_ai_enabled(db, project_id))
     if not enabled or not document_storage.enabled():
         raise HTTPException(404, "Assistant knowledge creation is unavailable.")
 
@@ -48,8 +48,8 @@ def router_for(main):
 
     @router.post(base + "/documents/markdown", status_code=201)
     def create_markdown_document(project_id: main.TaskId, data: MarkdownDocument, user: main.User):
-        require_knowledge_writes()
         with main.connect() as db:
+            require_knowledge_writes(main, db, project_id)
             project = documents.require_document_mutation_access(db, project_id, user, lock=False)
             access_level = "admin" if project["role"] == "admin" else "developer"
         with BytesIO(data.body.encode("utf-8")) as stream:
@@ -61,8 +61,8 @@ def router_for(main):
 
     @router.post(base + "/wiki/drafts", status_code=201)
     def create_wiki_draft(project_id: main.TaskId, data: WikiDraft, user: main.User):
-        require_knowledge_writes()
         with main.connect() as db:
+            require_knowledge_writes(main, db, project_id)
             _, draft = wiki_pages.insert_wiki_draft(main, db, project_id, data, user)
         return {"id": draft["id"]}
 

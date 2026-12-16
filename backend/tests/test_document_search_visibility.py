@@ -51,6 +51,50 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
         with psycopg.connect(self.url, autocommit=True) as db:
             db.execute(f'DROP SCHEMA {self.schema} CASCADE')
 
+    def test_recent_uploads_and_index_counts_follow_visibility(self):
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed' WHERE version_id=%s", (self.docs['admin'][1],))
+            db.execute("UPDATE document_jobs SET status='processing' WHERE version_id=%s", (self.docs['developer'][1],))
+        for actor, counts in [(self.guest, (0, 0)), (self.developer, (1, 0)), (self.admin, (1, 1))]:
+            self.actor = {'id': actor, 'is_admin': False}
+            result = self.client.get(self.base+'/recent').json()
+            self.assertEqual((result['pending_count'], result['failed_count']), counts)
+            self.assertEqual([r['title'] for r in result['results']], ['everyone'])
+            self.assertEqual(result['results'][0]['content'], 'unique common term')
+
+    def test_project_ai_consent_and_suggestion_worker(self):
+        from backend import document_wiki
+        path = f'/api/projects/{self.project}'
+        settings = path + '/ai-settings'
+        app.app.dependency_overrides[app.session_user] = lambda: self.actor
+        self.addCleanup(app.app.dependency_overrides.pop, app.session_user)
+        with patch.dict(os.environ, TASKLINE_WIKI_ENABLED='false', TASKLINE_DOCUMENT_MODEL_ENABLED='false',
+                        OPENAI_MODEL='test'):
+            for actor in (self.guest, self.developer):
+                self.actor = {'id': actor, 'is_admin': False}
+                self.assertEqual(self.client.put(settings, json={'wiki_enabled': True}).status_code, 403)
+            self.actor = {'id': self.admin, 'is_admin': False}
+            self.assertFalse(self.client.get(settings).json()['document_ai_enabled'])
+            self.assertEqual(self.client.put(settings, json={'document_ai_enabled': True}).status_code, 403)
+            self.assertTrue(self.client.put(settings, json={'wiki_enabled': True}).json()['wiki_enabled'])
+            self.assertEqual(self.client.post(path+'/wiki/regenerate').status_code, 503)
+            with app.connect() as db:
+                db.execute('UPDATE users SET is_admin=true WHERE id=%s', (self.admin,))
+                other = db.execute("INSERT INTO projects(name,owner_id,documents_enabled) VALUES('Other',%s,true) RETURNING id", (self.admin,)).fetchone()['id']
+            self.actor['is_admin'] = True
+            self.assertTrue(self.client.put(settings, json={'document_ai_enabled': True}).json()['document_ai_enabled'])
+            self.assertTrue(self.client.get(path+'/capabilities').json()['document_ai_enabled'])
+            self.assertFalse(self.client.get(f'/api/projects/{other}/ai-settings').json()['document_ai_enabled'])
+            self.assertEqual(self.client.post(path+'/wiki/regenerate').status_code, 204)
+            with patch.object(document_wiki, '_generate', return_value=('Overview', [])) as generate:
+                self.assertTrue(document_wiki.process_one())
+                self.assertEqual({p['title'] for p in generate.call_args.args[0]}, {'developer', 'everyone'})
+            self.assertEqual(self.client.get(path+'/wiki').json()['page']['suggestion'], 'Overview')
+            self.assertEqual(self.client.post(path+'/wiki/regenerate').status_code, 204)
+            self.assertFalse(self.client.put(settings, json={'document_ai_enabled': False}).json()['document_ai_enabled'])
+            self.assertFalse(document_wiki.process_one())
+            self.assertFalse(self.client.get(path+'/capabilities').json()['document_ai_enabled'])
+
     def test_role_visibility_before_limit_and_guest_history(self):
         result = self.client.get(self.base+'/search', params={'q': 'common', 'limit': 1})
         self.assertEqual(result.status_code, 200, result.text)
