@@ -62,6 +62,7 @@ export function Documents({ path, documentsEnabled, settingsOpen, tasks, initial
     if (next === view) return
     requestLeave(() => {
       setNotice(''); setError(''); setFileName(''); uploadKey.current = null
+      if (next === 'overview') setCitedWikiRevision(null)
       setView(next)
     })
   }
@@ -131,7 +132,7 @@ export function Documents({ path, documentsEnabled, settingsOpen, tasks, initial
     <div className="view-heading"><h2>{msg('Documents', '문서', '文書')}</h2></div>
     <nav className="view-tabs" aria-label={msg('Documents views', '문서 보기', '文書の表示')}><button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => changeView('library')}>{msg('Library', '문서함', '文書ライブラリ')}</button><button type="button" aria-current={view === 'wiki' ? 'page' : undefined} onClick={() => changeView('wiki')}>{msg('Wiki', '위키', 'Wiki')}</button>{!isGuest && <button type="button" aria-current={view === 'overview' ? 'page' : undefined} onClick={() => changeView('overview')}>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</button>}</nav>
     {view === 'library' && error && <p className="error" role="alert">{error}</p>}{view === 'library' && notice && <p role="status">{notice}</p>}
-    {view === 'wiki' && <WikiPages path={path} isManager={isManager} userId={userId} isGuest={isGuest} readOnly={readOnly}
+    {view === 'wiki' && <WikiPages path={path} openOverview={() => changeView('overview')} isManager={isManager} userId={userId} isGuest={isGuest} readOnly={readOnly}
       initialPageId={initialPageId} initialRevision={initialPageRevision} onScreenDetails={onScreenDetails} onDirtyChange={onDirtyChange} requestLeave={requestLeave} />}
     {view === 'library' && isGuest && <SharedDocuments path={path} initialDocumentId={initialDocumentId}
       initialRevision={initialRevision} initialPassage={initialPassage} onScreenDetails={onScreenDetails} />}
@@ -369,17 +370,37 @@ function Wiki({ path, documentsEnabled, settingsOpen, isManager, openCitation, o
     try {
       await api(path + '/wiki' + endpoint, { method, body: data })
       if (endpoint === '/regenerate') setPage(previous => ({ ...previous, generation_status: 'queued', generation_delayed: false, generation_attempt: 0 }))
-      if (await load() && endpoint !== '/regenerate') setNotice(msg('Saved.', '저장했습니다.', '保存しました。'))
+      if (endpoint === '/reset') {
+        setPage(null); setTitle(''); setBody(''); setLoaded(false)
+        setNotice(msg('Overview reset.', '프로젝트 개요를 초기화했습니다.', 'プロジェクト概要をリセットしました。'))
+      }
+      if (await load() && endpoint !== '/regenerate' && endpoint !== '/reset') setNotice(msg('Saved.', '저장했습니다.', '保存しました。'))
     }
     catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
-  return <section className="document-wiki"><h3>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</h3>
+  function resetOverview() {
+    if (!window.confirm(msg(
+      'Reset the project overview? This removes the current publication, draft, unsaved edits and AI suggestion, and cancels pending generation. Publication history, documents and other wiki pages are kept.',
+      '프로젝트 개요를 초기화할까요? 현재 게시본, 초안, 저장하지 않은 수정 내용과 AI 제안을 삭제하고 진행 중인 생성 작업을 취소합니다. 게시 이력과 원본 문서, 다른 위키 페이지는 유지됩니다.',
+      'プロジェクト概要をリセットしますか？現在の公開内容、下書き、未保存の変更、AI の提案を削除し、生成中の処理を取り消します。公開履歴、元の文書、他の Wiki ページは保持されます。'
+    ))) return
+    act('/reset', 'POST', {
+      expected_version: page.edit_version, expected_suggestion_version: page.suggestion_version,
+      expected_published_revision: page.published_revision, expected_generation: page.generation_id,
+    })
+  }
+  const canReset = isManager && loaded && page && (page.generation_status || page.body || page.suggestion ||
+    page.stale || page.suggestion_stale || page.status === 'published')
+  return <section className="document-wiki"><div className="wiki-pages-heading"><h3>{msg('Project overview', '프로젝트 개요', 'プロジェクト概要')}</h3>
+    {canReset && <button type="button" className="button secondary" disabled={busy || savedPending} onClick={resetOverview}>
+      {msg('Reset overview', '개요 초기화', '概要をリセット')}
+    </button>}</div>
     {isManager && page?.audience_warning && <p role="alert" className="error">{msg('The draft or published overview uses sources that project members cannot read. Review source access or regenerate and review the draft using sources members can access; then publish the reviewed draft.', '초안 또는 게시된 개요에 프로젝트 멤버가 읽을 수 없는 원본이 있습니다. 원본의 접근 권한을 확인하거나 멤버가 접근할 수 있는 원본으로 초안을 다시 생성·검토한 뒤 게시하세요.', '下書きまたは公開済みの概要にプロジェクトメンバーが読めない出典が含まれています。出典のアクセス権を確認するか、メンバーがアクセスできる出典で下書きを再生成・レビューしてから公開してください。')}</p>}
     {(page?.stale || page?.published_stale) && <p role="status">{msg('Sources have changed since this overview was generated.', '개요 생성 후 원본 문서가 변경되었습니다.', '概要の生成後に元文書が変更されました。')}</p>}
     {page?.generation_status && <p role="status">{msg('Suggestion status:', '제안 상태:', '提案の状態:')} {statusLabel(page.generation_status)} {generationMessage(page)} <button type="button" className="date-link" disabled={busy} onClick={() => { setError(''); refreshStatus().catch(failure => setError(failure.message)) }}>{msg('Refresh status', '상태 새로고침', '状態を更新')}</button></p>}
     {!loaded && !error && <p role="status">{msg('Loading wiki…', '위키를 불러오는 중입니다…', 'Wiki を読み込み中…')}</p>}
-    {loaded && (page?.body ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.body}</Markdown></div> : <p>{msg('No published overview yet.', '게시된 개요가 없습니다.', '公開された概要はまだありません。')}</p>)}
+    {loaded && (page?.body || !page?.suggestion) && (page?.body ? <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.body}</Markdown></div> : <p>{msg('No published overview yet.', '게시된 개요가 없습니다.', '公開された概要はまだありません。')}</p>)}
     {!!page?.citations?.length && <ul>{page.citations.map((citation, i) => <li key={i}><button className="date-link" onClick={() => openCitation(citation)}>{citation.label || msg('Source', '출처', '出典')} · {msg('Passage', '본문', '本文')} {citation.ordinal}</button></li>)}</ul>}
     {isManager && loaded && <><form className="form" onSubmit={event => { event.preventDefault(); saveDraft() }}><label>{msg('Wiki title', '위키 제목', 'Wiki のタイトル')}<input value={title} onChange={e => setTitle(e.target.value)} disabled={busy || savedPending} required maxLength={200} /></label><label>{msg('Reviewed content', '검토한 내용', 'レビュー済みの内容')}<textarea value={body} onChange={e => setBody(e.target.value)} disabled={busy || savedPending} rows={8} required maxLength={30000} /></label><button className="button secondary" disabled={busy}>{msg('Save draft', '초안 저장', '下書きを保存')}</button></form>
       {page?.suggestion_stale && <p role="status">{msg('Suggestion sources have changed.', '제안의 원본 문서가 변경되었습니다.', '提案の元文書が変更されています。')}</p>}

@@ -40,8 +40,25 @@ export function WikiMarkdown({ path, body, previews = emptyPreviews }) {
   return <><div className="wiki-pages-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={components}>{body || ''}</Markdown></div>{image && <ImageLightbox source={image} trigger={image.trigger} close={() => setImage(null)} />}</>
 }
 
-export function WikiPages({ path, isManager, userId, isGuest = false, readOnly = false, initialPageId = null, initialRevision = null, onScreenDetails = noop, onDirtyChange = noop, requestLeave = allowLeave }) {
+function OverviewEntry({ overview, name, openOverview }) {
+  const states = {
+    suggestion: label('AI suggestion', 'AI 제안', 'AI の提案'),
+    draft: label('Draft', '초안', '下書き'),
+    published: label('Published', '게시됨', '公開済み'),
+  }
+  const customTitle = overview.title && overview.title !== 'Project overview' && overview.title !== name
+  return <li className="wiki-pages-overview">
+    <button type="button" className="date-link" onClick={openOverview}>
+      <strong>{name}</strong>
+      {customTitle && <span>{overview.title}</span>}
+      <small>{states[overview.state]}{overview.published && overview.state !== 'published' && ' · ' + states.published}</small>
+    </button>
+  </li>
+}
+
+export function WikiPages({ path, openOverview, isManager, userId, isGuest = false, readOnly = false, initialPageId = null, initialRevision = null, onScreenDetails = noop, onDirtyChange = noop, requestLeave = allowLeave }) {
   const [pages, setPages] = useState([])
+  const [overview, setOverview] = useState(null)
   const [filter, setFilter] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchItems, setSearchItems] = useState(null)
@@ -61,7 +78,7 @@ export function WikiPages({ path, isManager, userId, isGuest = false, readOnly =
   const refresh = useCallback(async () => {
     const request = ++revision.current
     setError(''); setLoading(true)
-    try { const result = await api(base + (includeArchived ? '?include_archived=true' : '')); if (request === revision.current) { setPages(result.items); setNext(result.next) } }
+    try { const result = await api(base + (includeArchived ? '?include_archived=true' : '')); if (request === revision.current) { setPages(result.items); setOverview(result.overview ?? null); setNext(result.next) } }
     catch (failure) { if (request === revision.current) setError(failure.message) }
     finally { if (request === revision.current) setLoading(false) }
   }, [base, includeArchived])
@@ -92,7 +109,10 @@ export function WikiPages({ path, isManager, userId, isGuest = false, readOnly =
     return () => { live = false }
   }, [base, pageId, initialPageId, initialRevision])
   useEffect(() => { const live = !creating && !editing && revisionStatus !== 'loading' && revisionStatus !== 'error' && page?.id === pageId && page?.published && (!snapshot || snapshot.revision === page.published.revision); onScreenDetails({ view: 'documents', wiki_page_id: live ? page.id : null, wiki_page_revision: live ? page.published.revision : null }) }, [onScreenDetails, page, pageId, snapshot, editing, creating, revisionStatus])
-  const localMatches = pages.filter(item => (item.draft?.title || item.published?.title || '').toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()))
+  const overviewName = label('Project overview', '프로젝트 개요', 'プロジェクト概要')
+  const matches = title => (title || '').toLocaleLowerCase(locale).includes(searchQuery.toLocaleLowerCase(locale))
+  const showOverview = !isGuest && overview && (matches(overviewName) || matches(overview.title))
+  const localMatches = pages.filter(item => matches(item.draft?.title || item.published?.title))
   const shown = searchItems ? [...localMatches, ...searchItems.filter(item => !localMatches.some(page => page.id === item.id)).map(item => ({ id: item.id, published: item }))] : pages
   return <section className="wiki-pages">
     <div className="wiki-pages-heading"><h3>{label('Wiki pages', '위키 페이지', 'Wiki ページ')}</h3>{!isGuest && !readOnly && <button type="button" className="button primary" onClick={() => { if (!creating) requestLeave(() => { setCreating(true); setPageId(null); setSnapshot(null) }) }}>{label('New page', '새 페이지', '新しいページ')}</button>}</div>
@@ -100,7 +120,9 @@ export function WikiPages({ path, isManager, userId, isGuest = false, readOnly =
     {searchItems && !isGuest && <p className="muted">{label('Search includes published pages and draft titles already loaded in the list.', '게시된 페이지와 목록에 불러온 초안 제목을 검색합니다.', '公開ページと一覧に読み込んだ下書きのタイトルを検索します。')}</p>}
     {isManager && <label className="wiki-pages-archived"><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} />{label('Include archived pages', '보관된 페이지 포함', 'アーカイブ済みページを含む')}</label>}
     {error && <p className="error" role="alert">{error}</p>}{loading && <p role="status">{label('Loading…', '불러오는 중입니다…', '読み込み中…')}</p>}
-    <div className="wiki-pages-layout"><nav aria-label={label('Wiki page list', '위키 페이지 목록', 'Wiki ページ一覧')}><ul>{shown.map(item => <li key={item.id}><button type="button" className="date-link" aria-current={pageId === item.id ? 'page' : undefined} onClick={() => { if (!creating && pageId === item.id && !snapshot) return; requestLeave(() => { setCreating(false); setSnapshot(null); setPageId(item.id); setError('') }) }}>{item.draft?.title || item.published?.title} {item.archived_at && label('(archived)', '(보관됨)', '（アーカイブ済み）')}</button></li>)}</ul>{!loading && !shown.length && <p>{label('No matching pages.', '일치하는 페이지가 없습니다.', '一致するページはありません。')}</p>}{searchItems ? searchNext && <button type="button" className="button secondary" disabled={loading} onClick={() => searchPublished(searchQuery, searchNext)}>{label('More results', '검색 결과 더 보기', '検索結果をさらに表示')}</button> : next && <button type="button" className="button secondary" disabled={loading} onClick={morePages}>{label('Load more', '더 보기', 'さらに表示')}</button>}</nav>
+    <div className="wiki-pages-layout"><nav aria-label={label('Wiki page list', '위키 페이지 목록', 'Wiki ページ一覧')}><ul>
+      {showOverview && <OverviewEntry overview={overview} name={overviewName} openOverview={openOverview} />}
+      {shown.map(item => <li key={item.id}><button type="button" className="date-link" aria-current={pageId === item.id ? 'page' : undefined} onClick={() => { if (!creating && pageId === item.id && !snapshot) return; requestLeave(() => { setCreating(false); setSnapshot(null); setPageId(item.id); setError('') }) }}>{item.draft?.title || item.published?.title} {item.archived_at && label('(archived)', '(보관됨)', '（アーカイブ済み）')}</button></li>)}</ul>{!loading && !showOverview && !shown.length && <p>{label('No matching pages.', '일치하는 페이지가 없습니다.', '一致するページはありません。')}</p>}{searchItems ? searchNext && <button type="button" className="button secondary" disabled={loading} onClick={() => searchPublished(searchQuery, searchNext)}>{label('More results', '검색 결과 더 보기', '検索結果をさらに表示')}</button> : next && <button type="button" className="button secondary" disabled={loading} onClick={morePages}>{label('Load more', '더 보기', 'さらに表示')}</button>}</nav>
       <div className="wiki-pages-content">{creating && <NewWikiPage path={path} base={base} onDirtyChange={onDirtyChange} cancel={() => requestLeave(() => setCreating(false))} created={async id => { setCreating(false); await refresh(); setPageId(id) }} />}
         {revisionStatus === 'loading' && !creating && <p role="status">{label('Loading page version…', '페이지 버전을 불러오는 중입니다…', 'ページのバージョンを読み込み中…')}</p>}
         {page && !creating && revisionStatus !== 'loading' && revisionStatus !== 'error' && <PageDetail key={page.id} path={path} base={base} page={page} setPage={setPage} refresh={refresh} reload={loadPage} isManager={isManager} userId={userId} snapshot={snapshot} setSnapshot={setSnapshot} onEditing={setEditing} onDirtyChange={onDirtyChange} requestLeave={requestLeave} />}</div>

@@ -96,6 +96,36 @@ class WikiApply(WikiVersion):
     expected_suggestion_version: int = Field(ge=0)
 
 
+class WikiReset(WikiApply):
+    expected_published_revision: int = Field(ge=0)
+    expected_generation: int | None = Field(ge=1)
+
+
+def overview_entry(db, project_id, role):
+    """Pin the live overview without copying restricted content into ordinary wiki pages."""
+    if role not in ('admin', 'developer', 'viewer'):
+        return None
+    row = db.execute("""SELECT status, title, body<>'' AS has_draft,
+            draft_dependencies, citations, suggestion IS NOT NULL AS has_suggestion,
+            suggestion_dependencies, suggestion_citations, published_title,
+            published_dependencies, published_citations, body=published_body AND title=published_title AS unchanged
+        FROM project_wiki WHERE project_id=%s""", (project_id,)).fetchone()
+    if not row:
+        return None
+    published = row['status'] == 'published' and not inaccessible(
+        db, project_id, row['published_dependencies'], row['published_citations'], role)
+    if role == 'admin':
+        if row['has_suggestion'] and not inaccessible(
+                db, project_id, row['suggestion_dependencies'], row['suggestion_citations'], role):
+            return {'state': 'suggestion', 'title': None, 'published': published}
+        if row['has_draft'] and not (published and row['unchanged']) and not inaccessible(
+                db, project_id, row['draft_dependencies'], row['citations'], role):
+            return {'state': 'draft', 'title': row['title'], 'published': published}
+    if published:
+        return {'state': 'published', 'title': row['published_title'], 'published': True}
+    return None
+
+
 def router_for(main):
     router = APIRouter()
     User = Depends(main.current_user)
@@ -117,7 +147,7 @@ def router_for(main):
                 return {'page': None}
             row['id'] = row['project_id']
             role = project['role']
-            empty_draft = row['edit_version'] == 0 and not row['body']
+            empty_draft = not row['body']
             row['stale'] = not empty_draft and inaccessible(db, project_id, row['draft_dependencies'], row['citations'], role)
             if empty_draft:
                 row['title'], row['body'] = None, None
@@ -139,8 +169,9 @@ def router_for(main):
                     row['suggestion'], row['suggestion_citations'], row['suggestion_dependencies'] = None, [], None
                 if row['published_stale']:
                     row['published_title'], row['published_body'], row['published_citations'], row['published_dependencies'] = None, None, [], None
-                job = db.execute("""SELECT status,attempt,error,updated_at < now()-interval '30 seconds' AS delayed
+                job = db.execute("""SELECT generation,status,attempt,error,updated_at < now()-interval '30 seconds' AS delayed
                     FROM project_wiki_jobs WHERE project_id=%s""", (project_id,)).fetchone()
+                row['generation_id'] = job['generation'] if job else None
                 row['generation_status'] = job['status'] if job else None
                 if job:
                     row['generation_attempt'] = job['attempt']
@@ -206,6 +237,23 @@ def router_for(main):
             if not row or inaccessible(db, project_id, row['dependencies'], row['citations'], project['role']):
                 raise HTTPException(404, 'Wiki revision not found or no longer available.')
             return row
+
+    @router.post('/api/projects/{project_id}/wiki/reset', status_code=204)
+    def reset_wiki(project_id: main.TaskId, data: WikiReset, user: dict = User):
+        with main.connect() as db:
+            authorize(db, project_id, user, True)
+            # Preserve revision numbers and invalidate stale editors and in-flight worker claims.
+            changed = db.execute("""UPDATE project_wiki SET status='draft',title='Project overview',body='',
+                citations='[]',draft_dependencies='[]',edit_version=edit_version+1,
+                suggestion=NULL,suggestion_citations='[]',suggestion_dependencies=NULL,
+                suggestion_version=suggestion_version+1,published_title=NULL,published_body=NULL,
+                published_citations='[]',published_dependencies=NULL,published_at=NULL,updated_at=now()
+                WHERE project_id=%s AND edit_version=%s AND suggestion_version=%s AND published_revision=%s""",
+                (project_id, data.expected_version, data.expected_suggestion_version, data.expected_published_revision))
+            job = db.execute('DELETE FROM project_wiki_jobs WHERE project_id=%s RETURNING generation',
+                             (project_id,)).fetchone()
+            if not changed.rowcount or (job and job['generation']) != data.expected_generation:
+                raise HTTPException(409, 'The wiki changed; reload before editing.')
 
     @router.post('/api/projects/{project_id}/wiki/regenerate', status_code=204)
     def regenerate_wiki(project_id: main.TaskId, user: dict = User,

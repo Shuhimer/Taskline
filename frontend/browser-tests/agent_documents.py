@@ -62,6 +62,24 @@ def exercise(url, backend):
         assert document_wiki.process_one()
         assert "日本語の概要" in client.get(base + "/wiki").json()["page"]["suggestion"]
 
+        page.get_by_role("button", name="위키", exact=True).click()
+        pinned = page.locator(".wiki-pages-overview button")
+        expect(pinned).to_have_count(1)
+        expect(pinned).to_contain_text("AI 제안")
+        pinned.click()
+        expect(page.locator(".document-wiki .agent-markdown").first).to_contain_text("日本語の概要")
+        reset = page.get_by_role("button", name="개요 초기화")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        reset.click()
+        expect(reset).to_be_visible()
+        page.once("dialog", lambda dialog: dialog.accept())
+        reset.click()
+        expect(page.get_by_text("프로젝트 개요를 초기화했습니다.")).to_be_visible()
+        expect(reset).to_have_count(0)
+        page.get_by_role("button", name="위키", exact=True).click()
+        expect(page.get_by_text("일치하는 페이지가 없습니다.")).to_be_visible()
+        expect(pinned).to_have_count(0)
+
         # Explicit UI preferences override the Korean browser locale for automatic generation.
         page.evaluate("localStorage.setItem('taskline.language', 'en')")
         pid = client.post("/api/projects", data={"name": "QA"}).json()["id"]

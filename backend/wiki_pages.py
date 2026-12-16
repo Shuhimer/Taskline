@@ -5,6 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
 
+if __package__:
+    from .document_wiki import overview_entry
+else:
+    from document_wiki import overview_entry
+
+
 def can_read_revision(role, visibility):
     return (role == 'admin' or visibility == 'everyone' or
             (role in ('developer', 'viewer') and visibility == 'members'))
@@ -126,8 +132,13 @@ def router_for(main):
                 AND (%s='admin' OR (archived_at IS NULL AND ((%s='developer' AND author_id=%s)
                      OR (published_revision>0 AND (published_visibility='everyone' OR (%s='developer' AND published_visibility='members'))))))
                 ORDER BY id DESC LIMIT 51''', (project_id,before,before,include_archived,role,role,role,user['id'],role)).fetchall()
-            return {'items': [view(project, row, user, False) for row in rows[:50]],
-                    'next': rows[49]['id'] if len(rows)>50 else None}
+            result = {'items': [view(project, row, user, False) for row in rows[:50]],
+                      'next': rows[49]['id'] if len(rows)>50 else None}
+            if before is None and project['documents_enabled']:
+                entry = overview_entry(db, project_id, role)
+                if entry:
+                    result['overview'] = entry
+            return result
 
     @router.get(base + '/published-pages')
     def list_published_wiki_pages(project_id: main.TaskId, user: dict = User,

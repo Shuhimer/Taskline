@@ -107,6 +107,44 @@ class WikiTest(unittest.TestCase):
         with self.assertRaises(HTTPException): self.call('', 'GET', user=outsider)
         with self.assertRaises(HTTPException): self.call('', 'PATCH',data=wiki.WikiEdit(title='x',body='x',expected_version=2),user=member)
 
+    def test_overview_entry_and_reset_preserve_history_and_block_stale_changes(self):
+        admin, member, _ = self.users
+        self.call('', 'PATCH', data=wiki.WikiEdit(title='Title', body='Original', expected_version=0), user=admin)
+        with app.connect() as db:
+            self.assertEqual(wiki.overview_entry(db, self.project, 'admin')['state'], 'draft')
+            self.assertIsNone(wiki.overview_entry(db, self.project, 'developer'))
+        self.call('/publish', 'POST', data=wiki.WikiVersion(expected_version=1), user=admin)
+        self.call('/regenerate', 'POST', user=admin)
+        data = wiki.WikiReset(expected_version=1, expected_suggestion_version=0,
+                              expected_published_revision=1, expected_generation=1)
+        with self.assertRaises(HTTPException) as denied:
+            self.call('/reset', 'POST', data=data, user=member)
+        self.assertEqual(denied.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as stale:
+            self.call('/reset', 'POST', data=data.model_copy(update={'expected_generation': None}), user=admin)
+        self.assertEqual(stale.exception.status_code, 409)
+        with app.connect() as db:
+            self.assertEqual(wiki.overview_entry(db, self.project, 'developer')['title'], 'Title')
+            self.assertIsNone(wiki.overview_entry(db, self.project, 'requester'))
+
+        def reset_during_generation(passages, overview_language):
+            self.call('/reset', 'POST', data=data, user=admin)
+            return 'Discard me', []
+
+        with patch.object(wiki, '_generate', side_effect=reset_during_generation):
+            self.assertTrue(wiki.process_one())
+        page = self.call('', 'GET', user=admin)['page']
+        for field in ('body', 'suggestion', 'published_body', 'generation_status'):
+            self.assertIsNone(page[field])
+        self.assertIsNone(self.call('', 'GET', user=member)['page'])
+        with app.connect() as db:
+            self.assertIsNone(wiki.overview_entry(db, self.project, 'admin'))
+            self.assertEqual(db.execute('SELECT count(*) AS n FROM project_documents').fetchone()['n'], 1)
+        self.assertEqual(self.call('/revisions/{revision}', 'GET', revision=1, user=admin)['body'], 'Original')
+        self.call('', 'PATCH', data=wiki.WikiEdit(title='New', body='New', expected_version=page['edit_version']), user=admin)
+        self.call('/publish', 'POST', data=wiki.WikiVersion(expected_version=page['edit_version']+1), user=admin)
+        self.assertEqual(self.call('', 'GET', user=admin)['page']['published_revision'], 2)
+
     def test_first_generation_and_manual_retries_preserve_live_claim(self):
         admin = self.users[0]
         self.call('/regenerate', 'POST', user=admin)
