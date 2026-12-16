@@ -140,6 +140,8 @@ Taskline retains the latest three document versions, including the current versi
 
 In **Project settings → Features**, system administrators can allow the assistant to send accessible documents, published wiki pages and the published project overview to the configured model. Project administrators can control automatic overview suggestions. These settings default to `TASKLINE_DOCUMENT_MODEL_ENABLED` and `TASKLINE_WIKI_ENABLED`, respectively (both `false`). Each saved override takes precedence over its environment default for that project.
 
+The document worker indexes uploads. By default, the API can also process overview suggestions from indexed text if the worker has not claimed a new job after 8 seconds. Set `TASKLINE_WIKI_API_FALLBACK=false` on the API to keep generation on dedicated workers only.
+
 Embeddings and document access recommendations still require `TASKLINE_DOCUMENT_MODEL_ENABLED=true` on the server, even when a project overrides the default in either direction. External agents require `TASKLINE_DOCUMENT_MCP_ENABLED=true` for MCP document tools (default `false`).
 
 Optional semantic search uses `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` and `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS` (required with a model, 1–16000); it uses `OPENAI_BASE_URL` and `OPENAI_API_KEY`. PostgreSQL must have pgvector installed and available. After migrating the application schema, initialize the vector schema and reindex using the deployment's database and model settings:

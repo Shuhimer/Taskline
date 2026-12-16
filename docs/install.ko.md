@@ -125,6 +125,8 @@ Taskline은 현재 버전을 포함해 문서별 최신 3개 버전을 보존합
 
 **프로젝트 설정 → 기능관리**에서 전체 관리자는 에이전트가 사용자의 열람 권한에 따라 문서와 게시된 위키 페이지 및 프로젝트 개요를 설정된 모델로 전송하도록 허용할 수 있습니다. 프로젝트 관리자는 개요 자동 제안 기능을 설정할 수 있습니다. 두 설정의 기본값은 각각 `TASKLINE_DOCUMENT_MODEL_ENABLED`와 `TASKLINE_WIKI_ENABLED`이며 둘 다 기본적으로 `false`입니다. 프로젝트별로 변경해 저장한 값이 환경 변수보다 우선합니다.
 
+새 문서의 색인은 문서 워커가 담당합니다. 기본적으로 워커가 새 개요 제안 요청을 8초 동안 가져가지 않으면 API가 이미 색인된 본문으로 제안을 생성할 수 있습니다. 전용 워커에서만 생성하려면 API에 `TASKLINE_WIKI_API_FALLBACK=false`를 설정하세요.
+
 프로젝트 설정과 관계없이 임베딩과 문서 접근 수준 추천에는 서버의 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`가 필요합니다. 외부 에이전트의 MCP 문서 도구는 `TASKLINE_DOCUMENT_MCP_ENABLED=true`로 별도 활성화합니다(기본값 `false`).
 
 선택적인 의미 검색에는 `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL`과 `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`(모델 사용 시 필수, 1–16000)가 필요하며 `OPENAI_BASE_URL`과 `OPENAI_API_KEY`를 사용합니다. PostgreSQL에 pgvector가 설치되어 있어야 합니다. 앱 마이그레이션 후 DB와 모델 설정을 사용해 벡터 스키마를 초기화하고 재색인합니다.

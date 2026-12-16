@@ -32,6 +32,23 @@ def exercise(url, backend):
             "email": email, "name": "Manager", "password": uuid.uuid4().hex}).ok
         with backend.connect() as db:
             db.execute("UPDATE users SET is_admin=true WHERE email=%s", (email,))
+        # A single Markdown file indexed before AI was enabled, with no worker left running.
+        solo = client.post("/api/projects", data={"name": "Markdown"}).json()["id"]
+        base = f"/api/projects/{solo}"
+        assert client.put(base + "/features", data={"documents_enabled": True, "roster_enabled": False}).ok
+        assert client.post(base + "/documents", multipart={
+            "file": {"name": "프로젝트 개요.md", "mimeType": "text/markdown", "buffer": b"# Project overview"},
+            "request_key": uuid.uuid4().hex, "access_level": "developer"}).ok
+        assert document_search.process_one()
+        assert client.put(base + "/ai-settings", data={"document_ai_enabled": True, "wiki_enabled": True}).ok
+        page.goto(f"/projects/{solo}")
+        page.get_by_role("button", name="Documents", exact=True).click()
+        page.get_by_role("button", name="Project overview", exact=True).click()
+        page.get_by_role("button", name="Generate suggestion").click(timeout=5000)
+        expect(page.get_by_text("Suggestion status: Queued", exact=False)).to_be_visible()
+        expect(page.get_by_text("Review AI suggestion")).to_be_visible(timeout=20000)
+        assert client.get(base + "/wiki").json()["page"]["generation_status"] == "done"
+
         pid = client.post("/api/projects", data={"name": "QA"}).json()["id"]
         backend.app.state.browser_project_id = pid
         path = f"/api/projects/{pid}"

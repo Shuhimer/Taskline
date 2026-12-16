@@ -136,8 +136,14 @@ def router_for(main):
                     row['suggestion'], row['suggestion_citations'], row['suggestion_dependencies'] = None, [], None
                 if row['published_stale']:
                     row['published_title'], row['published_body'], row['published_citations'], row['published_dependencies'] = None, None, [], None
-                job = db.execute('SELECT status FROM project_wiki_jobs WHERE project_id=%s', (project_id,)).fetchone()
+                job = db.execute("""SELECT status,attempt,error,updated_at < now()-interval '30 seconds' AS delayed
+                    FROM project_wiki_jobs WHERE project_id=%s""", (project_id,)).fetchone()
                 row['generation_status'] = job['status'] if job else None
+                if job:
+                    row['generation_attempt'] = job['attempt']
+                    row['generation_delayed'] = job['status'] == 'queued' and job['delayed']
+                    if job['error'] in ('no_sources', 'model_http', 'model_connection', 'model_response'):
+                        row['generation_error'] = job['error']
             return {'page': row}
 
     @router.patch('/api/projects/{project_id}/wiki', status_code=204)
@@ -289,7 +295,7 @@ def _generate(passages):
     return body, citations
 
 
-def process_one():
+def process_one(*, grace_seconds=0):
     """Process one queued project job; reclaim jobs whose worker lease expired."""
     if not generation_available():
         return False
@@ -304,14 +310,16 @@ def process_one():
             error='Generation interrupted',updated_at=now()
             WHERE status='running' AND locked_at < now()-interval '15 minutes' AND attempt>=3""")
         job = db.execute("""SELECT project_id,generation,attempt FROM project_wiki_jobs
-            WHERE attempt<3 AND ((status='queued' AND updated_at<=now())
+            WHERE attempt<3 AND ((status='queued' AND updated_at<=now()
+                AND (attempt>0 OR updated_at<=now() - (%s * interval '1 second')))
                 OR (status='running' AND locked_at < now()-interval '15 minutes'))
-            ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1""").fetchone()
+            ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT 1""", (grace_seconds,)).fetchone()
         if not job:
             return False
         claim_token = secrets.token_urlsafe(24)
         job['attempt'] += 1
         db.execute("UPDATE project_wiki_jobs SET status='running',attempt=%s,locked_at=now(),claim_token=%s,error=NULL WHERE project_id=%s", (job['attempt'], claim_token, job['project_id']))
+    failure = 'Generation failed'
     try:
         with main.connect() as db:
             if not generation_enabled(db, job['project_id']):
@@ -326,6 +334,7 @@ def process_one():
             ) SELECT document_id,title,version_id,revision,ordinal,page,content FROM ranked
               WHERE passage_rank<=2 ORDER BY passage_rank,updated_at DESC,document_id DESC LIMIT 36""", (job['project_id'],)).fetchall()
         if not passages:
+            failure = 'no_sources'
             raise ValueError('No indexed passages')
         for row in passages:
             row['content'] = row['content'][:4000]
@@ -342,16 +351,18 @@ def process_one():
         try:
             body, citations = _generate(passages)
         except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+            reason = ('model_http' if isinstance(exc, httpx.HTTPStatusError) else
+                      'model_connection' if isinstance(exc, httpx.RequestError) else 'model_response')
             retryable = (not isinstance(exc, httpx.HTTPStatusError)
                          or exc.response.status_code in (408, 429)
                          or 500 <= exc.response.status_code < 600)
             retry = retryable and job['attempt'] < 3
             with main.connect() as db:
                 db.execute("""UPDATE project_wiki_jobs SET status=%s,locked_at=NULL,claim_token=NULL,
-                    error='Generation failed',updated_at=now()+(%s * interval '1 second')
+                    error=%s,updated_at=now()+(%s * interval '1 second')
                     WHERE project_id=%s AND status='running' AND generation=%s AND claim_token=%s
                         AND locked_at > now()-interval '15 minutes'""",
-                    ('queued' if retry else 'failed', 2 ** job['attempt'] if retry else 0,
+                    ('queued' if retry else 'failed', reason, 2 ** job['attempt'] if retry else 0,
                      job['project_id'], job['generation'], claim_token))
             return True
         with main.connect() as db:
@@ -372,7 +383,7 @@ def process_one():
                 db.execute("UPDATE project_wiki_jobs SET status='queued',attempt=0,locked_at=NULL,claim_token=NULL,updated_at=now() WHERE project_id=%s", (job['project_id'],))
     except Exception:
         with main.connect() as db:
-            db.execute("""UPDATE project_wiki_jobs SET status='failed',locked_at=NULL,claim_token=NULL,error='Generation failed',updated_at=now()
+            db.execute("""UPDATE project_wiki_jobs SET status='failed',locked_at=NULL,claim_token=NULL,error=%s,updated_at=now()
                 WHERE project_id=%s AND status='running' AND generation=%s AND claim_token=%s
-                    AND locked_at > now()-interval '15 minutes'""", (job['project_id'], job['generation'], claim_token))
+                    AND locked_at > now()-interval '15 minutes'""", (failure, job['project_id'], job['generation'], claim_token))
     return True

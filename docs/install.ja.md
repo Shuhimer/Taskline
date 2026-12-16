@@ -122,6 +122,8 @@ Taskline は現在の版を含む文書ごとの最新3バージョンを保持�
 
 **プロジェクト設定 → 機能管理**で、システム管理者はアシスタントがユーザーの閲覧できる文書、公開済みの Wiki ページとプロジェクト概要を設定済みのモデルに送信することを許可できます。プロジェクト管理者は概要の自動提案を設定できます。既定値はそれぞれ `TASKLINE_DOCUMENT_MODEL_ENABLED` と `TASKLINE_WIKI_ENABLED` で、どちらも初期値は `false` です。プロジェクトごとに変更して保存した値が環境変数より優先されます。
 
+新規文書のインデックス登録は文書ワーカーが行います。既定では、ワーカーが新しい概要生成ジョブを8秒以内に取得しない場合、API が登録済みの本文から提案を生成できます。専用ワーカーのみで生成するには API に `TASKLINE_WIKI_API_FALLBACK=false` を設定してください。
+
 プロジェクト設定にかかわらず、埋め込みと文書のアクセスレベルの推奨にはサーバーの `TASKLINE_DOCUMENT_MODEL_ENABLED=true` が必要です。外部エージェントの MCP 文書ツールは `TASKLINE_DOCUMENT_MCP_ENABLED=true` で別途有効にします（既定値 `false`）。
 
 オプションの意味検索には `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` と `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`（モデル使用時に必須、1–16000）が必要で、`OPENAI_BASE_URL` と `OPENAI_API_KEY` を使用します。PostgreSQL に pgvector が必要です。アプリのマイグレーション後、DB とモデルの設定を使ってベクトルスキーマを初期化し再インデックスします。

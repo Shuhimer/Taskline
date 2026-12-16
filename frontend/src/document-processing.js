@@ -39,7 +39,8 @@ export function refreshGeneration(previous, latest) {
   if (!previous) return latest.edit_version === 0 ? latest : null
   // Keep the local draft and its expected edit version together.
   const next = { ...previous }
-  for (const field of ['generation_status', 'suggestion', 'suggestion_citations', 'suggestion_stale',
+  for (const field of ['generation_status', 'generation_attempt', 'generation_error', 'generation_delayed',
+    'suggestion', 'suggestion_citations', 'suggestion_stale',
     'suggestion_version', 'published_stale', 'audience_warning', 'stale']) {
     next[field] = latest[field]
   }

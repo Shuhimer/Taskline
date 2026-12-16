@@ -197,6 +197,18 @@ async def agent_history_cleanup():
             await asyncio.to_thread(heartbeat, "cleanup", 3600, "purge failed")
 
 
+async def overview_fallback():
+    """Leave file extraction to the worker. Only consume overdue overview jobs."""
+    if os.getenv("TASKLINE_WIKI_API_FALLBACK", "true").lower() != "true":
+        return
+    while document_wiki.generation_available():
+        await asyncio.sleep(3)
+        try:
+            await asyncio.to_thread(document_wiki.process_one, grace_seconds=8)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not process queued project overview")
+
+
 @asynccontextmanager
 async def lifespan(_app):
     _app.state.sso_provider = sso.load_provider()
@@ -205,6 +217,7 @@ async def lifespan(_app):
         if os.getenv("TASKLINE_AUTO_MIGRATE", "true").lower() == "true":
             migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
+    overview = asyncio.create_task(overview_fallback())
     cleanup = asyncio.create_task(agent_history_cleanup())
     reminders = asyncio.create_task(notifications.reminder_loop(connect, heartbeat))
     deliveries = asyncio.create_task(external_notifications.delivery_loop(connect, heartbeat))
@@ -212,7 +225,7 @@ async def lifespan(_app):
     try:
         yield
     finally:
-        for background in (cleanup, reminders, deliveries, recurring_tasks):
+        for background in (cleanup, reminders, deliveries, recurring_tasks, overview):
             background.cancel()
             try:
                 await background

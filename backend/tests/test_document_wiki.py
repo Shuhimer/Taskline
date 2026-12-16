@@ -127,6 +127,35 @@ class WikiTest(unittest.TestCase):
             updated = db.execute('SELECT * FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()
             self.assertEqual((updated['generation'], updated['status'], updated['claim_token']), (2, 'queued', None))
 
+    def test_api_fallback_respects_worker_grace_and_claim(self):
+        self.call('/regenerate', 'POST', user=self.users[0])
+        self.assertFalse(wiki.process_one(grace_seconds=8))
+        with app.connect() as db:
+            db.execute("UPDATE project_wiki_jobs SET updated_at=now()-interval '31 seconds' WHERE project_id=%s",
+                       (self.project,))
+        self.assertTrue(self.call('', 'GET', user=self.users[0])['page']['generation_delayed'])
+
+        def generate(passages):
+            self.assertFalse(wiki.process_one())
+            return 'Generated [1]', [dict(document_id=self.doc, version_id=self.version, revision=1,
+                                         ordinal=0, page=1, label=1)]
+
+        with patch.object(wiki, '_generate', side_effect=generate) as model:
+            self.assertTrue(wiki.process_one(grace_seconds=8))
+            self.assertFalse(wiki.process_one())
+            model.assert_called_once()
+        self.assertEqual(self.call('', 'GET', user=self.users[0])['page']['generation_status'], 'done')
+
+    def test_no_eligible_sources_explained_without_model_call(self):
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (self.doc,))
+        self.call('/regenerate', 'POST', user=self.users[0])
+        with patch.object(wiki, '_generate') as model:
+            self.assertTrue(wiki.process_one())
+            model.assert_not_called()
+        page = self.call('', 'GET', user=self.users[0])['page']
+        self.assertEqual((page['generation_status'], page['generation_error']), ('failed', 'no_sources'))
+
     def test_generation_preserves_edits_and_citations_become_stale(self):
         admin = self.users[0]
         self.call('', 'PATCH', data=wiki.WikiEdit(title='Mine',body='Manual',expected_version=0), user=admin)
@@ -179,6 +208,8 @@ class WikiTest(unittest.TestCase):
                 with app.connect() as db:
                     job=db.execute("""SELECT status,attempt,claim_token,locked_at,
                         extract(epoch from (updated_at-now())) AS remaining FROM project_wiki_jobs WHERE project_id=%s""", (self.project,)).fetchone()
+                page = self.call('', 'GET', user=self.users[0])['page']
+                self.assertEqual((page['generation_attempt'], page['generation_error']), (attempt, 'model_connection'))
                 self.assertEqual(job['attempt'],attempt)
                 self.assertEqual(job['status'],'failed' if attempt==3 else 'queued')
                 self.assertIsNone(job['claim_token'])
