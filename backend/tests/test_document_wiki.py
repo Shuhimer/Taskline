@@ -127,6 +127,23 @@ class WikiTest(unittest.TestCase):
             updated = db.execute('SELECT * FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()
             self.assertEqual((updated['generation'], updated['status'], updated['claim_token']), (2, 'queued', None))
 
+    def test_request_language_reaches_model_and_survives_duplicate_clicks(self):
+        response = httpx.Response(200, request=httpx.Request('POST', 'https://example.test/'),
+                                  json={'choices': [{'message': {'content': '{"content":"Text [1]","citations":[1]}'}}]})
+        for header, expected, heading in [('ko-KR,en;q=0.8', 'Korean', '개요'),
+                                          ('en;q=0.5,ja-JP', 'Japanese', '概要'),
+                                          ('fr-FR', 'English', 'Overview')]:
+            with self.subTest(header=header), patch.object(wiki.httpx, 'Client') as client:
+                post = client.return_value.__enter__.return_value.post
+                post.return_value = response
+                self.call('/regenerate', 'POST', user=self.users[0], accept_language=header)
+                self.call('/regenerate', 'POST', user=self.users[0], accept_language='en')
+                self.assertTrue(wiki.process_one())
+                prompt = post.call_args.kwargs['json']['messages'][0]['content']
+                self.assertIn('in ' + expected, prompt)
+                self.assertIn(heading, prompt)
+                self.assertEqual(self.call('', 'GET', user=self.users[0])['page']['generation_status'], 'done')
+
     def test_api_fallback_respects_worker_grace_and_claim(self):
         self.call('/regenerate', 'POST', user=self.users[0])
         self.assertFalse(wiki.process_one(grace_seconds=8))
@@ -135,7 +152,7 @@ class WikiTest(unittest.TestCase):
                        (self.project,))
         self.assertTrue(self.call('', 'GET', user=self.users[0])['page']['generation_delayed'])
 
-        def generate(passages):
+        def generate(passages, overview_language):
             self.assertFalse(wiki.process_one())
             return 'Generated [1]', [dict(document_id=self.doc, version_id=self.version, revision=1,
                                          ordinal=0, page=1, label=1)]
@@ -187,7 +204,7 @@ class WikiTest(unittest.TestCase):
 
     def test_project_disabled_during_generation_discards_result(self):
         with app.connect() as db: wiki.enqueue_document(db,self.project,self.doc,1)
-        def generate(passages):
+        def generate(passages, overview_language):
             with app.connect() as db:
                 db.execute('UPDATE projects SET documents_enabled=false WHERE id=%s', (self.project,))
             return ('Generated [1]', [{'label':1,'document_id':self.doc,'version_id':self.version,'revision':1,'ordinal':0,'page':1}])
@@ -276,7 +293,7 @@ class WikiTest(unittest.TestCase):
                 db.execute("INSERT INTO document_passages(version_id,ordinal,content) VALUES(%s,%s,'Passage')", (self.version,ordinal))
             wiki.enqueue_document(db,self.project,self.doc,1)
         seen = []
-        def generate(passages):
+        def generate(passages, overview_language):
             seen.extend(passages)
             source = passages[0]
             citation = {'label':1, **{k:source[k] for k in ('document_id','version_id','revision','ordinal','page')}}

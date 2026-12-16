@@ -9,9 +9,14 @@ import secrets
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import File, Form, HTTPException, Query, UploadFile
+from fastapi import File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, StringConstraints, model_validator
+
+if __package__:
+    from .locale_messages import language
+else:
+    from locale_messages import language
 
 MAX_DOCUMENT = 10 * 1024 * 1024
 RETAINED_VERSIONS = 3
@@ -172,7 +177,8 @@ def prune_versions(db, document_id):
 
 
 def upload_document(connect, project_id, user, file, request_key, *, document_id=None,
-                    expected_current_version=None, title=None, description='', task_id=None, access_level=None):
+                    expected_current_version=None, title=None, description='', task_id=None, access_level=None,
+                    overview_language='en'):
     if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', request_key):
         raise HTTPException(422, 'Invalid document request key.')
     # Authorize before consuming or storing the uploaded content.
@@ -243,7 +249,7 @@ def upload_document(connect, project_id, user, file, request_key, *, document_id
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id''',
                 (document_id,revision,key,filename,content_type,len(data),digest,user['id'])).fetchone()['id']
             db.execute('UPDATE project_documents SET current_version_id=%s,recommended_access_level=NULL,updated_at=now() WHERE id=%s', (version_id,document_id))
-            db.execute('INSERT INTO document_jobs(version_id) VALUES(%s)', (version_id,))
+            db.execute('INSERT INTO document_jobs(version_id,overview_language) VALUES(%s,%s)', (version_id,overview_language))
             db.execute('''UPDATE document_upload_intents SET state='complete',document_id=%s,version_id=%s,claim_token=NULL,lease_until=NULL,updated_at=now()
                 WHERE project_id=%s AND user_id=%s AND request_key=%s''', (document_id,version_id,project_id,user['id'],request_key))
             if revision > RETAINED_VERSIONS:
@@ -393,13 +399,17 @@ def install_documents(app, connect, User):
     def create_document(project_id: int, user: User, file: Annotated[UploadFile, File()], request_key: Annotated[str, Form()],
                         title: Annotated[str | None, Form()] = None, description: Annotated[str, Form()] = '',
                         task_id: Annotated[int | None, Form(gt=0)] = None,
-                        access_level: Annotated[Literal['everyone', 'developer', 'admin'] | None, Form()] = None):
-        return upload_document(connect,project_id,user,file,request_key,title=title,description=description,task_id=task_id,access_level=access_level)
+                        access_level: Annotated[Literal['everyone', 'developer', 'admin'] | None, Form()] = None,
+                        accept_language: Annotated[str | None, Header()] = None):
+        return upload_document(connect,project_id,user,file,request_key,title=title,description=description,task_id=task_id,access_level=access_level,
+                               overview_language=language(accept_language))
 
     @app.post('/api/projects/{project_id}/documents/{document_id}/versions', status_code=201)
     def create_document_version(project_id: int, document_id: int, user: User, file: Annotated[UploadFile, File()],
-                                request_key: Annotated[str, Form()], expected_current_version: Annotated[int, Form(gt=0)]):
-        return upload_document(connect,project_id,user,file,request_key,document_id=document_id,expected_current_version=expected_current_version)
+                                request_key: Annotated[str, Form()], expected_current_version: Annotated[int, Form(gt=0)],
+                                accept_language: Annotated[str | None, Header()] = None):
+        return upload_document(connect,project_id,user,file,request_key,document_id=document_id,expected_current_version=expected_current_version,
+                               overview_language=language(accept_language))
 
     @app.patch('/api/projects/{project_id}/documents/{document_id}')
     def update_document(project_id: int, document_id: int, data: DocumentPatch, user: User):

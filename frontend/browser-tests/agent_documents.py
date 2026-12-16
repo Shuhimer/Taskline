@@ -23,7 +23,7 @@ def exercise(url, backend):
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
-        page = browser.new_page(base_url=url, locale="en-US", viewport={"width": 1366, "height": 768})
+        page = browser.new_page(base_url=url, locale="ko-KR", viewport={"width": 1366, "height": 768})
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         client = page.request
@@ -36,19 +36,34 @@ def exercise(url, backend):
         solo = client.post("/api/projects", data={"name": "Markdown"}).json()["id"]
         base = f"/api/projects/{solo}"
         assert client.put(base + "/features", data={"documents_enabled": True, "roster_enabled": False}).ok
-        assert client.post(base + "/documents", multipart={
+        upload_result = client.post(base + "/documents", multipart={
             "file": {"name": "프로젝트 개요.md", "mimeType": "text/markdown", "buffer": b"# Project overview"},
-            "request_key": uuid.uuid4().hex, "access_level": "developer"}).ok
+            "request_key": uuid.uuid4().hex, "access_level": "developer"})
+        assert upload_result.ok
+        doc = upload_result.json()
         assert document_search.process_one()
         assert client.put(base + "/ai-settings", data={"document_ai_enabled": True, "wiki_enabled": True}).ok
         page.goto(f"/projects/{solo}")
-        page.get_by_role("button", name="Documents", exact=True).click()
-        page.get_by_role("button", name="Project overview", exact=True).click()
-        page.get_by_role("button", name="Generate suggestion").click(timeout=5000)
-        expect(page.get_by_text("Suggestion status: Queued", exact=False)).to_be_visible()
-        expect(page.get_by_text("Review AI suggestion")).to_be_visible(timeout=20000)
+        page.get_by_role("button", name="문서", exact=True).click()
+        page.get_by_role("button", name="프로젝트 개요", exact=True).click()
+        page.get_by_role("button", name="제안 생성").click(timeout=5000)
+        expect(page.get_by_text("제안 상태: 대기 중", exact=False)).to_be_visible()
+        expect(page.get_by_text("AI 제안 검토")).to_be_visible(timeout=20000)
         assert client.get(base + "/wiki").json()["page"]["generation_status"] == "done"
 
+        expect(page.locator(".document-wiki .agent-markdown").first).to_contain_text("한국어 개요")
+        # A new version triggers automatic generation in the uploader's language.
+        assert client.post(f"{base}/documents/{doc['id']}/versions", headers={"Accept-Language": "ja-JP"},
+                           multipart={"file": {"name": "overview.md", "mimeType": "text/markdown",
+                                               "buffer": b"# Updated overview"},
+                                      "request_key": uuid.uuid4().hex,
+                                      "expected_current_version": str(doc["current_version"]["id"])}).ok
+        assert document_search.process_one()
+        assert document_wiki.process_one()
+        assert "日本語の概要" in client.get(base + "/wiki").json()["page"]["suggestion"]
+
+        # Explicit UI preferences override the Korean browser locale for automatic generation.
+        page.evaluate("localStorage.setItem('taskline.language', 'en')")
         pid = client.post("/api/projects", data={"name": "QA"}).json()["id"]
         backend.app.state.browser_project_id = pid
         path = f"/api/projects/{pid}"
@@ -91,6 +106,7 @@ def exercise(url, backend):
         assert document_wiki.process_one()
         expect(page.get_by_text("Review AI suggestion")).to_be_visible(timeout=10000)
         expect(body).to_have_value("Keep this draft")
+        assert backend.app.state.overview_languages == ["Korean", "Japanese", "English"]
         expect(page.get_by_text("Sources have changed", exact=False)).to_have_count(0)
         retry = page.get_by_role("button", name="Retry original request")
         expect(retry).to_be_visible(timeout=16000)
@@ -132,12 +148,18 @@ def run():
     def ui(project_id: int):
         return FileResponse(dist / "index.html")
 
+    api.state.overview_languages = []
+
     @api.post("/v1/chat/completions", include_in_schema=False)
     async def model(request: Request):
         data = await request.json()
         messages = data["messages"]
         if "tools" not in data:
-            message = {"content": json.dumps({"content": "Overview [1]", "citations": [1]})}
+            prompt = messages[0]["content"]
+            language = next(lang for lang in ("Korean", "English", "Japanese") if f"in {lang}" in prompt)
+            api.state.overview_languages.append(language)
+            title = {"Korean": "한국어 개요", "Japanese": "日本語の概要", "English": "Overview"}[language]
+            message = {"content": json.dumps({"content": title + " [1]", "citations": [1]})}
         elif messages[-1]["role"] == "tool":
             message = {"content": json.loads(messages[-1]["content"])["passages"][0]["content"]}
         else:

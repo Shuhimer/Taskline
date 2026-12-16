@@ -382,6 +382,7 @@ ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_title text,
     ADD COLUMN IF NOT EXISTS edit_version bigint NOT NULL DEFAULT 0;
 ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS claim_token text;
 ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 0;
+ALTER TABLE project_wiki_jobs ADD COLUMN IF NOT EXISTS overview_language text NOT NULL DEFAULT 'en';
 ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS suggestion_version bigint NOT NULL DEFAULT 0;
 ALTER TABLE project_wiki ADD COLUMN IF NOT EXISTS published_revision bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS wiki_revisions (
@@ -416,6 +417,7 @@ CREATE TABLE IF NOT EXISTS document_jobs (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS document_jobs_claimable ON document_jobs(status, lease_until);
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS overview_language text NOT NULL DEFAULT 'en';
 CREATE TABLE IF NOT EXISTS document_passages (
   version_id bigint NOT NULL REFERENCES document_versions(id) ON DELETE CASCADE,
   ordinal integer NOT NULL CHECK (ordinal >= 0),

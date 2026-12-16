@@ -37,7 +37,7 @@ def claim_job():
         db.execute("""UPDATE document_jobs SET status='failed', error='processing_interrupted',
                    claim_token=NULL, lease_until=NULL, updated_at=now()
                    WHERE status='processing' AND lease_until < now() AND attempt>=3""")
-        job = db.execute("""SELECT j.version_id, j.attempt, v.storage_key, v.filename, v.sha256, v.revision,
+        job = db.execute("""SELECT j.version_id, j.attempt, j.overview_language, v.storage_key, v.filename, v.sha256, v.revision,
                 d.id AS document_id, d.project_id
             FROM document_jobs j JOIN document_versions v ON v.id=j.version_id
             JOIN project_documents d ON d.id=v.document_id
@@ -122,7 +122,7 @@ def finish_job(job, passages=None, retry=False, error_code="invalid_document"):
         except ImportError:
             document_wiki = None
         if document_wiki:
-            document_wiki.enqueue_document(db, job['project_id'], job['document_id'], job['revision'])
+            document_wiki.enqueue_document(db, job['project_id'], job['document_id'], job['revision'], job['overview_language'])
     return True
 
 
