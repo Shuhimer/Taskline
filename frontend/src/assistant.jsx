@@ -32,6 +32,21 @@ const labels = {
   set_availability: tr("Change availability", "근무 가능률 변경", "勤務可能率を変更"),
   set_project_features: tr("Change project features", "프로젝트 기능 변경", "プロジェクト機能を変更"),
   monthly_roster: tr('View monthly schedule', '월별 근무표 조회', '月別勤務表を表示'),
+  search_knowledge: tr('Search documents, wiki and overview', '문서·위키·개요 통합 검색', '文書・Wiki・概要を検索'),
+  list_project_documents: tr('List project documents', '프로젝트 문서 목록 조회', 'プロジェクト文書一覧を表示'),
+  list_task_documents: tr('List linked documents', '연결 문서 조회', '関連文書を表示'),
+  document_metadata: tr('Check document status and versions', '문서 상태 및 버전 조회', '文書の状態とバージョンを表示'),
+  compare_document_versions: tr('Compare document versions', '문서 버전 비교', '文書のバージョンを比較'),
+  document_impact: tr('Check document impact', '문서 변경 영향 확인', '文書の変更による影響を確認'),
+  knowledge_relations: tr('Find linked items', '연결된 항목 찾기', '関連項目を検索'),
+  overview_status: tr('Check overview generation', '개요 생성 상태 조회', '概要生成の状態を確認'),
+  regenerate_wiki: tr('Generate overview suggestion', '프로젝트 개요 제안 생성', '概要の提案を生成'),
+  retry_document_index: tr('Retry document indexing', '문서 색인 재시도', '文書の索引作成を再試行'),
+  create_task_from_document: tr('Create task from document', '문서 기반 태스크 생성', '文書からタスクを作成'),
+  link_document_task: tr('Link document to task', '태스크에 문서 연결', 'タスクに文書をリンク'),
+  unlink_document_task: tr('Unlink document from task', '태스크와 문서 연결 해제', 'タスクと文書のリンクを解除'),
+  create_document_version_markdown: tr('Upload new Markdown version', '새 마크다운 버전 등록', 'Markdown の新バージョンを登録'),
+  update_wiki_draft: tr('Replace wiki draft', '위키 초안 교체', 'Wiki の下書きを置換'),
   recent_documents: tr('View recent documents', '최근 문서 조회', '最近の文書を表示'),
   search_documents: tr('Search documents', '문서 검색', '文書を検索'),
   read_document_passages: tr('Read document passages', '문서 본문 조회', '文書の本文を表示'),
@@ -59,6 +74,7 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
   const [state, setState] = useState(applied ? 'done' : '')
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
+  const [receipt, setReceipt] = useState(null)
   const inFlight = useRef(false)
   const execution = proposalExecution(action, historyId, historyIndex)
   const upload = execution.kind === 'upload'
@@ -70,10 +86,15 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
     for (const item of Array.isArray(value) ? value : [value]) if (item != null) query.append(key, String(item))
   }
   const target = action.path + (query.size ? '?' + query.toString() : '')
+  const warning = {
+    create_task_from_document: tr('Project members can read the new task, even if the source is restricted.', '원본 문서의 공개 범위와 관계없이 프로젝트 멤버가 새 태스크의 내용을 볼 수 있습니다.', '元の文書に制限があってもプロジェクトメンバーが新しいタスクを閲覧できます。'),
+    create_document_version_markdown: tr('The new version inherits the document audience. On public documents this includes guests.', '새 버전에는 기존 문서의 공개 범위가 적용됩니다. 전체 공개 문서라면 게스트도 볼 수 있습니다.', '新しい版は文書の公開範囲を引き継ぎます。全員に公開された文書はゲストも閲覧できます。'),
+    update_wiki_draft: tr('This replaces the entire draft. Review the text before applying.', '초안 전체가 교체됩니다. 적용하기 전에 내용을 확인하세요.', '下書き全体を置き換えます。適用前に内容を確認してください。'),
+  }[action.name]
   async function apply() {
     if (inFlight.current || applied || state === 'done') return
     if (execution.kind === 'unavailable') return
-    if (review.confirm && !window.confirm((labels[action.name] || action.name) + '\n' + review.target + '\n\n' + tr('Apply this change? Check the target and details before continuing.', '이 변경을 적용할까요? 계속하기 전에 대상과 내용을 확인하세요.', 'この変更を適用しますか？続行する前に対象と内容を確認してください。'))) return
+    if (review.confirm && !window.confirm((labels[action.name] || action.name) + '\n' + review.target + (warning ? '\n' + warning : '') + '\n\n' + tr('Apply this change? Check the target and details before continuing.', '이 변경을 적용할까요? 계속하기 전에 대상과 내용을 확인하세요.', 'この変更を適用しますか？続行する前に対象と内容を確認してください。'))) return
     if (['issue_token', 'revoke_token'].includes(action.name)) { openToken(); return }
     if (action.name === 'logout') { logout(); return }
     inFlight.current = true
@@ -87,6 +108,10 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
         if (upload) { body = new FormData(); body.append('file', file) }
         result = await api(target.slice(4), { method: action.method, body })
       }
+      const destination = { create_task_from_document: 'task', create_markdown_document: 'document',
+        create_document_version_markdown: 'document', create_wiki_draft: 'wiki_page', update_wiki_draft: 'wiki_page' }[action.name]
+      const project = action.path.match(/^\/api(\/projects\/\d+)\//)?.[1]
+      if (project && destination && result?.id) setReceipt({ ...result, href: project + '?' + destination + '=' + result.id })
       setState('done')
       onApplied(storedMutation)
       record((labels[action.name] || action.name) + tr(" applied ") + (result?.id ? '#' + result.id : ''))
@@ -96,6 +121,9 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
   }
   return <div className="agent-proposal"><strong>{labels[action.name] || action.name}</strong>
     <p>{tr('Target', '대상', '対象')}: {review.target}</p>
+    {warning && <p>{warning}</p>}
+    {receipt && <a href={receipt.href}>{tr('Open result', '결과 열기', '結果を開く')} #{receipt.id}
+      {receipt.edit_version && ' · ' + tr('Draft edit version', '초안 수정 버전', '下書き編集バージョン') + ' ' + receipt.edit_version}</a>}
     {!!review.rows.length && <dl>{review.rows.map((row, index) => <div key={index}><dt>{row.label}</dt><dd>{Object.hasOwn(row, 'before') ? <>{row.before} → {row.after}</> : row.value}</dd></div>)}</dl>}
     <details><summary>{tr('Request details', '요청 세부 정보', 'リクエストの詳細')}</summary><small>{action.method} {target}</small>{action.body && <pre>{JSON.stringify(action.body, null, 2)}</pre>}</details>
     {upload && <input aria-label={tr("File to attach")} type="file" onChange={e => setFile(e.target.files[0])} />}
@@ -111,6 +139,7 @@ function plainClick(event) {
 }
 
 function citationHref(source) {
+  if (source.kind === 'document_metadata') return '/projects/' + source.project_id + '?document=' + source.document_id + (source.superseded ? '&revision=' + source.revision + '&passage=0' : '')
   if (source.kind === 'wiki_page') return '/projects/' + source.project_id + '?wiki_page=' + source.page_id + '&wiki_page_revision=' + source.revision
   if (source.kind === 'wiki') return '/projects/' + source.project_id + '?wiki=1&wiki_revision=' + source.revision
   const query = new URLSearchParams({document: String(source.document_id), revision: String(source.revision), passage: String(source.ordinal)})
@@ -147,6 +176,11 @@ function WikiCitationDialog({ source, close, trigger, navigate }) {
     {error && <p role="alert" className="error">{error}</p>}
     {page && <><h3>{page.title}</h3>{source.kind === 'wiki_page' ? <Suspense fallback={<p role="status">{tr('Loading source…', '출처를 불러오는 중입니다…', '出典を読み込み中…')}</p>}><WikiMarkdown path={path} body={page.content} /></Suspense> :
       <div className="agent-markdown"><Markdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null}}>{page.content}</Markdown></div>}
+      {source.kind === 'wiki' && !!page.sources?.length && <ul>{page.sources.map(item =>
+        <li key={item.label}><a href={citationHref(item)} onClick={event => {
+          if (plainClick(event)) { event.preventDefault(); close(); navigate(citationHref(item)) }
+        }}>[{item.label}] {tr('Document', '문서', '文書')} #{item.document_id} · {tr('Version', '버전', 'バージョン')} {item.revision}</a></li>
+      )}</ul>}
       <p><a href={citationHref(source)} onClick={event => { if (plainClick(event)) { event.preventDefault(); close(); navigate(citationHref(source)) } }}>{tr('Open full wiki page', '전체 위키 페이지 열기', 'Wiki ページ全体を開く')}</a></p></>}
   </dialog>
 }
@@ -164,7 +198,8 @@ function contextLabel(screen) {
       pending: tr('Queued', '대기 중', '待機中'), processing: tr('Processing', '처리 중', '処理中'),
       ready: tr('Searchable', '본문 검색 가능', '本文検索可能'), failed: tr('Extraction failed', '본문 추출 실패', '本文抽出に失敗'),
     }[screen.document_status]
-    return [screen.document_title || '#' + screen.document_id, version, status].filter(Boolean).join(' · ')
+    const passage = screen.passage_ordinal != null && tr('Passage', '본문 구간', '本文の区間') + ' ' + screen.passage_ordinal
+    return [screen.document_title || '#' + screen.document_id, version, passage, status].filter(Boolean).join(' · ')
   }
   if (screen.project_overview) return tr('Project overview', '프로젝트 개요', 'プロジェクト概要')
   if (screen.wiki_page_id) return [tr('Published wiki page', '게시된 위키 페이지', '公開済み Wiki ページ') + ' #' + screen.wiki_page_id, version].filter(Boolean).join(' · ')
@@ -261,7 +296,7 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
             return (href?.includes('document=') || href?.includes('wiki=') || href?.includes('wiki_page=')) && !source ? <span>{children}</span> : <a href={href} onClick={source ? event => openCitation(event, source) : event => { if (href?.startsWith('/projects/') && plainClick(event)) { event.preventDefault(); navigate(href) } }}>{children}</a>
           }}}>{turn.content + (turn.receipts?.length ? '\n\n' + receiptText(turn.receipts) : '')}</Markdown></div> : turn.role === 'assistant' ? null : <p>{turn.content}</p>}
         {!!turn.sources?.length && <div className="agent-sources"><strong>{tr('Sources consulted', '참고 문서', '参照した文書')}</strong><ol>
-          {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)} onClick={event => openCitation(event, source)}>{source.title}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}{source.superseded === true && !['wiki', 'wiki_page'].includes(source.kind) && <> · {tr('Previous version', '이전 버전', '以前のバージョン')}</>}</a></li>)}
+          {turn.sources.map((source, index) => <li key={index}><a href={citationHref(source)} onClick={event => openCitation(event, source)}>{source.title}{source.kind === 'document_metadata' && <> · {tr('File details', '파일 정보', 'ファイル情報')} v{source.revision}</>}{source.page ? ' · '+tr('page ', '쪽 ', 'ページ ')+source.page : ''}{source.superseded === true && !['wiki', 'wiki_page'].includes(source.kind) && <> · {tr('Previous version', '이전 버전', '以前のバージョン')}</>}</a></li>)}
         </ol></div>}
         {!!turn.tools?.length && <details><summary>{tr("Tools used")} {turn.tools.length}{tr("","건","件")}</summary>
           <ul>{turn.tools.map((tool, j) => <li key={j}>{labels[tool.name] || tool.name} · {tool.status < 300 ? tr("Succeeded") : tr("Failed: ") + tool.status}</li>)}</ul></details>}

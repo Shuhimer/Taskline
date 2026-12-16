@@ -1,0 +1,22 @@
+.knowledge-links, .document-actions { min-width: 0; margin-block: .6rem; font-size: .9rem; overflow-wrap: anywhere; }
+.knowledge-links summary { cursor: pointer; font-weight: 600; padding-block: .45rem; }
+.knowledge-links ul, .document-actions ul { list-style: none; padding: 0; margin: .4rem 0; }
+.knowledge-links li a, .document-actions li a { display: flex; align-items: baseline; gap: .55rem; padding: .4rem 0; border-bottom: 1px solid var(--border); text-decoration: none; }
+.knowledge-links li a:hover, .document-actions li a:hover { text-decoration: underline; }
+.knowledge-links li small, .document-actions li small { flex-shrink: 0; color: var(--muted); }
+.knowledge-links li small:last-child, .document-actions li small:last-child { margin-left: auto; }
+.knowledge-pagination, .document-actions .knowledge-toolbar { display: flex; gap: .45rem; flex-wrap: wrap; align-items: center; }
+.knowledge-pagination { justify-content: center; }
+.document-actions .knowledge-toolbar button, .document-actions .knowledge-toolbar select, .knowledge-pagination button { width: auto; font: inherit; border: 1px solid var(--border); padding: .45rem .65rem; border-radius: .45rem; background: white; color: inherit; cursor: pointer; }
+.document-actions .knowledge-toolbar [aria-pressed=true] { color: #184997; background: #eaf2ff; border-color: #99b8ec; }
+.document-actions .knowledge-panel { padding: .85rem; border: 1px solid var(--border); border-radius: .55rem; margin-top: .5rem; }
+.document-actions .knowledge-diff { max-height: 22rem; overflow: auto; }
+.document-actions .knowledge-diff p { margin: .25rem 0; padding: .55rem; white-space: pre-wrap; }
+.document-actions .knowledge-before { background: #fff0ed; color: #87352d; }
+.document-actions .knowledge-after { background: #e6f7ee; color: #155841; }
+.document-actions .form textarea { min-height: 8rem; }
+.knowledge-create { width: min(92vw, 34rem); max-height: 90dvh; padding: 1.25rem; border-radius: .9rem; border: 1px solid var(--border); color: inherit; }
+.knowledge-create::backdrop { background: rgb(15 23 42 / .36); }
+.knowledge-create > button { margin-top: .8rem; }
+.knowledge-create input[type=checkbox] { width: auto; margin-right: .45rem; }
+.knowledge-create > h3 { margin: 0; }

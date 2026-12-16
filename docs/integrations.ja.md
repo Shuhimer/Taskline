@@ -95,6 +95,8 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 
 文書アクセスはまずプロジェクト権限の範囲内です。`access_level` は `everyone`（プロジェクトにアクセス可能なユーザー）、`developer`（プロジェクトの開発者と管理者、既定値）、`admin`（プロジェクト管理者）です。レベルの指定・変更は現在もプロジェクトメンバーである文書作成者または実効プロジェクト管理者が行えます。`everyone` にしても非公開プロジェクトは公開されません。公開受付ゲストは全員レベルの現在版のみを閲覧でき、新版でもレベルは維持され、アーカイブすると非表示になります。開発者レベル文書の従来の明示的ゲスト共有は選択した現在のファイル版に限られ、置換またはアーカイブ時に非表示になります。
 
+`everyone` の指定とその範囲の文書の新版への置換はプロジェクト管理者のみ可能です。管理者以外の作成者はメンバーである間、公開範囲を狭めることだけができます。`create_markdown_document` での作成時は管理者なら `admin`、開発者なら `developer` です。
+
 文書検索、引用、Wiki の出典、エージェントのアクセスは呼び出し元のプロジェクトと文書の権限に従う必要があります。AI が生成するプロジェクト概要の編集・公開にはプロジェクト管理者権限が必要です。文書のモデル利用と MCP 利用は運用者が別々に有効にします。[インストール案内](install.ja.md)を参照し、保存したリンクや根拠を使う前に現在の権限と版を再確認してください。
 
 プロジェクト文書が有効で、配備環境に `TASKLINE_DOCUMENT_MODEL_ENABLED=true` と `OPENAI_MODEL` が設定されていれば、ワーカーは既存文書を含むインデックス済み現在版の公開レベルを自動で推奨します。推奨はアクセスレベルを変更せず、変更できるのは現在もプロジェクトメンバーである作成者または実効管理者です。ゲストはアクセス可能な現在版の本文を検索できますが、AI が生成するプロジェクト概要はメンバー専用です。
@@ -117,10 +119,41 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 | `list_published_wiki_pages` | `{"project_id":1}` |
 | `read_wiki_page` | `{"project_id":1,"page_id":7}` |
 | `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+| `list_project_documents` | `{"project_id":1,"status":"pending","limit":10,"offset":0}` |
+| `document_metadata` | `{"project_id":1,"document_id":8}` |
+| `list_task_documents` | `{"project_id":1,"task_id":42}` |
+| `search_knowledge` | `{"project_id":1,"q":"login","offset":0,"limit":5}` |
+| `compare_document_versions` | `{"project_id":1,"document_id":8,"from_revision":1,"to_revision":2}` |
+| `document_impact` | `{"project_id":1,"document_id":8}` |
+| `knowledge_relations` | `{"project_id":1,"kind":"wiki","id":7}` |
+| `overview_status` | `{"project_id":1}` |
 
 `project.view_roster` を確認してください。MCP と内蔵アシスタントでは `effective=true` が既定です。管理対象者の `working_days` は月曜から金曜を勤務日とし、個別設定を反映した日付の日の部分です。個別設定のみ取得するには `"effective":false` を指定します。REST の `GET /api/projects/{project_id}/roster` は従来どおり個別設定のみが既定です。
 
 `project.view_documents` と各文書・公開ページの公開範囲を確認してください。MCP の文書・Wiki ツールは `TASKLINE_DOCUMENT_MCP_ENABLED`、内蔵アシスタントはプロジェクトの `document_ai_enabled`（管理者が変更するまでは `TASKLINE_DOCUMENT_MODEL_ENABLED`）で有効になります。どちらも閲覧権限を付与しません。結果を使う前に `error` と `result.isError` を確認します。
+
+### ナレッジツールの使い方
+
+内蔵アシスタントと MCP は文書、Wiki、プロジェクト概要について **参照14種類と変更9種類** に対応します。現在の役割とトークンの制限を確認してください。
+
+1. `list_project_documents` または `list_task_documents` でファイルを探し、`document_metadata` でインデックス状態と保持中の版を確認します。`storage_only` は本文を検索できません。対応形式の現行版で登録に失敗した場合のみ再試行してください。
+2. `search_knowledge` で登録済みの本文、公開済み Wiki と概要を検索します。`task_id` を指定すると関連文書だけが対象です。`errors` で一部の検索失敗を、`has_more` で続きの有無を確認します。本文の参照と比較には `revision`、Markdown の置換には現在の `version_id` を `expected_current_version` として使います。全員に公開した文書は新版もすぐにゲストに公開されるため、先に公開範囲を確認してください。
+3. `document_impact` で関連タスク、公開ページ、概要の依存関係を確認します。`knowledge_relations` の `kind` に `document`、`task`、`wiki` を指定すると閲覧可能なリンクをたどれます。作成したタスクの内容は直ちにメンバーに共有されます。管理者専用文書の場合、タスク内容の公開に別途同意を得た場合のみ `body.allow_member_visibility` を true にしてください。
+4. 文書から Wiki の下書きを作るには文書 ID と現行版の番号を指定します。更新は全文置換のため必要な参照を残し、最新の `edit_version` を `expected_version` として渡します。競合時は最新の状態を確認して再承認を求めます。プロジェクト管理者は概要案をリクエストし、`overview_status` で進捗を確認できます。概要は Wiki 一覧の先頭に別途表示されます。レビューと公開は Taskline で行います。
+
+以下は独立した操作例です。内蔵アシスタントは承認を求めます。MCP では書き込みトークンを使い、個々の操作にユーザーの同意を得た後でのみ引数の最上位に `confirm:true` を指定します。ツールでは非公開の下書き本文の取得、公開、概要のリセット、文書の公開範囲の変更はできません。
+
+| MCP | `arguments` |
+| --- | --- |
+| `create_markdown_document` | `{"project_id":1,"body":{"title":"Plan","body":"# Login"},"confirm":true}` |
+| `create_document_version_markdown` | `{"project_id":1,"document_id":8,"body":{"expected_current_version":51,"body":"# Updated plan"},"confirm":true}` |
+| `link_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
+| `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
+| `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
+| `regenerate_wiki` | `{"project_id":1,"confirm":true}` |
 
 ## ユーザーが作成する Wiki ページ
 
@@ -170,7 +203,7 @@ JSON 変更の提案は `POST /api/agent/history/{entry_id}/apply` に `{"index"
 
 `GET /api/agent/executions` は直近 30 日間の本人のサニタイズ済みエージェントおよび MCP 実行イベントを返します。システム管理者は `all_users=true` で全ユーザーのイベントを参照できます。
 
-`project_report` はプロジェクトレポートを提供します。`create_markdown_document` は Markdown 文書を、`create_wiki_draft` は Wiki の下書きを作成し、Wiki ページは公開しません。作成には確認と現在の権限に加え、組み込みエージェントまたは MCP に対応する文書アクセス設定が必要です。[文書設定](install.ja.md)を参照してください。
+`project_report` はプロジェクトの作業を要約します。文書と Wiki の操作については、このガイドのナレッジツールの使い方を参照してください。
 
 ## 社内ログインとメンバーディレクトリ
 

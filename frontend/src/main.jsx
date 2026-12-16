@@ -366,6 +366,11 @@ function SignedIn({ user, onExpired }) {
   const [permissions, setPermissions] = useState(false)
   const [creating, setCreating] = useState(false)
   const [agentOpen, setAgentOpen] = useState(null)
+  useEffect(() => {
+    const showAgent = () => setAgentOpen(true)
+    window.addEventListener('taskline-open-agent', showAgent)
+    return () => window.removeEventListener('taskline-open-agent', showAgent)
+  }, [])
   const [linkRevision, setLinkRevision] = useState(0)
   const [tokenOpen, setTokenOpen] = useState(false)
   const [statusOpen, setStatusOpen] = useState(false)

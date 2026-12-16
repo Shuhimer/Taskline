@@ -19,7 +19,7 @@ Personal tokens support read/write scope and optional tool restrictions; the UI 
 | Discuss a task | [Task details](docs/images/user-guide/en/detail.webp) | Add comments and files, inspect the change history, and follow links to child or related tasks. |
 | Check delivery and workload | [Project overview](docs/images/user-guide/en/summary.webp) · [Developer workload](docs/images/user-guide/en/developers.webp) | Spot overdue work and upcoming deadlines, or see what each developer has in progress across the projects you can access. |
 
-With project documents enabled, team members can version files, link them to tasks, and publish Markdown wiki pages with inline screenshots. Search covers documents and published pages within the reader’s permissions. Administrators manage guest publication and the AI-assisted project overview. [Installation](docs/install.md#optional-project-documents) · [Wiki guide](docs/user-guide.md#wiki-pages)
+With project documents enabled, team members can version files, link them to tasks, and publish Markdown wiki pages with inline screenshots. Search visible documents, published wiki pages and the project overview together. Compare revisions, check which tasks and pages reference a file, then create a linked task or wiki draft. The assistant and MCP clients can follow the same workflow with explicit approval for changes. Administrators manage guest publication and the AI-assisted project overview. [Installation](docs/install.md#optional-project-documents) · [Wiki guide](docs/user-guide.md#wiki-pages)
 
 ## Work with AI agents
 

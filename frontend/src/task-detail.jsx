@@ -322,7 +322,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         }}><label>{t("Task name")}<input name="title" required maxLength={120} defaultValue={task.title}/></label>
         <label>{t("Description")}<textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={task.description}/></label></TaskAutoSaveForm></details>}
         <Attachments user={user} thread={thread} />
-        {data.project.documents_enabled && !user.guest && <React.Suspense fallback={null}><TaskDocuments path={path} task={task} /></React.Suspense>}
+        {data.project.documents_enabled && (!user.guest || user.viewer) && <React.Suspense fallback={null}><TaskDocuments key={task.id} path={path} task={task} readOnly={!!user.viewer} /></React.Suspense>}
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
         <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
         {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}

@@ -440,3 +440,23 @@ KOREAN['Provide at least one non-null project feature.'] = '변경할 프로젝�
 JAPANESE['Provide at least one non-null project feature.'] = '変更するプロジェクト機能を1つ以上指定してください。'
 KOREAN['Documents are disabled on this server.'] = '이 서버에서 문서 기능이 비활성화되어 있습니다.'
 JAPANESE['Documents are disabled on this server.'] = 'このサーバーではドキュメント機能が無効です。'
+
+KOREAN.update({
+    'Assistant knowledge creation is unavailable.': 'AI 문서 작성 기능이 비활성화되어 있습니다.',
+    'Confirm that project members may see the new task before proceeding.': '프로젝트 멤버에게 새 태스크를 공개할지 확인하세요.',
+    'Shorten the draft to leave room for the document reference.': '문서 참조를 추가할 수 있도록 초안을 줄여 주세요.',
+    'Project membership is required to compare versions.': '버전 비교는 프로젝트 멤버만 사용할 수 있습니다.',
+    'Choose two different revisions.': '서로 다른 두 버전을 선택하세요.',
+    'Document is not ready for search.': '문서 본문이 아직 검색 가능한 상태가 아닙니다.',
+    'Knowledge item not found.': '참조할 항목을 찾을 수 없습니다.',
+})
+
+JAPANESE.update({
+    'Assistant knowledge creation is unavailable.': 'AI による文書作成は無効です。',
+    'Confirm that project members may see the new task before proceeding.': '新しいタスクをメンバーに公開するか確認してください。',
+    'Shorten the draft to leave room for the document reference.': '文書の参照を追加できるよう下書きを短くしてください。',
+    'Project membership is required to compare versions.': 'バージョン比較にはプロジェクトメンバーの権限が必要です。',
+    'Choose two different revisions.': '異なるバージョンを選択してください。',
+    'Document is not ready for search.': '文書の本文はまだ検索できません。',
+    'Knowledge item not found.': '参照先が見つかりません。',
+})

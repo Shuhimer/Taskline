@@ -82,3 +82,52 @@ class AgentEvidenceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.prompts), 1)
         self.assertIn('not ready', result['message'])
         self.assertNotIn('sources', result)
+
+    async def test_first_read_anchors_highlight_then_allows_paging_the_same_revision(self):
+        result = await self.chat([
+            ('read_document_passages', {'document_id': 4, 'revision': 3, 'offset': 0}),
+            ('read_document_passages', {'document_id': 4, 'offset': 125}),
+        ], [httpx.Response(200, json={'document_id': 4, 'revision': 2,
+                                      'passages': [{'ordinal': index, 'content': 'text'}]})
+            for index in [120, 125]], screen={'document_id': 4, 'document_revision': 2, 'passage_ordinal': 120})
+        self.assertEqual([(url.params['revision'], url.params['offset']) for url in self.requests],
+                         [('2', '120'), ('2', '125')])
+        self.assertEqual([row['ordinal'] for row in result['sources']], [120, 125])
+
+    async def test_missing_selection_never_substitutes_current_revision(self):
+        for revision in (None, 2):
+            result = await self.chat([('read_document_passages', {'document_id': 4}), ('recent_documents', {})],
+                                     [httpx.Response(404)], screen={'document_id': 4, 'document_revision': revision})
+            self.assertEqual(len(self.requests), int(revision is not None))
+            self.assertIn('unavailable', result['message'])
+            self.assertEqual(len(self.prompts), 1)
+
+    async def test_overview_uses_one_revalidated_source_across_followups(self):
+        chunks = [dict(document_id=3, revision=1, ordinal=i) for i in range(25)]
+        result = await self.chat([('read_project_wiki', {'page_id': 1})], [
+            httpx.Response(200, json=dict(page_id=1, revision=4, content='Summary', sources=chunks))
+        ])
+        self.assertEqual(result['sources'], [dict(kind='wiki', project_id=1, page_id=1, revision=4)])
+        await self.chat([], [], history=[dict(role='user', content='Overview?'),
+                                        dict(role='assistant', content='Result', sources=result['sources'])])
+        self.assertIn('Result', [m.get('content') for m in self.prompts[0]])
+
+    async def test_unified_search_and_metadata_return_protected_sources(self):
+        result = await self.chat([
+            ('search_knowledge', {'q': 'budget'}),
+            ('document_metadata', {'document_id': 4}),
+            ('knowledge_relations', {'kind': 'document', 'id': 4}),
+        ], [
+            httpx.Response(200, json={'pages': [dict(id=5, revision=3)], 'overview': dict(page_id=1, revision=2),
+                                      'passages': [dict(document_id=4, revision=2, ordinal=1)]}),
+            httpx.Response(200, json={'document_id': 4, 'revision': 2, 'versions': [{'revision': 2}, {'revision': 1}]}),
+            httpx.Response(200, json={'sources': [dict(kind='wiki_page', project_id=1, page_id=5, revision=3)]}),
+        ])
+        self.assertEqual([item.get('kind') for item in result['sources']],
+                         ['wiki', 'wiki_page', None, 'document_metadata', 'document_metadata'])
+
+    async def test_document_task_requires_approval_even_with_auto_apply(self):
+        result = await self.chat([('create_task_from_document', {'document_id': 4, 'body': {
+            'title': 'Review', 'source_revision': 2}})], [], apply_changes=True)
+        self.assertFalse(self.requests)
+        self.assertEqual([p['name'] for p in result['proposals']], ['create_task_from_document'])

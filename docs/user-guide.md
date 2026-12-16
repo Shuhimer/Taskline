@@ -260,7 +260,22 @@ The library distinguishes searchable documents, files still processing, storage-
 
 ![Document library with a selected document and its versions](images/user-guide/en/documents.webp)
 
-Search finds document passages and published wiki pages you can access. To configure AI for this project, open **Project settings → Features**, change the relevant settings and save.
+### Find and use a document
+
+**Search documents, wiki and overview** finds accessible passages, published wiki pages and the published project overview. Select a passage to open the matching version. If a section is unavailable, use **Retry**. Use **Document status** in the library to filter files by processing state.
+
+- **Version** switches between indexed versions. Select a passage to focus on it. **Compare versions** shows changes in extracted text when at least two indexed versions are available.
+- **Create from document** lets editors create a linked task or an unpublished wiki draft from the current version. Enter a title and content. Taskline adds the source reference and version. For administrator-only sources, confirm that members may see the new task text. The document keeps its access level.
+- **Links and references** shows related items you can open. Enter `[[document:12]]`, `[[task:34]]` or `[[wiki:56]]` in a document or task description or a wiki page, using IDs from the same project. Wiki references appear after publication. On the current document, **Change impact** lists affected tasks and wiki pages and flags a published overview that needs review.
+- **Ask AI** prepares a message for the selected indexed version. Review and send it to request a summary with citations. Editors can also request a task or wiki draft proposal for the current version.
+
+Project administrators can open **Document management** to check retained versions and storage use, retry eligible failures and select **Audience review** to inspect suggested changes.
+
+![Document management with storage, indexing and audience review filters](images/user-guide/en/document-management.webp)
+
+### Configure document AI
+
+To configure AI for this project, open **Project settings → Features**, change the relevant settings and save.
 
 - **Allow AI access to documents** (system administrators only) lets the assistant use documents you can read, published wiki pages and the published project overview. It can list recent indexed documents and report how many are awaiting indexing or failed. Wiki and overview drafts stay out of its answers.
 - **Enable project overview generation** is managed by project administrators. When indexing finishes, the worker generates a suggestion from documents visible to developers. For previously indexed files, select **Documents → Project overview → Generate suggestion**. Generation requires both settings, enabled project documents, and a configured model. The worker indexes new files. For indexed files, the API can pick up a queued suggestion automatically. Wait for the status to update without resubmitting. Manual suggestions use your Taskline language (the browser language in Auto mode). Automatic suggestions use the language of the user who uploaded the file or new version. The result is shared across the project. Review the suggestion before applying it to the draft and publishing. Changes to sources can mark an overview as stale.

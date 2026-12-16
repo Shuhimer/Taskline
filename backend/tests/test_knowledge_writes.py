@@ -53,7 +53,11 @@ class KnowledgeWritesPostgresTest(unittest.TestCase):
         for role in ("developer", "admin"):
             response = self.create("/documents/markdown", role)
             self.assertEqual(response.status_code, 201, response.text)
-            self.assertEqual(set(response.json()), {"id"})
+            self.assertEqual(response.json()["access_level"], role)
+            self.assertEqual(response.json()["processing_status"], "pending")
+            self.assertEqual(response.json()["revision"], 1)
+            self.assertEqual(response.json()["task_ids"], [])
+            self.assertNotIn("storage_key", response.json())
             with app.connect() as db:
                 row = db.execute("""SELECT d.title,d.access_level,v.filename,v.storage_key,j.status
                     FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
@@ -65,7 +69,8 @@ class KnowledgeWritesPostgresTest(unittest.TestCase):
     def test_wiki_creates_only_a_draft(self):
         response = self.create("/wiki/drafts")
         self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(set(response.json()), {"id"})
+        self.assertEqual(response.json()["status"], "draft")
+        self.assertEqual(response.json()["edit_version"], 1)
         with app.connect() as db:
             row = db.execute("SELECT author_id,draft_title,draft_body,published_revision FROM wiki_pages WHERE id=%s",
                              (response.json()["id"],)).fetchone()
@@ -88,3 +93,79 @@ class KnowledgeWritesPostgresTest(unittest.TestCase):
             db.execute("UPDATE projects SET documents_enabled=false WHERE id=%s", (self.project,))
         for path in paths:
             self.assertEqual(self.create(path, "admin").status_code, 404)
+
+    def test_markdown_versions_preserve_language_and_reject_stale_or_public_writes(self):
+        self.client.headers["Accept-Language"] = "ko-KR,en;q=0.6"
+        doc = self.create("/documents/markdown").json()
+        path = f"{self.base}/documents/{doc['id']}/markdown-versions"
+        data = {"body": "Updated", "expected_current_version": doc["current_version_id"]}
+        response = self.client.post(path, json=data, headers={"Accept-Language": "ja-JP"})
+        self.assertEqual(response.status_code, 201, response.text)
+        version = response.json()
+        self.assertEqual((version["id"], version["revision"]), (doc["id"], 2))
+        self.assertEqual(self.client.post(path, json=data).status_code, 409)
+        with app.connect() as db:
+            jobs = db.execute("""SELECT overview_language FROM document_jobs j
+                JOIN document_versions v ON j.version_id=v.id WHERE v.document_id=%s ORDER BY revision""",
+                (doc["id"],)).fetchall()
+            self.assertEqual([job["overview_language"] for job in jobs], ["ko", "ja"])
+            db.execute("UPDATE project_documents SET access_level='everyone' WHERE id=%s", (doc["id"],))
+        data["expected_current_version"] = version["current_version_id"]
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.client.cookies.set(app.COOKIE, "knowledge-admin")
+        self.assertEqual(self.client.post(path, json=data).status_code, 201)
+
+    def test_linked_task_requires_current_source_and_commits_atomically(self):
+        doc = self.create("/documents/markdown").json()
+        path = f"{self.base}/documents/{doc['id']}/task-drafts"
+        data = {"title": "Review", "description": "Check plan", "source_revision": 1}
+        self.assertEqual(self.client.post(path, json=dict(data, source_revision=2)).status_code, 409)
+        self.assertEqual(self.client.post(path, json=dict(data, tag_ids=[9876])).status_code, 422)
+        with patch.dict(os.environ, TASKLINE_DOCUMENT_MODEL_ENABLED="false"):
+            response = self.client.post(path, json=data)
+        self.assertEqual(response.status_code, 201, response.text)
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM tasks").fetchone()["n"], 1)
+            task = db.execute("""SELECT t.id, t.description, t.created_by FROM tasks t
+                JOIN document_task_links l ON l.task_id=t.id WHERE l.document_id=%s""", (doc["id"],)).fetchone()
+        self.assertEqual(task["id"], response.json()["id"])
+        self.assertEqual(task["created_by"], self.ids[1])
+        self.assertEqual(task["description"], f"Check plan\n\n[[document:{doc['id']}]] (v1)")
+
+    def test_restricted_source_cannot_be_used_without_current_permission_and_consent(self):
+        doc = self.create("/documents/markdown", "admin").json()
+        path = f"{self.base}/documents/{doc['id']}/task-drafts"
+        payload = {"title": "Review", "source_revision": 1}
+        self.assertEqual(self.client.post(path, json=payload).status_code, 409)
+        payload["allow_member_visibility"] = True
+        self.assertEqual(self.client.post(path, json=payload).status_code, 201)
+        self.client.cookies.set(app.COOKIE, "knowledge-developer")
+        self.assertEqual(self.client.post(path, json=payload).status_code, 404)
+        linked = dict(self.body, source_document_id=doc["id"], source_revision=1)
+        self.assertEqual(self.client.post(self.base + "/wiki/drafts", json=linked).status_code, 404)
+
+    def test_wiki_source_and_optimistic_draft_edits(self):
+        doc = self.create("/documents/markdown").json()
+        path = self.base + "/wiki/drafts"
+        data = dict(self.body, source_document_id=doc["id"])
+        self.assertEqual(self.client.post(path, json=data).status_code, 422)
+        self.assertEqual(self.client.post(path, json=dict(data, source_revision=2)).status_code, 409)
+        with patch.dict(os.environ, TASKLINE_DOCUMENT_MODEL_ENABLED="false"):
+            draft = self.client.post(path, json=dict(data, source_revision=1))
+        self.assertEqual(draft.status_code, 201, draft.text)
+        page = draft.json()
+        edit_path = f"{path}/{page['id']}"
+        read_path = f"{self.base}/wiki/pages/{page['id']}"
+        details = self.client.get(read_path).json()
+        self.assertTrue(details["draft"]["body"].endswith(f"[[document:{doc['id']}]] (v1)"))
+        update = {"expected_version": page["edit_version"], "title": "New title", "body": "Edited"}
+        response = self.client.patch(edit_path, json=update)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["edit_version"], page["edit_version"] + 1)
+        self.assertEqual(self.client.patch(edit_path, json=update).status_code, 409)
+        result = self.client.get(read_path).json()
+        self.assertIsNone(result["published"])
+        self.assertEqual(result["draft"]["body"], "Edited")
+        admin_draft = self.create("/wiki/drafts", "admin").json()
+        self.client.cookies.set(app.COOKIE, "knowledge-developer")
+        self.assertEqual(self.client.patch(f"{path}/{admin_draft['id']}", json=update).status_code, 403)

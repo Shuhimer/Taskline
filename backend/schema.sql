@@ -962,3 +962,18 @@ CREATE TABLE IF NOT EXISTS mfa_challenges (
     attempts integer NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS mfa_challenges_user ON mfa_challenges (user_id);
+
+-- Typed Markdown backlinks stay current even after direct edits, pruning and republishing.
+-- Visibility and current-version checks belong to each query, never to the index.
+CREATE OR REPLACE FUNCTION taskline_knowledge_refs(body text) RETURNS text[]
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT ARRAY(
+        SELECT DISTINCT token[1] FROM regexp_matches(
+            body, '\[\[((?:document|task|wiki):[1-9][0-9]{0,18})\]\]', 'g'
+        ) AS token
+    )
+$$;
+CREATE INDEX IF NOT EXISTS tasks_knowledge_refs ON tasks USING gin (taskline_knowledge_refs(description));
+CREATE INDEX IF NOT EXISTS documents_knowledge_refs ON project_documents USING gin (taskline_knowledge_refs(description));
+CREATE INDEX IF NOT EXISTS passages_knowledge_refs ON document_passages USING gin (taskline_knowledge_refs(content));
+CREATE INDEX IF NOT EXISTS wiki_knowledge_refs ON wiki_pages USING gin (taskline_knowledge_refs(published_body));

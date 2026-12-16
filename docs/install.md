@@ -144,6 +144,10 @@ The document worker indexes uploads. By default, the API can also process overvi
 
 Embeddings and document access recommendations still require `TASKLINE_DOCUMENT_MODEL_ENABLED=true` on the server, even when a project overrides the default in either direction. External agents require `TASKLINE_DOCUMENT_MCP_ENABLED=true` for MCP document tools (default `false`).
 
+After changing the MCP flag, restart the API and check `tools/list` with the intended token. The [integration guide](integrations.md) covers 14 read tools and 9 changes requiring approval. MCP reads work without a chat model. Overview generation requires both project AI settings and a model.
+
+Keyword search, revision comparison and link traversal use PostgreSQL without pgvector or a separate graph database. The default Compose database image does not include pgvector. Leave the embedding model unset for keyword search, or provision pgvector before enabling semantic search. The embedding provider receives both passages and search queries.
+
 Optional semantic search uses `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` and `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS` (required with a model, 1–16000); it uses `OPENAI_BASE_URL` and `OPENAI_API_KEY`. PostgreSQL must have pgvector installed and available. After migrating the application schema, initialize the vector schema and reindex using the deployment's database and model settings:
 
 ```sh

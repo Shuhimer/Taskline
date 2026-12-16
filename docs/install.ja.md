@@ -126,6 +126,10 @@ Taskline は現在の版を含む文書ごとの最新3バージョンを保持�
 
 プロジェクト設定にかかわらず、埋め込みと文書のアクセスレベルの推奨にはサーバーの `TASKLINE_DOCUMENT_MODEL_ENABLED=true` が必要です。外部エージェントの MCP 文書ツールは `TASKLINE_DOCUMENT_MCP_ENABLED=true` で別途有効にします（既定値 `false`）。
 
+MCP 設定の変更後に API を再起動し、利用するトークンで `tools/list` を確認します。[連携ガイド](integrations.ja.md) に参照14種類と承認が必要な変更9種類の例があります。MCP の参照にはチャットモデルが不要です。概要生成にはプロジェクトの両方の AI 設定とモデルが必要です。
+
+キーワード検索、版の比較、リンクの参照には PostgreSQL だけを使い、pgvector や別のグラフ DB は不要です。標準の Compose DB イメージには pgvector が含まれません。キーワード検索のみなら埋め込みモデルは未設定にします。意味検索を有効にする前に pgvector を導入してください。埋め込みプロバイダーには本文と検索語が送信されます。
+
 オプションの意味検索には `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL` と `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`（モデル使用時に必須、1–16000）が必要で、`OPENAI_BASE_URL` と `OPENAI_API_KEY` を使用します。PostgreSQL に pgvector が必要です。アプリのマイグレーション後、DB とモデルの設定を使ってベクトルスキーマを初期化し再インデックスします。
 
 ```sh

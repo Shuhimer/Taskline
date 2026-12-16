@@ -221,10 +221,12 @@ def worker(once=False):
 def install_document_search(app):
     if __package__:
         from .app import User
-        from .document_access import read_project, visible_sql
+        from .document_access import linked_task_sql, read_project, visible_sql
+        from .document_wiki import inaccessible
     else:
         from app import User
-        from document_access import read_project, visible_sql
+        from document_access import linked_task_sql, read_project, visible_sql
+        from document_wiki import inaccessible
 
     @app.get('/api/projects/{project_id}/documents/recent')
     def recent_documents(project_id: int, user: User, limit: Annotated[int, Query(ge=1, le=10)] = 5):
@@ -253,36 +255,47 @@ def install_document_search(app):
                        coalesce((SELECT json_agg(previews) FROM previews),'[]') AS results
                 FROM visible""", (project_id, limit)).fetchone()
 
-    @app.get('/api/projects/{project_id}/documents/search')
-    def search_documents(project_id: int, user: User, q: Annotated[str, Query(min_length=1, max_length=200)],
-                         limit: Annotated[int, Query(ge=1, le=50)] = 20, task_id: int | None = Query(None, gt=0)):
-        q = q.strip()
-        if not q:
-            raise HTTPException(422, 'Enter a search query.')
+    def passage_search(project_id, user, q, limit, offset, task_id, errors=None):
         with connect() as db:
             project = read_project(db, project_id, user)
-            visibility = visible_sql(project['role'], d='d')
+        try:
+            if __package__:
+                from . import document_semantic
+            else:
+                import document_semantic
+            # Keep the candidate window independent of page size and offset.
+            semantic = document_semantic.search_vector(project_id, q, 100, connect, role=project['role'],
+                                                       task_id=task_id, user_id=user['id'], errors=errors)
+        except Exception:
+            if errors is not None:
+                errors.append('semantic')
+            log.exception('Optional semantic search failed')
+            semantic = []
+
+        # Reauthorize after network I/O. Never return text from the candidate set.
+        with connect() as db:
+            project = read_project(db, project_id, user)
+            visibility = visible_sql(project['role'])
+            linked = linked_task_sql(project['role'], '%(task)s', '%(actor)s')
             indexed = db.execute("SELECT to_regclass('document_passages_content_trgm') IS NOT NULL AS available").fetchone()['available']
-            params = {'project': project_id, 'task': task_id, 'q': q, 'limit': limit}
+            params = {'project': project_id, 'task': task_id, 'actor': user['id'], 'q': q, 'limit': limit,
+                      'offset': offset, 'versions': [r['version_id'] for r in semantic],
+                      'ordinals': [r['ordinal'] for r in semantic]}
             if indexed:
-                # PostgreSQL LIKE uses backslash as its default escape character.
                 escaped = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
                 params['pattern'] = '%' + escaped + '%'
                 substring = 'lower(p.content) LIKE lower(%(pattern)s)'
             else:
                 substring = 'position(lower(%(q)s) in lower(p.content))>0'
 
-            # Separate metadata hits from passage hits so the latter can use both
-            # GIN indexes. Both branches read the same authorized current versions.
-            rows = db.execute(f"""WITH eligible AS (
+            # Both metadata and full-text branches share the authorized current versions.
+            sql = f"""WITH eligible AS (
                     SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
                            (position(lower(%(q)s) in lower(d.title))>0 OR
                             position(lower(%(q)s) in lower(v.filename))>0) AS metadata_match
                     FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
                     JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
-                    WHERE d.project_id=%(project)s AND d.archived_at IS NULL AND ({visibility})
-                    AND (%(task)s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l
-                         WHERE l.document_id=d.id AND l.task_id=%(task)s))
+                    WHERE d.project_id=%(project)s AND d.archived_at IS NULL AND ({visibility}) AND {linked}
                 ), hits AS (
                     SELECT e.*,p.ordinal,p.page,p.content FROM eligible e
                     JOIN document_passages p ON p.version_id=e.version_id WHERE e.metadata_match
@@ -290,51 +303,89 @@ def install_document_search(app):
                     SELECT e.*,p.ordinal,p.page,p.content FROM eligible e
                     JOIN document_passages p ON p.version_id=e.version_id WHERE NOT e.metadata_match
                     AND ({substring} OR to_tsvector('simple',p.content) @@ plainto_tsquery('simple',%(q)s))
-                )
-                SELECT document_id,version_id,title,filename,revision,ordinal,page,content FROM hits
-                ORDER BY metadata_match DESC,ts_rank_cd(to_tsvector('simple',content),plainto_tsquery('simple',%(q)s)) DESC,
-                         document_id,ordinal LIMIT %(limit)s""", params).fetchall()
-        results = [dict(row) for row in rows]
-        try:
-            if __package__:
-                from . import document_semantic
+                )"""
+            order = """metadata_match DESC,ts_rank_cd(to_tsvector('simple',content),plainto_tsquery('simple',%(q)s)) DESC,
+                       document_id,ordinal"""
+            if semantic:
+                # Fuse before pagination, deduplicating by the immutable passage key.
+                sql += f""", lexical AS (
+                      SELECT version_id,ordinal,row_number() OVER (ORDER BY {order}) AS lex FROM hits
+                    ), semantic AS (
+                      SELECT version_id,ordinal,min(rank) AS vec
+                      FROM unnest(%(versions)s::bigint[],%(ordinals)s::int[]) WITH ORDINALITY AS v(version_id,ordinal,rank)
+                      GROUP BY version_id,ordinal
+                    ), scores AS (
+                      SELECT version_id,ordinal,coalesce(1.0/(60+lex),0)+coalesce(1.0/(60+vec),0) AS score
+                      FROM lexical FULL JOIN semantic USING (version_id,ordinal)
+                    )
+                    SELECT e.document_id,e.version_id,e.title,e.filename,e.revision,p.ordinal,p.page,p.content
+                    FROM scores s JOIN eligible e USING(version_id)
+                    JOIN document_passages p ON (p.version_id,p.ordinal)=(s.version_id,s.ordinal)
+                    ORDER BY score DESC,e.document_id,p.ordinal"""
             else:
-                import document_semantic
-            semantic = document_semantic.search_vector(project_id, q, limit, connect, role=project['role'], task_id=task_id)
-        except ImportError:
-            semantic = []
-        except Exception:
-            log.exception('Optional semantic search failed')
-            semantic = []
-        if semantic:
-            # Reciprocal rank fusion rewards agreement while retaining either source's hits.
-            scored = {}
-            for group in (results, semantic):
-                for index, row in enumerate(group):
-                    row = dict(row)
-                    key = (row['version_id'], row['ordinal'])
-                    prior = scored.get(key, (0.0, row))
-                    scored[key] = (prior[0] + 1 / (60 + index + 1), prior[1])
-            results = [item[1] for item in sorted(scored.values(), key=lambda item: -item[0])]
-        # Recheck permission, version and content after external vector service I/O.
-        with connect() as db:
-            project = read_project(db, project_id, user)
-            visibility = visible_sql(project['role'], d='d')
-            if results:
-                valid = db.execute(f"""SELECT d.id AS document_id,v.id AS version_id,d.title,v.filename,v.revision,
-                    p.ordinal,p.page,p.content FROM project_documents d
-                  JOIN document_versions v ON v.id=d.current_version_id
-                  JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
-                  JOIN document_passages p ON p.version_id=v.id
-                  WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
-                    AND (v.id,p.ordinal) IN (SELECT * FROM unnest(%s::bigint[],%s::int[]))
-                    AND (%s::bigint IS NULL OR EXISTS (SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))""",
-                  (project_id, [r['version_id'] for r in results], [r['ordinal'] for r in results], task_id, task_id)).fetchall()
-                allowed = {(r['document_id'], r['version_id'], r['ordinal']): dict(r) for r in valid}
-                results = [allowed[(r['document_id'], r['version_id'], r['ordinal'])] for r in results
-                           if (r['document_id'], r['version_id'], r['ordinal']) in allowed]
-        return {'q': q, 'results': results[:limit]}
+                sql += f""" SELECT document_id,version_id,title,filename,revision,ordinal,page,content FROM hits
+                            ORDER BY {order}"""
+            return db.execute(sql + " LIMIT %(limit)s OFFSET %(offset)s", params).fetchall()
 
+    @app.get('/api/projects/{project_id}/documents/search')
+    def search_documents(project_id: int, user: User, q: Annotated[str, Query(min_length=1, max_length=200)],
+                         limit: Annotated[int, Query(ge=1, le=50)] = 20, task_id: int | None = Query(None, gt=0)):
+        q = q.strip()
+        if not q:
+            raise HTTPException(422, 'Enter a search query.')
+        return {'q': q, 'results': passage_search(project_id, user, q, limit, 0, task_id)}
+
+    @app.get('/api/projects/{project_id}/documents/knowledge-search')
+    def search_knowledge(project_id: int, user: User, q: Annotated[str, Query(min_length=1, max_length=200)],
+                         limit: Annotated[int, Query(ge=1, le=50)] = 20,
+                         offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+                         task_id: Annotated[int | None, Query(gt=0)] = None):
+        """Find visible passages, published wiki pages and the published overview. A task filter restricts results to linked documents."""
+        q = q.strip()
+        if not q:
+            raise HTTPException(422, 'Enter a search query.')
+        errors = []
+        try:
+            passages = passage_search(project_id, user, q, limit + 1, offset, task_id, errors)
+        except HTTPException:
+            raise
+        except Exception:
+            log.exception('Document search unavailable')
+            errors.append('documents')
+            passages = []
+        pages, overview = [], None
+        with connect() as db:
+            role = read_project(db, project_id, user)['role']
+            if task_id is None:
+                try:
+                    with db.transaction():
+                        pages = db.execute("""SELECT id,author_name,published_revision AS revision,
+                            published_title AS title,published_visibility AS visibility,published_at,
+                            published_editor_name AS editor_name,published_edited_at AS edited_at,
+                            published_publisher_name AS publisher_name
+                            FROM wiki_pages WHERE project_id=%s AND archived_at IS NULL AND published_revision>0
+                            AND (%s='admin' OR published_visibility='everyone'
+                                OR (%s IN ('developer','viewer') AND published_visibility='members'))
+                            AND (strpos(lower(published_title),lower(%s))>0 OR strpos(lower(published_body),lower(%s))>0)
+                            ORDER BY id DESC LIMIT %s OFFSET %s""",
+                            (project_id, role, role, q, q, limit+1, offset)).fetchall()
+                except Exception:
+                    log.exception('Wiki search unavailable')
+                    errors.append('wiki')
+                if offset == 0 and role in ('admin', 'developer', 'viewer'):
+                    try:
+                        with db.transaction():
+                            row = db.execute("""SELECT published_revision,published_title,published_dependencies,published_citations
+                                FROM project_wiki WHERE project_id=%s AND status='published'
+                                AND (strpos(lower(published_title),lower(%s))>0 OR strpos(lower(published_body),lower(%s))>0)""",
+                                (project_id, q, q)).fetchone()
+                            if row and not inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role):
+                                overview = {'page_id': project_id, 'title': row['published_title'], 'revision': row['published_revision']}
+                    except Exception:
+                        log.exception('Overview search unavailable')
+                        errors.append('overview')
+        return {'passages': passages[:limit], 'pages': pages[:limit], 'overview': overview,
+                'has_more': max(len(passages), len(pages)) > limit, 'errors': errors}
 
     @app.get('/api/projects/{project_id}/documents/{document_id}/passages')
     def read_document_passages(project_id: int, document_id: int, user: User,

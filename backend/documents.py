@@ -362,12 +362,45 @@ def install_documents(app, connect, User):
                 (project_id,user['id'],limit+1,offset)).fetchall()
             return {'documents': rows[:limit], 'offset':offset, 'limit':limit, 'has_more':len(rows)>limit}
 
+    @app.get('/api/projects/{project_id}/documents/management')
+    def document_management(project_id: int, user: User):
+        """Count active documents by current status and bytes across all their retained versions."""
+        with connect() as db:
+            project = document_access_module().read_project(db, project_id, user)
+            if project['role'] != 'admin':
+                raise HTTPException(403, 'Project administrator access is required.')
+            return db.execute("""SELECT count(*) AS document_count,
+                coalesce(sum(v.versions),0)::bigint AS version_count,
+                coalesce(sum(v.bytes),0)::bigint AS storage_bytes,
+                count(*) FILTER (WHERE j.status='ready') AS ready,
+                count(*) FILTER (WHERE coalesce(j.status,'pending') IN ('pending','processing')) AS pending,
+                count(*) FILTER (WHERE j.status='failed' AND j.error IS DISTINCT FROM 'unsupported_format') AS failed,
+                count(*) FILTER (WHERE j.error='unsupported_format') AS storage_only,
+                count(*) FILTER (WHERE d.recommended_access_level<>d.access_level) AS recommendations
+                FROM project_documents d LEFT JOIN document_jobs j ON j.version_id=d.current_version_id
+                CROSS JOIN LATERAL (SELECT count(*) AS versions,sum(size_bytes) AS bytes FROM document_versions
+                    WHERE document_id=d.id) v
+                WHERE d.project_id=%s AND d.archived_at IS NULL AND d.current_version_id IS NOT NULL""",
+                (project_id,)).fetchone()
+
     @app.get('/api/projects/{project_id}/documents')
     def list_documents(project_id: int, user: User, task_id: Annotated[int | None, Query(gt=0)] = None, offset: Annotated[int, Query(ge=0)] = 0,
-                       limit: Annotated[int, Query(ge=1, le=100)] = 25):
+                       limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                       status: Literal['ready', 'pending', 'failed', 'storage_only', 'recommendations'] | None = None):
         with connect() as db:
-            project = document_access_module().read_project(db,project_id,user)
-            visible = document_access_module().visible_sql(project['role'], 'd')
+            access = document_access_module()
+            project = access.read_project(db,project_id,user)
+            role = project['role']
+            if status == 'recommendations' and role != 'admin':
+                raise HTTPException(403, 'Project administrator access is required.')
+            visible = access.visible_sql(role)
+            status_filter = {
+                None: 'TRUE', 'ready': "j.status='ready'",
+                'pending': "coalesce(j.status,'pending') IN ('pending','processing')",
+                'failed': "j.status='failed' AND j.error IS DISTINCT FROM 'unsupported_format'",
+                'storage_only': "j.error='unsupported_format'",
+                'recommendations': 'd.recommended_access_level<>d.access_level',
+            }[status]
             rows = db.execute("""SELECT d.*, ARRAY(SELECT l.task_id FROM document_task_links l
                     WHERE l.project_id=d.project_id AND l.document_id=d.id""" + TASK_SCOPE.format(p='l.project_id', t='l.task_id') + """ ORDER BY l.task_id) AS task_ids,
                     to_jsonb(v) - 'storage_key' - 'document_id' - 'recommend_after' ||
@@ -376,10 +409,10 @@ def install_documents(app, connect, User):
                     coalesce(j.status,'pending') AS processing_status,j.error AS processing_error
                 FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
                 LEFT JOIN document_jobs j ON j.version_id=v.id
-                WHERE d.project_id=%s AND d.archived_at IS NULL AND (""" + visible + """) AND (%s::bigint IS NULL OR EXISTS (
-                    SELECT 1 FROM document_task_links l WHERE l.document_id=d.id AND l.task_id=%s))
+                WHERE d.project_id=%s AND d.archived_at IS NULL AND (""" + visible + """)
+                AND """ + access.linked_task_sql(role) + " AND (" + status_filter + """)
                 ORDER BY d.updated_at DESC,d.id DESC LIMIT %s OFFSET %s""",
-                (project_id, task_id, task_id, limit + 1, offset)).fetchall()
+                (project_id, *access.linked_task_params(role, task_id, user['id']), limit + 1, offset)).fetchall()
             if project['role'] == 'requester':
                 for row in rows:
                     row.pop('shared_version_id', None)
@@ -482,3 +515,5 @@ def install_documents(app, connect, User):
             if not db.execute('SELECT 1 FROM tasks WHERE project_id=%s AND id=%s', (project_id,task_id)).fetchone():
                 raise HTTPException(404, 'Task not found.')
             db.execute('DELETE FROM document_task_links WHERE project_id=%s AND document_id=%s AND task_id=%s', (project_id,document_id,task_id))
+
+    return list_documents

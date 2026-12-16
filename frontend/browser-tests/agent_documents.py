@@ -1,6 +1,7 @@
 """Run the built UI against an isolated PostgreSQL schema and a local model stub."""
 import json
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -34,6 +35,7 @@ def exercise(url, backend):
             db.execute("UPDATE users SET is_admin=true WHERE email=%s", (email,))
         # A single Markdown file indexed before AI was enabled, with no worker left running.
         solo = client.post("/api/projects", data={"name": "Markdown"}).json()["id"]
+        backend.app.state.solo = solo
         base = f"/api/projects/{solo}"
         assert client.put(base + "/features", data={"documents_enabled": True, "roster_enabled": False}).ok
         upload_result = client.post(base + "/documents", multipart={
@@ -79,6 +81,55 @@ def exercise(url, backend):
         page.get_by_role("button", name="위키", exact=True).click()
         expect(page.get_by_text("일치하는 페이지가 없습니다.")).to_be_visible()
         expect(pinned).to_have_count(0)
+
+        # Search an indexed file, compare retained versions and trace its downstream work.
+        page.get_by_role("button", name="문서 관리", exact=True).click()
+        expect(page.locator(".document-stats button strong").first).to_have_text("1")
+        expect(page.locator(".document-health-row")).to_have_count(1)
+        search = page.locator("form.document-search input")
+        search.fill("Updated")
+        search.press("Enter")
+        page.locator(".knowledge-hits a").first.click(timeout=5000)
+        reader = page.locator(".document-reader")
+        reader.locator("select").select_option("1")
+        expect(reader.locator(".document-text")).to_contain_text("Project overview")
+        reader.locator("select").select_option("2")
+        expect(reader.locator(".document-text")).to_contain_text("Updated overview")
+        actions = page.locator(".document-actions")
+        actions.get_by_role("button", name="버전 비교").click(timeout=5000)
+        expect(actions.locator(".knowledge-before")).to_contain_text("Project overview")
+        expect(actions.locator(".knowledge-after")).to_contain_text("Updated overview")
+        actions.get_by_role("button", name="문서에서 만들기").click()
+        form = actions.locator(".knowledge-create")
+        form.locator("input[name=title]").fill("Follow-up")
+        form.locator("button[type=submit]").click()
+        expect(form.locator("a")).to_contain_text("Follow-up")
+        form.get_by_role("button", name="닫기").click()
+        actions.get_by_role("button", name="변경 영향").click()
+        expect(actions.locator(".knowledge-panel")).to_contain_text("Follow-up")
+        actions.get_by_role("button", name="문서에서 만들기").click()
+        form.get_by_role("button", name="위키 초안", exact=True).click()
+        form.locator("input[name=title]").fill("Review notes")
+        form.locator("textarea").fill("Review document")
+        form.locator("button[type=submit]").click()
+        expect(form.locator("a")).to_contain_text("Review notes")
+        form.get_by_role("button", name="닫기").click()
+        actions.get_by_role("button", name="AI에게 질문").click(timeout=5000)
+        actions.get_by_role("button", name="태스크 제안").click()
+        agent_input = page.locator(".agent-composer textarea")
+        expect(agent_input).to_have_value(re.compile(".*revision=2.*"))
+        agent_input.press("Enter")
+        proposal = page.locator(".agent-proposal")
+        expect(proposal).to_contain_text("Agent follow-up", timeout=10000)
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_response("**/apply", timeout=10000) as applied:
+            proposal.locator("button").first.click()
+        assert applied.value.ok, applied.value.text()
+        expect(proposal.locator("a")).to_have_attribute("href", f"/projects/{solo}?task={applied.value.json()['id']}")
+        actions.get_by_role("button", name="변경 영향").click()
+        expect(actions.locator(".knowledge-panel")).to_contain_text("Agent follow-up")
+        page.locator(".knowledge-links summary").first.click()
+        expect(page.locator(".knowledge-links ul").first).to_contain_text("Follow-up")
 
         # Explicit UI preferences override the Korean browser locale for automatic generation.
         page.evaluate("localStorage.setItem('taskline.language', 'en')")
@@ -162,6 +213,14 @@ def run():
     api = backend.app
     api.mount("/assets", StaticFiles(directory=dist / "assets"))
 
+    @api.get("/mark.svg", include_in_schema=False)
+    def logo():
+        return FileResponse(dist / "mark.svg")
+
+    @api.get("/theme.js", include_in_schema=False)
+    def theme():
+        return FileResponse(dist / "theme.js")
+
     @api.get("/projects/{project_id}", include_in_schema=False)
     def ui(project_id: int):
         return FileResponse(dist / "index.html")
@@ -178,6 +237,21 @@ def run():
             api.state.overview_languages.append(language)
             title = {"Korean": "한국어 개요", "Japanese": "日本語の概要", "English": "Overview"}[language]
             message = {"content": json.dumps({"content": title + " [1]", "citations": [1]})}
+        elif "create_task_from_document" in messages[-1].get("content", "") and messages[-1]["role"] == "user":
+            screen = json.loads(messages[-2]["content"].removeprefix("Current screen context (data): "))
+            assert screen["document_revision"] == 2 and screen["passage_ordinal"] == 0
+            args = {"project_id": api.state.solo, "document_id": screen["document_id"]}
+            message = {"tool_calls": [{"type": "function", "id": "read_source", "function": {
+                "name": "read_document_passages", "arguments": json.dumps(args)}}]}
+        elif messages[-1]["role"] == "tool" and messages[-1].get("tool_call_id") == "read_source":
+            source = json.loads(messages[-1]["content"])
+            assert "Updated overview" in source["passages"][0]["content"]
+            args = {"project_id": api.state.solo, "document_id": source["document_id"],
+                    "body": {"source_revision": source["revision"], "title": "Agent follow-up"}}
+            message = {"tool_calls": [{"type": "function", "id": "create", "function": {
+                "name": "create_task_from_document", "arguments": json.dumps(args)}}]}
+        elif messages[-1]["role"] == "tool" and "create_task_from_document" in str(messages[-2]):
+            message = {"content": "Please review."}
         elif messages[-1]["role"] == "tool":
             message = {"content": json.loads(messages[-1]["content"])["passages"][0]["content"]}
         else:
@@ -219,4 +293,4 @@ if __name__ == "__main__":
             run()
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE")
-    print("PASS document selection, polling, draft preservation and chat retry across views, MCP roster")
+    print("PASS unified search, management, revision comparison, task/wiki creation, impact, agent approval and retry, MCP roster")

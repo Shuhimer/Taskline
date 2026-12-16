@@ -204,3 +204,78 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
                 self.skipTest('pg_trgm extension unavailable or database CREATE not permitted')
             self.assertTrue(installed, 'Available pg_trgm should be installed with its search index')
         self.assert_literal_substring_search()
+
+    def test_requesters_only_filter_on_their_visible_tasks(self):
+        with app.connect() as db:
+            tasks = []
+            for owner in (self.admin, self.guest):
+                task = db.execute("INSERT INTO tasks(project_id,title,created_by,sort_position) VALUES(%s,'Task',%s,100) RETURNING id",
+                                  (self.project, owner)).fetchone()['id']
+                tasks.append(task)
+                db.execute("INSERT INTO document_task_links(project_id,task_id,document_id,created_by) VALUES(%s,%s,%s,%s)",
+                           (self.project, task, self.docs['everyone'][0], self.admin))
+        for suffix, key in [('', 'documents'), ('/search', 'results'), ('/knowledge-search', 'passages')]:
+            for task in tasks:
+                with self.subTest(endpoint=suffix, task=task):
+                    response = self.client.get(self.base + suffix, params={'q': 'common', 'task_id': task})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(len(response.json()[key]), int(task == tasks[1]))
+
+    def test_knowledge_permissions_pagination_and_stale_overview(self):
+        with app.connect() as db:
+            for visibility in ('everyone', 'members', 'admin'):
+                db.execute("""INSERT INTO wiki_pages(project_id,draft_title,draft_body,published_title,published_body,
+                    published_visibility,published_revision) VALUES(%s,'draft','draft',%s,'common',%s,1)""",
+                    (self.project, visibility, visibility))
+            db.execute("""INSERT INTO project_wiki(project_id,status,published_title,published_body,published_revision,
+                published_dependencies) VALUES(%s,'published','overview','common',1,'[]')""", (self.project,))
+        path = self.base + '/knowledge-search'
+        for uid, count in [(self.guest, 1), (self.developer, 2), (self.admin, 3)]:
+            self.actor['id'] = uid
+            for offset in range(count):
+                response = self.client.get(path, params={'q': 'common', 'limit': 1, 'offset': offset})
+                self.assertEqual(response.status_code, 200, response.text)
+                data = response.json()
+                self.assertEqual(data['errors'], [])
+                self.assertEqual(len(data['pages']), 1)
+                self.assertEqual(len(data['passages']), 1)
+                self.assertEqual(data['has_more'], offset < count-1)
+                self.assertEqual(bool(data['overview']), offset == 0 and uid != self.guest)
+                if uid == self.guest:
+                    self.assertEqual(data['pages'][0]['title'], 'everyone')
+        with app.connect() as db:
+            db.execute("UPDATE project_wiki SET published_dependencies=NULL")
+            db.execute('ALTER TABLE wiki_pages RENAME TO offline_pages')
+        with self.assertLogs('backend.document_search', level='ERROR'):
+            data = self.client.get(path, params={'q': 'common'}).json()
+        self.assertEqual(data['errors'], ['wiki'])
+        self.assertEqual(len(data['passages']), 3)
+        self.assertIsNone(data['overview'])
+
+    def test_semantic_rank_fusion_is_stable_across_pages(self):
+        self.actor['id'] = self.developer
+        candidates = [{'version_id': self.docs[level][1], 'ordinal': 0} for level in ('admin','everyone','everyone')]
+        with patch('backend.document_semantic.search_vector', return_value=candidates):
+            for offset, title in enumerate(['everyone', 'developer']):
+                data = self.client.get(self.base+'/knowledge-search', params={'q':'common','limit':1,'offset':offset}).json()
+                self.assertEqual(data['errors'], [])
+                self.assertEqual(data['passages'][0]['title'], title)
+                self.assertEqual(data['has_more'], not offset)
+            only = self.client.get(self.base+'/search', params={'q':'synonym'}).json()['results']
+            self.assertEqual([r['title'] for r in only], ['everyone'])
+
+    def test_document_management_status_and_retained_bytes(self):
+        self.actor['id'] = self.developer
+        self.assertEqual(self.client.get(self.base+'/management').status_code, 403)
+        self.assertEqual(self.client.get(self.base, params={'status':'recommendations'}).status_code, 403)
+        self.actor['id'] = self.admin
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET recommended_access_level='admin' WHERE id=%s", (self.docs['everyone'][0],))
+            db.execute("UPDATE document_jobs SET status='failed',error='unsupported_format' WHERE version_id=%s", (self.docs['developer'][1],))
+            db.execute("UPDATE document_jobs SET status='pending' WHERE version_id=%s", (self.docs['admin'][1],))
+        stats = self.client.get(self.base+'/management').json()
+        self.assertEqual(stats, {'document_count':3, 'version_count':3, 'storage_bytes':15,
+                                'ready':1, 'pending':1, 'failed':0, 'storage_only':1, 'recommendations':1})
+        for status in ('ready', 'pending', 'failed', 'storage_only', 'recommendations'):
+            data = self.client.get(self.base, params={'status':status}).json()
+            self.assertEqual(len(data['documents']), stats[status])

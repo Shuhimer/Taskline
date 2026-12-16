@@ -112,6 +112,12 @@ def router_for(main, authorized_entry):
                 (data.index, data.index, entry_id))
             db.execute("""UPDATE agent_approvals SET status='done'
                 WHERE entry_id=%s AND proposal_index=%s""", (entry_id, data.index))
-        return {"applied": True}
+        receipt = {"applied": True}
+        if proposal["name"] in {"create_task_from_document", "create_markdown_document",
+                                "create_document_version_markdown", "create_wiki_draft", "update_wiki_draft"}:
+            # Only the destination and version are needed for navigation and follow-up edits.
+            output = response.json()
+            receipt.update({key: output[key] for key in ("id", "revision", "edit_version") if key in output})
+        return receipt
 
     return router

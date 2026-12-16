@@ -95,6 +95,8 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 
 문서는 먼저 프로젝트 접근 권한의 범위를 따릅니다. `access_level`은 `everyone`(프로젝트 접근 가능 사용자), `developer`(프로젝트 개발자와 관리자, 기본값), `admin`(프로젝트 관리자)입니다. 수준은 현재 프로젝트 멤버인 문서 작성자 또는 유효 프로젝트 관리자가 지정하거나 변경할 수 있습니다. `everyone`으로 설정해도 비공개 프로젝트가 공개되지는 않습니다. 공개 접수 게스트는 전체 수준 문서의 현재 버전만 볼 수 있으며, 새 버전을 올려도 수준은 유지되고 보관하면 문서가 숨겨집니다. 개발자 수준 문서의 기존 명시적 게스트 공유는 선택한 현재 파일 버전으로 한정되며 교체나 보관 시 숨겨집니다.
 
+프로젝트 관리자만 `everyone`을 지정하거나 해당 공개 범위의 문서를 새 버전으로 교체할 수 있습니다. 관리자가 아닌 작성자는 멤버 자격을 유지하는 동안 범위를 좁힐 수만 있습니다. `create_markdown_document`로 생성한 문서는 관리자의 경우 `admin`, 개발자의 경우 `developer`로 시작합니다.
+
 문서 검색, 인용, 위키 원본과 에이전트 접근은 호출자의 프로젝트와 문서 권한을 따라야 합니다. AI가 생성한 프로젝트 개요의 편집·게시에는 프로젝트 관리자 권한이 필요합니다. 문서의 모델 및 MCP 사용은 운영자가 별도로 켜야 합니다. [설치 안내](install.ko.md)를 참고하고, 저장된 링크나 근거를 사용할 때 현재 권한과 버전을 다시 확인하세요.
 
 프로젝트 문서가 활성화되고 배포 환경에 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`와 `OPENAI_MODEL`이 설정되면 워커가 기존 문서를 포함해 색인된 현재 버전의 공개 수준을 자동 추천합니다. 추천은 접근 수준을 변경하지 않으며 현재 프로젝트 멤버인 작성자 또는 유효 관리자가 변경을 적용할 수 있습니다. 게스트는 접근 가능한 현재 본문을 검색할 수 있지만 AI가 생성한 프로젝트 개요는 멤버 전용입니다.
@@ -117,10 +119,41 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 | `list_published_wiki_pages` | `{"project_id":1}` |
 | `read_wiki_page` | `{"project_id":1,"page_id":7}` |
 | `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+| `list_project_documents` | `{"project_id":1,"status":"pending","limit":10,"offset":0}` |
+| `document_metadata` | `{"project_id":1,"document_id":8}` |
+| `list_task_documents` | `{"project_id":1,"task_id":42}` |
+| `search_knowledge` | `{"project_id":1,"q":"login","offset":0,"limit":5}` |
+| `compare_document_versions` | `{"project_id":1,"document_id":8,"from_revision":1,"to_revision":2}` |
+| `document_impact` | `{"project_id":1,"document_id":8}` |
+| `knowledge_relations` | `{"project_id":1,"kind":"wiki","id":7}` |
+| `overview_status` | `{"project_id":1}` |
 
 `project.view_roster`를 먼저 확인하세요. MCP와 내장 도우미의 기본값은 `effective=true`입니다. 관리 대상 멤버별 `working_days`에는 월요일부터 금요일까지의 기본 근무일에 개별 설정을 반영한 날짜가 일 단위 숫자로 나옵니다. 개별 설정만 보려면 `"effective":false`를 지정하세요. REST `GET /api/projects/{project_id}/roster`는 기존대로 기본 응답에 개별 설정만 포함합니다.
 
 `project.view_documents`와 각 문서 및 게시 페이지의 공개 범위를 확인하세요. MCP 문서 및 위키 도구는 `TASKLINE_DOCUMENT_MCP_ENABLED`로, 내장 도우미는 프로젝트의 `document_ai_enabled`로 활성화합니다. 관리자가 변경하기 전에는 `TASKLINE_DOCUMENT_MODEL_ENABLED`가 프로젝트 기본값입니다. 어느 설정도 읽기 권한을 부여하지 않습니다. 응답을 사용하기 전에 `error`와 `result.isError`를 확인하세요.
+
+### 지식 도구 사용 절차
+
+내장 도우미와 MCP는 문서, 위키, 프로젝트 개요에 대해 **조회 14종과 변경 9종**을 지원합니다. 먼저 현재 역할과 토큰 제한을 확인하세요.
+
+1. `list_project_documents` 또는 `list_task_documents`로 파일을 찾고 `document_metadata`로 색인 상태와 보존된 버전을 확인합니다. `storage_only`는 본문을 검색할 수 없습니다. 지원 형식인 현재 버전의 색인이 실패한 경우에만 재시도하세요.
+2. `search_knowledge`로 색인된 본문, 게시된 위키와 개요를 함께 검색합니다. `task_id`를 지정하면 연결 문서만 검색합니다. `errors`로 일부 검색 실패를, `has_more`로 다음 결과 유무를 확인하세요. 본문 조회와 비교에는 `revision`을 사용합니다. Markdown 교체 시 현재 `version_id`를 `expected_current_version`으로 전달하세요. 전체 공개 문서는 새 버전도 즉시 게스트에게 공개되므로 먼저 공개 범위를 확인하세요.
+3. `document_impact`로 연결 태스크, 게시된 위키와 개요 의존성을 확인합니다. `knowledge_relations`의 `kind`에 `document`, `task`, `wiki` 중 하나를 지정해 볼 수 있는 연결을 따라갑니다. 태스크 생성 즉시 멤버에게 내용이 공개됩니다. 관리자 전용 원본이라면 태스크 내용 공개에 별도 동의를 받은 경우에만 `body.allow_member_visibility`를 true로 지정하세요.
+4. 문서에서 위키 초안을 만들 때는 문서 ID와 현재 버전 번호를 함께 전달합니다. 초안 수정은 전체 교체이므로 필요한 참조를 보존하고 최신 `edit_version`을 `expected_version`으로 전달합니다. 충돌 시 최신 내용을 확인한 후 다시 승인받으세요. 프로젝트 관리자는 개요 제안을 요청하고 `overview_status`로 진행 상황을 확인할 수 있습니다. 개요는 위키 목록 상단에 별도로 표시됩니다. 검토와 게시는 Taskline에서 진행합니다.
+
+아래 예시는 각각 독립적인 작업입니다. 내장 도우미는 승인을 요청합니다. MCP는 쓰기 토큰이 필요하며 각 작업을 사용자가 승인한 후에만 인수 최상위에 `confirm:true`를 지정합니다. 도구로 비공개 초안 본문 조회, 게시, 개요 초기화, 문서 공개 범위 변경은 할 수 없습니다.
+
+| MCP | `arguments` |
+| --- | --- |
+| `create_markdown_document` | `{"project_id":1,"body":{"title":"Plan","body":"# Login"},"confirm":true}` |
+| `create_document_version_markdown` | `{"project_id":1,"document_id":8,"body":{"expected_current_version":51,"body":"# Updated plan"},"confirm":true}` |
+| `link_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
+| `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
+| `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
+| `regenerate_wiki` | `{"project_id":1,"confirm":true}` |
 
 ## 사용자가 작성한 위키 페이지
 
@@ -170,7 +203,7 @@ JSON 변경 제안은 `POST /api/agent/history/{entry_id}/apply`에 `{"index": 0
 
 `GET /api/agent/executions`는 최근 30일간 본인의 민감 정보가 제거된 에이전트 및 MCP 실행 이벤트를 반환합니다. 시스템 관리자는 `all_users=true`로 전체 사용자의 이벤트를 볼 수 있습니다.
 
-`project_report`는 프로젝트 보고서를 제공합니다. `create_markdown_document`는 Markdown 문서를, `create_wiki_draft`는 위키 초안을 만들며 위키 페이지를 게시하지 않습니다. 생성에는 확인과 현재 권한, 내장 에이전트 또는 MCP에 해당하는 문서 접근 설정이 필요합니다. [문서 설정](install.ko.md)을 참조하세요.
+`project_report`는 프로젝트 업무를 요약합니다. 문서와 위키 작업은 이 문서의 지식 도구 사용 절차를 참조하세요.
 
 ## 사내 로그인과 멤버 디렉터리
 

@@ -52,6 +52,20 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post(self.path, json={'role':'assistant','content':'An answer based on private evidence.', 'sources':[self.source]})
         self.assertEqual(response.status_code, 204, response.text)
 
+    async def test_unindexed_metadata_history_is_not_passage_evidence_and_follows_access(self):
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='pending' WHERE version_id=%s", (self.version,))
+        source = {'kind': 'document_metadata', 'project_id': self.pid, 'document_id': self.did, 'revision': 1}
+        for evidence, expected in [(self.source, 422), (source, 204)]:
+            response = await self.client.post(self.path, json={'role':'assistant', 'content':'Status',
+                                                               'sources':[evidence]})
+            self.assertEqual(response.status_code, expected)
+        history = (await self.client.get(self.path)).json()
+        self.assertEqual(history[0]['sources'][0]['title'], 'Source document')
+        with app.connect() as db:
+            db.execute('UPDATE project_documents SET archived_at=now() WHERE id=%s', (self.did,))
+        self.assertEqual((await self.client.get(self.path)).json(), [])
+
     async def test_history_rechecks_revision_archive_and_member_access(self):
         await self.save_answer()
         history = (await self.client.get(self.path)).json()
@@ -218,7 +232,7 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code,200,response.text)
         self.assertIn('First grounded answer.',json.dumps(prompts[0]['messages']))
         dependent = response.json()
-        self.assertEqual(len(dependent['sources']),2)
+        self.assertEqual(dependent['sources'], [wiki])
         clean = [{k:v for k,v in source.items() if k not in ('title','page','superseded')} for source in dependent['sources']]
         self.assertEqual((await self.client.post(self.path,json={'role':'assistant','content':dependent['message'],'sources':clean})).status_code,204)
         with app.connect() as db:

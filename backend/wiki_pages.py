@@ -83,20 +83,34 @@ def insert_wiki_draft(main, db, project_id, data, user):
     return project, row
 
 
+def load(db, project_id, page_id, lock=False):
+    row = db.execute('SELECT * FROM wiki_pages WHERE project_id=%s AND id=%s' + (' FOR UPDATE' if lock else ''), (project_id, page_id)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Wiki page not found.')
+    return row
+
+
+def editor(project, row, user):
+    if project['role'] != 'admin' and row['author_id'] != user['id']:
+        raise HTTPException(403, 'Only the author or a project administrator can edit this page.')
+
+
+def update_draft_in_db(main, db, project_id, page_id, data, user):
+    project = authorize(main, db, project_id, user, write=True)
+    row = load(db, project_id, page_id, True)
+    editor(project, row, user)
+    if row['archived_at'] is not None: raise HTTPException(409, 'Restore the page before editing.')
+    if row['edit_version'] != data.expected_version: raise HTTPException(409, 'The page changed; reload before editing.')
+    db.execute('''UPDATE wiki_pages SET draft_title=%s,draft_body=%s,draft_editor_name=%s,draft_edited_at=now(),
+        edit_version=edit_version+1,updated_at=now() WHERE id=%s''', (data.title,data.body,project['_actor_name'],page_id))
+    images().sync_draft_images(db, project_id, page_id, data.body, project['role'], user['id'])
+    return row['edit_version'] + 1
+
+
 def router_for(main):
     router = APIRouter()
     User = Depends(main.current_user)
     base = '/api/projects/{project_id}/wiki'
-
-    def load(db, project_id, page_id, lock=False):
-        row = db.execute('SELECT * FROM wiki_pages WHERE project_id=%s AND id=%s' + (' FOR UPDATE' if lock else ''), (project_id, page_id)).fetchone()
-        if not row:
-            raise HTTPException(404, 'Wiki page not found.')
-        return row
-
-    def editor(project, row, user):
-        if project['role'] != 'admin' and row['author_id'] != user['id']:
-            raise HTTPException(403, 'Only the author or a project administrator can edit this page.')
 
     def visible_published(project, row):
         return bool(row['published_revision'] and row['archived_at'] is None and
@@ -187,14 +201,7 @@ def router_for(main):
     @router.patch(base + '/pages/{page_id}', status_code=204)
     def edit_wiki_page(project_id: main.TaskId, page_id: main.TaskId, data: PageEdit, user: dict = User):
         with main.connect() as db:
-            project = authorize(main, db, project_id, user, write=True)
-            row = load(db, project_id, page_id, True)
-            editor(project, row, user)
-            if row['archived_at'] is not None: raise HTTPException(409, 'Restore the page before editing.')
-            if row['edit_version'] != data.expected_version: raise HTTPException(409, 'The page changed; reload before editing.')
-            db.execute('''UPDATE wiki_pages SET draft_title=%s,draft_body=%s,draft_editor_name=%s,draft_edited_at=now(),
-                edit_version=edit_version+1,updated_at=now() WHERE id=%s''', (data.title,data.body,project['_actor_name'],page_id))
-            images().sync_draft_images(db, project_id, page_id, data.body, project['role'], user['id'])
+            update_draft_in_db(main, db, project_id, page_id, data, user)
 
     @router.post(base + '/pages/{page_id}/publish', status_code=204)
     def publish_wiki_page(project_id: main.TaskId, page_id: main.TaskId, data: PagePublish, user: dict = User):

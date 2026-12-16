@@ -59,6 +59,7 @@ def source_stale(db, project_id, citations, role='admin'):
             AS requested(document_id,version_id,revision,ordinal)
         JOIN project_documents d ON d.id=requested.document_id AND d.project_id=%s AND d.archived_at IS NULL
         JOIN document_versions v ON v.id=d.current_version_id AND v.id=requested.version_id AND v.revision=requested.revision
+        JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
         JOIN document_passages p ON p.version_id=v.id AND p.ordinal=requested.ordinal
         WHERE """ + document_access.visible_sql(role, 'd'), (*arrays, project_id)).fetchone()
     return row['matched'] != len(citations)
@@ -206,11 +207,15 @@ def router_for(main):
                 FROM project_wiki WHERE project_id=%s AND status='published'""", (project_id,)).fetchone()
             if not row or inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], project['role']):
                 raise HTTPException(404, 'Published wiki page not found.')
+            # The audience check above covers every input, including uncited passages.
+            # Display only references still present after the reviewer's edits.
+            inline = set(re.findall(r'\[(\d+)\]', row['published_body']))
             return {'page_id': page_id, 'revision': row['published_revision'], 'title': row['published_title'],
                     'content': row['published_body'], 'sources': [
                         {'project_id': project_id, 'document_id': source['document_id'],
-                         'revision': source['revision'], 'ordinal': source['ordinal']}
-                        for source in row['published_dependencies']]}
+                         'revision': source['revision'], 'ordinal': source['ordinal'], 'label': source.get('label', index)}
+                        for index, source in enumerate(row['published_citations'], 1)
+                        if str(source.get('label', index)) in inline]}
 
     @router.get('/api/projects/{project_id}/wiki/revisions')
     def list_wiki_revisions(project_id: main.TaskId, user: dict = User,

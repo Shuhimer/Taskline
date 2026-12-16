@@ -226,7 +226,7 @@ class WikiTest(unittest.TestCase):
         self.call('/publish','POST',data=wiki.WikiVersion(expected_version=2),user=admin)
         published = self.call('/published/{page_id}', 'GET', page_id=self.project, user=self.users[1])
         self.assertEqual((published['revision'], published['content']), (1, 'Generated [1]'))
-        self.assertEqual(published['sources'], [{'project_id':self.project,'document_id':self.doc,'revision':1,'ordinal':0}])
+        self.assertEqual(published['sources'], [{'project_id':self.project,'document_id':self.doc,'revision':1,'ordinal':0,'label':1}])
         with app.connect() as db: db.execute('UPDATE project_documents SET archived_at=now() WHERE id=%s',(self.doc,))
         self.assertIsNone(self.call('', 'GET',user=self.users[1])['page'])
         self.assertTrue(self.call('', 'GET',user=admin)['page']['published_stale'])
@@ -462,7 +462,7 @@ class WikiTest(unittest.TestCase):
         self.assertEqual(self.call('', 'GET',user=member)['page']['body'], 'Reviewed derived content [1]')
         with self.assertRaises(HTTPException): self.call('', 'GET',user=self.users[2])
         sources = self.call('/published/{page_id}','GET',page_id=self.project,user=member)['sources']
-        self.assertEqual({item['document_id'] for item in sources}, {self.doc,secret})
+        self.assertEqual({item['document_id'] for item in sources}, {self.doc})
         with app.connect() as db:
             db.execute("UPDATE project_documents SET access_level='admin' WHERE id=%s", (secret,))
         self.assertIsNone(self.call('', 'GET',user=member)['page'])

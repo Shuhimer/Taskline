@@ -14,6 +14,15 @@ class DocumentSource(BaseModel):
     ordinal: Annotated[int, Field(ge=0)]
 
 
+class DocumentMetadataSource(BaseModel):
+    # A visible upload need not be searchable (for example, while indexing).
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['document_metadata']
+    project_id: Annotated[int, Field(gt=0)]
+    document_id: Annotated[int, Field(gt=0)]
+    revision: Annotated[int, Field(gt=0)]
+
+
 class WikiSource(BaseModel):
     model_config = ConfigDict(extra='forbid')
     kind: Literal['wiki']
@@ -30,7 +39,7 @@ class WikiPageSource(BaseModel):
     revision: Annotated[int, Field(gt=0)]
 
 
-EvidenceSource = DocumentSource | WikiSource | WikiPageSource
+EvidenceSource = DocumentSource | DocumentMetadataSource | WikiSource | WikiPageSource
 
 
 def valid_sources(db, user_id, project_id, sources):
@@ -43,11 +52,13 @@ def valid_sources(db, user_id, project_id, sources):
     try:
         try:
             from .document_access import read_project, visible_sql
+            from .document_wiki import inaccessible
         except ImportError:
             from document_access import read_project, visible_sql
+            from document_wiki import inaccessible
         role = read_project(db, project_id, {'id': user_id})['role']
         for raw in sources:
-            source_type = {'wiki': WikiSource, 'wiki_page': WikiPageSource}.get(raw.get('kind'), DocumentSource)
+            source_type = {'wiki': WikiSource, 'wiki_page': WikiPageSource, 'document_metadata': DocumentMetadataSource}.get(raw.get('kind'), DocumentSource)
             source = source_type.model_validate(raw)
             if source.project_id != project_id:
                 return None
@@ -71,19 +82,22 @@ def valid_sources(db, user_id, project_id, sources):
                     WHERE w.project_id=%s AND w.project_id=%s AND w.published_revision=%s AND w.status='published'
                       AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
                     (user_id, source.project_id, source.page_id, source.revision)).fetchone()
-                if row is None or row['published_dependencies'] is None:
-                    return None
-                citations = [{'project_id': project_id, 'document_id': item['document_id'],
-                              'revision': item['revision'], 'ordinal': item['ordinal']}
-                             for item in [*row['published_citations'], *row['published_dependencies']]]
-                # Published overviews must still match their current source versions.
-                dependencies = valid_sources(db, user_id, project_id, citations)
-                if dependencies is None or any(item['superseded'] for item in dependencies):
+                if row is None or inaccessible(db, project_id, row['published_dependencies'],
+                                               row['published_citations'], role):
                     return None
                 verified.append({**source.model_dump(), 'title': row['published_title']})
                 continue
             visibility = visible_sql(role, 'd')
             current_only = 'AND v.id=d.current_version_id' if role == 'requester' else ''
+            if isinstance(source, DocumentMetadataSource):
+                row = db.execute(f'''SELECT d.title,v.id IS DISTINCT FROM d.current_version_id AS superseded
+                    FROM project_documents d JOIN document_versions v ON v.document_id=d.id
+                    WHERE d.project_id=%s AND d.id=%s AND v.revision=%s AND d.archived_at IS NULL
+                      AND ({visibility}) {current_only}''', (project_id, source.document_id, source.revision)).fetchone()
+                if not row:
+                    return None
+                verified.append({**source.model_dump(), **row})
+                continue
             row = db.execute(f'''SELECT d.title,p.page,(v.id IS DISTINCT FROM d.current_version_id) AS superseded
                 FROM project_documents d
                 JOIN projects project ON project.id=d.project_id AND project.documents_enabled

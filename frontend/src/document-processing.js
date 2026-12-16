@@ -46,3 +46,37 @@ export function refreshGeneration(previous, latest) {
   }
   return next
 }
+
+// A cited revision remains the target while loading, after pruning, or after a failed read.
+// Sending the current revision instead would silently change the assistant's source.
+export function selectedDocumentTarget(id, doc, revision, passage) {
+  if (!id) return documentTarget(null)
+  const target = documentTarget(doc)
+  target.document_id = id
+  if (revision == null && passage == null) return target
+  const valid = /^\d+$/.test(String(revision)) && Number.isSafeInteger(Number(revision)) && Number(revision) > 0 && Number(revision) <= 2147483647
+    && /^\d+$/.test(String(passage)) && Number.isSafeInteger(Number(passage)) && Number(passage) >= 0 && Number(passage) <= 2147483647
+  if (!valid) return { ...target, document_revision: null, document_status: 'failed' }
+  const historical = documentTarget(doc, Number(revision))
+  return {
+    ...historical, document_id: id, document_revision: Number(revision), passage_ordinal: Number(passage),
+    document_status: doc && historical.document_revision == null ? 'failed' : historical.document_status,
+  }
+}
+
+export function groupPassages(passages) {
+  const groups = new Map()
+  for (const hit of passages) {
+    if (!groups.has(hit.version_id)) {
+      groups.set(hit.version_id, { version_id: hit.version_id, title: hit.title, revision: hit.revision, hits: [] })
+    }
+    groups.get(hit.version_id).hits.push(hit)
+  }
+  return [...groups.values()]
+}
+
+export function storageSize(bytes) {
+  const unit = bytes >= 1048576 ? 'MiB' : bytes >= 1024 ? 'KiB' : 'B'
+  const size = bytes / (unit === 'MiB' ? 1048576 : unit === 'KiB' ? 1024 : 1)
+  return size.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + unit
+}

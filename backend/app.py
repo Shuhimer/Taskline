@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -820,10 +820,12 @@ else:
     import documents
 
 if __package__:
-    from . import agent_executions, document_ai, knowledge_writes, project_report
+    from . import agent_executions, document_ai, knowledge_relations, knowledge_tools, knowledge_writes, project_report
 else:
     import agent_executions
     import document_ai
+    import knowledge_relations
+    import knowledge_tools
     import knowledge_writes
     import project_report
 
@@ -833,7 +835,11 @@ app.include_router(document_ai.router_for(sys.modules[__name__]))
 app.include_router(knowledge_writes.router_for(sys.modules[__name__]))
 document_search.install_document_search(app)
 app.include_router(document_sharing.router_for(sys.modules[__name__]))
-documents.install_documents(app, connect, User)
+document_routes = APIRouter()
+list_documents = documents.install_documents(document_routes, connect, User)
+app.include_router(knowledge_tools.router_for(sys.modules[__name__], list_documents))
+app.include_router(knowledge_relations.router_for(sys.modules[__name__]))
+app.include_router(document_routes)
 app.include_router(document_wiki.router_for(sys.modules[__name__]))
 
 app.include_router(wiki_images.router_for(sys.modules[__name__]))

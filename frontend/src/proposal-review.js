@@ -1,5 +1,9 @@
 // Produce data for a readable review without executing or changing the proposal.
 const fieldLabels = {
+  task_id: ['Task ID', '태스크 ID', 'タスク ID'], source_document_id: ['Source document ID', '원본 문서 ID', '元文書 ID'],
+  source_revision: ['Source revision', '원본 버전', '元のバージョン'], expected_version: ['Draft edit version', '초안 수정 버전', '下書き編集バージョン'],
+  expected_current_version: ['Current version ID', '현재 버전 ID', '現在のバージョン ID'],
+  allow_member_visibility: ['Share task content with project members', '프로젝트 멤버에게 태스크 내용 공개', 'プロジェクトメンバーにタスク内容を公開'],
   title: ['Title', '제목', 'タイトル'], name: ['Name', '이름', '名前'], description: ['Description', '설명', '説明'],
   planned_start: ['Planned start', '계획 시작일', '予定開始日'], due_date: ['Due date', '마감일', '期限'],
   priority: ['Priority', '우선순위', '優先度'], action: ['Action', '작업', '操作'], role: ['Role', '역할', '役割'],
@@ -13,7 +17,8 @@ const fieldLabels = {
   target_id: ['Target task ID', '대상 태스크 ID', '対象タスクID'], after: ['Place after target', '대상 뒤에 배치', '対象の後に配置'],
   tasks: ['Tasks', '태스크', 'タスク'], documents_enabled: ['Documents', '문서', '文書'], enabled: ['Enabled', '활성화', '有効'],
 }
-const dangerous = new Set(['create_markdown_document', 'create_wiki_draft', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
+const markdownActions = ['create_markdown_document', 'create_wiki_draft', 'create_document_version_markdown', 'update_wiki_draft']
+const dangerous = new Set([...markdownActions, 'regenerate_wiki', 'retry_document_index', 'link_document_task', 'unlink_document_task', 'create_task_from_document', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
   'creation_permission', 'viewer_permission', 'project_access', 'update_project_fields', 'project_settings', 'assign_member', 'remove_member', 'member_role',
   'delete_task', 'delete_project_tag', 'delete_project', 'set_project_features'])
 const actions = { claim: ['Claim', '가져오기', '引き受け'], release: ['Release', '반납', '担当解除'], complete: ['Complete', '완료', '完了'], reject: ['Reject', '반려', '却下'], reopen: ['Return to queue', '대기열로 복귀', '待機列に戻す'] }
@@ -37,8 +42,14 @@ export function proposalReview(action, translate) {
   const task = path.match(/\/tasks\/(\d+)/)?.[1]
   const member = path.match(/\/members\/(\d+)/)?.[1]
   const tag = path.match(/\/tags\/(\d+)/)?.[1]
+  const documentId = path.match(/\/documents\/(\d+)/)?.[1]
+  const wikiPageId = path.match(/\/wiki\/drafts\/(\d+)/)?.[1]
+  const versionId = path.match(/\/versions\/(\d+)/)?.[1]
   const targets = []
   if (project) targets.push(translate('Project', '프로젝트', 'プロジェクト') + ' #' + project)
+  if (documentId) targets.push(translate('Document', '문서', '文書') + ' #' + documentId)
+  if (wikiPageId) targets.push(translate('Wiki', '위키', 'Wiki') + ' #' + wikiPageId)
+  if (versionId) targets.push(translate('Version ID', '버전 ID', 'バージョン ID') + ' #' + versionId)
   if (task) targets.push(translate('Task', '태스크', 'タスク') + ' #' + task)
   if (member) targets.push(translate('Member', '멤버', 'メンバー') + ' #' + member)
   if (tag) targets.push(translate('Tag', '태그', 'タグ') + ' #' + tag)
@@ -67,7 +78,7 @@ export function proposalReview(action, translate) {
     const entries = [...Object.entries(action.body || {}), ...Object.entries(action.query || {})]
     for (const [key, value] of entries) {
       if (key === 'has_base' || key.startsWith('base_')) continue
-      rows.push({ label: key === 'body' && ['create_markdown_document', 'create_wiki_draft'].includes(action.name)
+      rows.push({ label: key === 'body' && markdownActions.includes(action.name)
         ? translate('Markdown content', '마크다운 본문', 'Markdown 本文') : fieldLabels[key] ? translate(...fieldLabels[key]) : key.replaceAll('_', ' '), value: format(value, key) })
     }
   }

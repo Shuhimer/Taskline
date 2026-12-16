@@ -129,6 +129,10 @@ Taskline은 현재 버전을 포함해 문서별 최신 3개 버전을 보존합
 
 프로젝트 설정과 관계없이 임베딩과 문서 접근 수준 추천에는 서버의 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`가 필요합니다. 외부 에이전트의 MCP 문서 도구는 `TASKLINE_DOCUMENT_MCP_ENABLED=true`로 별도 활성화합니다(기본값 `false`).
 
+MCP 설정 변경 후 API를 재시작하고 사용할 토큰으로 `tools/list`를 확인하세요. [연동 가이드](integrations.ko.md)에 조회 14종과 승인이 필요한 변경 9종의 사용 예시가 있습니다. MCP 조회는 채팅 모델 없이 가능하며 개요 생성에는 두 프로젝트 AI 설정과 모델이 필요합니다.
+
+키워드 검색, 버전 비교와 연결 조회는 PostgreSQL만 사용하며 pgvector나 별도 그래프 DB가 필요 없습니다. 기본 Compose DB 이미지에는 pgvector가 없습니다. 키워드 검색만 사용하려면 임베딩 모델을 비워 두세요. 의미 검색을 활성화하려면 먼저 pgvector를 설치하세요. 임베딩 공급자에게 문서 본문과 검색어가 전송됩니다.
+
 선택적인 의미 검색에는 `TASKLINE_DOCUMENT_EMBEDDINGS_MODEL`과 `TASKLINE_DOCUMENT_EMBEDDINGS_DIMENSIONS`(모델 사용 시 필수, 1–16000)가 필요하며 `OPENAI_BASE_URL`과 `OPENAI_API_KEY`를 사용합니다. PostgreSQL에 pgvector가 설치되어 있어야 합니다. 앱 마이그레이션 후 DB와 모델 설정을 사용해 벡터 스키마를 초기화하고 재색인합니다.
 
 ```sh

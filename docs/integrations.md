@@ -89,7 +89,7 @@ Personal tokens have `read` or `write` scope. The API defaults to `write` for le
 
 `GET /api/agent/executions` returns the caller's sanitized agent and MCP execution events for the last 30 days. A system administrator can pass `all_users=true` to see events across users.
 
-`project_report` provides a project report. `create_markdown_document` creates a Markdown document and `create_wiki_draft` creates a wiki draft; neither publishes a wiki page. These creation actions require confirmation and the relevant document access flags for the built-in agent or MCP, in addition to current permissions. See [document setup](install.md#optional-project-documents).
+`project_report` summarizes project work. See the knowledge workflows below for document and wiki actions.
 
 ## Move tasks between projects
 
@@ -101,9 +101,11 @@ For an authenticated image preview, use `GET /api/projects/{project_id}/tasks/{t
 
 ## Document access for API and agent clients
 
-Project roles are `admin` (owner level), `developer`, `viewer`, and `requester`; requesters see only tasks they created, and viewers are read-only (writes return 403). Document access is scoped to the project first. Only administrators can set `everyone`, and authors can only narrow an audience. The `access_level` values are `everyone` (project-accessible users), `developer` (project developers and administrators, the default), and `admin` (project administrators). The document author who is still a project member or an effective project administrator can set or change this level. `everyone` does not make a private project public. A public-intake guest is limited to the current version of an Everyone document. That level remains in effect for later versions; archiving hides the document. The earlier explicit guest share on a Developer document is limited to the selected current file version and disappears on replacement or archive.
+Project roles are `admin` (owner level), `developer`, `viewer`, and `requester`; requesters see only tasks they created, and viewers are read-only (writes return 403). Document access is scoped to the project first. The `access_level` values are `everyone` (project-accessible users), `developer` (project developers and administrators, the default), and `admin` (project administrators). The document author who is still a project member or an effective project administrator can set or change this level. `everyone` does not make a private project public. A public-intake guest is limited to the current version of an Everyone document. That level remains in effect for later versions; archiving hides the document. The earlier explicit guest share on a Developer document is limited to the selected current file version and disappears on replacement or archive.
 
-Document search, citations, wiki sources, and agent access must respect the caller's project and document permissions. The AI-generated project overview requires a project administrator to edit and publish. The server operator must separately enable document model and MCP access; see [installation](install.md#optional-project-documents). Always recheck permissions and current versions before using saved links or evidence.
+Only project administrators can set `everyone` or replace a document at that level. Non-admin authors who remain members can only narrow access. `create_markdown_document` starts at `admin` for administrators and `developer` for developers.
+
+Document search, citations, wiki sources, and agent access must respect the caller's project and document permissions. The AI-generated project overview requires a project administrator to edit and publish. The assistant and MCP have independent [access settings](install.md#optional-project-documents). Always recheck permissions and current versions before using saved links or evidence.
 
 When project documents are enabled and the deployment has `TASKLINE_DOCUMENT_MODEL_ENABLED=true` and `OPENAI_MODEL` configured, the worker automatically recommends a scope for indexed current versions, including existing documents. It is advisory only and never changes the access level; the author who is still a project member or an effective administrator can apply a change. Guests can search accessible current passages, while the AI-generated project overview is member-only.
 
@@ -142,10 +144,41 @@ Use a read token and check `tools/list` against its `allowed_tools`. Send this r
 | `list_published_wiki_pages` | `{"project_id":1}` |
 | `read_wiki_page` | `{"project_id":1,"page_id":7}` |
 | `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+| `list_project_documents` | `{"project_id":1,"status":"pending","limit":10,"offset":0}` |
+| `document_metadata` | `{"project_id":1,"document_id":8}` |
+| `list_task_documents` | `{"project_id":1,"task_id":42}` |
+| `search_knowledge` | `{"project_id":1,"q":"login","offset":0,"limit":5}` |
+| `compare_document_versions` | `{"project_id":1,"document_id":8,"from_revision":1,"to_revision":2}` |
+| `document_impact` | `{"project_id":1,"document_id":8}` |
+| `knowledge_relations` | `{"project_id":1,"kind":"wiki","id":7}` |
+| `overview_status` | `{"project_id":1}` |
 
 Check `project.view_roster` before requesting a month. MCP and the assistant default to `effective=true`. Each managed member’s `working_days` contains day numbers after applying overrides to the Monday–Friday schedule. Pass `"effective":false` for overrides alone. REST `GET /api/projects/{project_id}/roster` still defaults to overrides alone.
 
 Check `project.view_documents` and the audience of each document or publication. MCP exposes document and wiki tools through `TASKLINE_DOCUMENT_MCP_ENABLED`. The built-in assistant instead checks the project's `document_ai_enabled`, which defaults to `TASKLINE_DOCUMENT_MODEL_ENABLED` until an administrator changes it. Neither setting grants access. Check both JSON-RPC `error` and `result.isError` before using a response.
+
+### Knowledge workflows
+
+The assistant and MCP support up to **14 reads and 9 writes** for documents, wiki pages and the project overview. Check the current role and token restrictions before choosing a tool.
+
+1. Find an upload with `list_project_documents` or `list_task_documents`. Check `document_metadata` for indexing status and retained versions. A file marked `storage_only` has no searchable text. Retry only failed indexing of supported current files.
+2. Use `search_knowledge` for indexed passages, published wiki pages and the published overview. With `task_id`, it searches only linked documents. Check `errors` for partial results and `has_more` before paging. Use `revision` for reading and comparing indexed text. For a Markdown replacement, use the current `version_id` as `expected_current_version`. Check the audience first, as everyone-visible replacements are immediately accessible to guests.
+3. Check `document_impact` for linked tasks, published pages and overview dependencies. Use `knowledge_relations` with `kind` set to `document`, `task` or `wiki` to follow visible links. Creating a task immediately shares its text with members. For an admin-only source, set `body.allow_member_visibility` to true only after separate approval of the task text.
+4. To draft a wiki page from a document, supply both its ID and current revision. Updating replaces the draft, so preserve needed references and pass its latest `edit_version` as `expected_version`. On conflict, review the latest state before requesting approval again. Project administrators can request an overview suggestion and check `overview_status`. The wiki list pins the overview separately. Review and publish in Taskline.
+
+Each example below is independent. The assistant requests approval. MCP requires a write token and top-level `confirm:true` only after the user approves that specific action. Tools cannot read private draft bodies, publish, reset the overview or change document visibility.
+
+| MCP | `arguments` |
+| --- | --- |
+| `create_markdown_document` | `{"project_id":1,"body":{"title":"Plan","body":"# Login"},"confirm":true}` |
+| `create_document_version_markdown` | `{"project_id":1,"document_id":8,"body":{"expected_current_version":51,"body":"# Updated plan"},"confirm":true}` |
+| `link_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
+| `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
+| `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
+| `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
+| `regenerate_wiki` | `{"project_id":1,"confirm":true}` |
 
 ## User-authored wiki pages
 

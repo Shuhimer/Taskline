@@ -2,8 +2,12 @@
 import json
 
 EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset"})
+KNOWLEDGE_WRITES = frozenset({
+    "create_markdown_document", "create_wiki_draft", "create_document_version_markdown", "update_wiki_draft",
+    "create_task_from_document", "link_document_task", "unlink_document_task", "regenerate_wiki", "retry_document_index",
+})
 CONFIRMATION_TOOLS = frozenset({
-    "create_markdown_document", "create_wiki_draft",
+    *KNOWLEDGE_WRITES,
     "administrator_permission", "creation_permission", "viewer_permission", "project_access",
     "assign_member", "member_role", "remove_member", "transfer_owner", "delete_project",
 })
@@ -14,6 +18,21 @@ CONFIRMATION_FIELDS = {
 }
 
 DESCRIPTIONS = {
+    "search_knowledge": "Find visible documents, published wiki pages and the published overview. Use short q, limit and offset. Optional task_id restricts to linked documents. Check has_more and errors.",
+    "list_project_documents": "Page through accessible uploads including pending, failed and storage-only files. Use document_metadata for details.",
+    "document_metadata": "Get a document's current indexing status, linked task IDs and retained revisions. Distinguish version_id from revision. Read text with read_document_passages.",
+    "list_task_documents": "List accessible documents linked to a visible task, including files without searchable text.",
+    "knowledge_relations": "Explore visible incoming and outgoing references by kind (document, task, wiki) and id.",
+    "document_impact": "List linked tasks and published wiki pages and check if the project overview may need review. Report the scope, not inferred business impact.",
+    "compare_document_versions": "Compare two retained, indexed document revisions. Use revision numbers, not version IDs. Page through changes using offset and small limit.",
+    "overview_status": "Project administrators: check overview generation status without reading draft text.",
+    "regenerate_wiki": "Project administrators: request a new project overview suggestion after approval. Use overview_status to check progress. This does not publish.",
+    "retry_document_index": "Retry failed extraction of a supported current file after approval. Supply its version_id.",
+    "link_document_task": "Link a visible document to an existing task after approval. Does not change file access.",
+    "unlink_document_task": "Remove a document-to-task link after approval. Neither record is deleted.",
+    "create_document_version_markdown": "After approval upload Markdown as a new version. Use expected_current_version (version ID). Check the current audience and warn about public visibility.",
+    "update_wiki_draft": "Replace a wiki draft with an explicitly supplied title and Markdown after approval. Use expected_version from the draft edit version. Does not publish.",
+    "create_task_from_document": "Create one linked task from a visible document after approval. Pass source_revision. Task content is visible to project members. Ask before allowing broader visibility.",
     "recent_documents": "Find recent project uploads without a keyword. Returns short opening passages for indexed documents and counts of pending and failed indexing jobs.",
     "search_documents": "Search indexed project uploads by title, filename or passage text. Use a short q and small limit. Optional task_id restricts results to linked documents.",
     "read_document_passages": "Read indexed passages from a document. Pass revision for the selected version. Page with offset and a small limit while has_more is true.",
@@ -23,7 +42,7 @@ DESCRIPTIONS = {
     "monthly_roster": "Pass month as YYYY-MM-01. By default (effective=true), members[].working_days lists calendar day numbers for each managed member, combining weekday defaults and overrides. Set effective=false for explicit overrides only.",
     "project_report": "Get a current project status report with scoped leaf-task totals, overdue tasks, workload and due timeline. Optional due_from/due_to filter by deadline, not completion date. Limit caps detail rows only.",
     "create_markdown_document": "Save Markdown as a new project document after approval. Use title and body. Never include restricted material in a broader audience.",
-    "create_wiki_draft": "Create an unpublished Markdown wiki draft after approval. Supply title and body. Publication is a separate manual step.",
+    "create_wiki_draft": "Create an unpublished Markdown wiki draft after approval. Supply title and body. For a source document include source_document_id and source_revision. Publication is a separate manual step.",
     "projects": "List accessible projects and their IDs. Start here to choose a project.",
     "project_workspace": "Read project members, tags and the task tree. Tasks are paged in groups of 25; use offset and task_count.",
     "project_capabilities": "Check the caller's role, permitted operations and roster availability. Pass task_id for task-specific actions.",

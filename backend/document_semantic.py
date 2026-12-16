@@ -97,7 +97,7 @@ def embed_passages(version_id, passages, connect):
                                       DO UPDATE SET embedding=excluded.embedding""", records)
 
 
-def search_vector(project_id, query, limit, connect, *, role, task_id=None):
+def search_vector(project_id, query, limit, connect, *, role, task_id=None, user_id=None, errors=None):
     """Called after authorization; caller rechecks access before returning fused results."""
     try:
         config = _configuration()
@@ -110,9 +110,9 @@ def search_vector(project_id, query, limit, connect, *, role, task_id=None):
                 return []
         vector, = _vectors([query], model, dimensions)
         if __package__:
-            from .document_access import visible_sql
+            from .document_access import linked_task_params, linked_task_sql, visible_sql
         else:
-            from document_access import visible_sql
+            from document_access import linked_task_params, linked_task_sql, visible_sql
         visibility = visible_sql(role, d='d')
         with connect() as db:
             return db.execute(f"""SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,
@@ -123,11 +123,12 @@ def search_vector(project_id, query, limit, connect, *, role, task_id=None):
                     JOIN document_passages c ON c.version_id=v.id
                     JOIN document_embeddings e ON (e.version_id,e.ordinal)=(c.version_id,c.ordinal)
                     WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility}) AND e.model=%s AND e.dimensions=%s
-                    AND (%s::bigint IS NULL OR EXISTS(SELECT 1 FROM document_task_links l
-                        WHERE l.document_id=d.id AND l.task_id=%s))
+                    AND {linked_task_sql(role)}
                     ORDER BY e.embedding <=> %s::vector, d.id,c.ordinal LIMIT %s""",
-                              (project_id, model, dimensions, task_id, task_id, vector, limit)).fetchall()
+                              (project_id, model, dimensions, *linked_task_params(role, task_id, user_id), vector, limit)).fetchall()
     except (ValueError, KeyError, TypeError, httpx.HTTPError, psycopg.Error):
+        if errors is not None:
+            errors.append("semantic")
         LOG.warning("Semantic document search unavailable; using lexical matches")
         return []
 

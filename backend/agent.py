@@ -1,25 +1,24 @@
 """OpenAI-compatible project assistant using Taskline's authenticated HTTP interface."""
 import json
 import os
-import re
 from datetime import date
 from typing import Annotated, Literal
 
 import httpx
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 try:
     from .agent_executions import dispatch
-    from .tool_calls import DESCRIPTIONS, EXCLUDED_TOOLS, bounded_tool_text, requires_confirmation, resolve_call
+    from .tool_calls import DESCRIPTIONS, EXCLUDED_TOOLS, KNOWLEDGE_WRITES, bounded_tool_text, requires_confirmation, resolve_call
     from .document_ai import document_ai_enabled
-    from .document_citations import DocumentSource, EvidenceSource, WikiSource, WikiPageSource, valid_sources
+    from .document_citations import DocumentMetadataSource, DocumentSource, EvidenceSource, WikiSource, WikiPageSource, valid_sources
     from .locale_messages import language, translate
 except ImportError:
     from agent_executions import dispatch
-    from tool_calls import DESCRIPTIONS, EXCLUDED_TOOLS, bounded_tool_text, requires_confirmation, resolve_call
+    from tool_calls import DESCRIPTIONS, EXCLUDED_TOOLS, KNOWLEDGE_WRITES, bounded_tool_text, requires_confirmation, resolve_call
     from document_ai import document_ai_enabled
-    from document_citations import DocumentSource, EvidenceSource, WikiSource, WikiPageSource, valid_sources
+    from document_citations import DocumentMetadataSource, DocumentSource, EvidenceSource, WikiSource, WikiPageSource, valid_sources
     from locale_messages import language, translate
 
 
@@ -27,7 +26,16 @@ except ImportError:
 SOURCE_LIMIT = 30
 HISTORY_SOURCE_LIMIT = SOURCE_LIMIT // 2
 WIKI_LIST_LIMIT = 10
-PASSAGE_LIMITS = {"search_documents": 5, "read_document_passages": 5}
+PASSAGE_LIMITS = {
+    "search_documents": 5, "read_document_passages": 5, "search_knowledge": 4,
+    "compare_document_versions": 3, "document_impact": 8, "knowledge_relations": 8,
+}
+METADATA_LISTS = {"list_project_documents", "list_task_documents"}
+RELATION_READS = {"compare_document_versions", "document_impact", "knowledge_relations"}
+EVIDENCE_TOOLS = METADATA_LISTS | RELATION_READS | {
+    "search_documents", "recent_documents", "read_document_passages", "document_metadata",
+    "read_project_wiki", "read_wiki_page", "list_published_wiki_pages", "search_knowledge",
+}
 
 
 class Turn(BaseModel):
@@ -48,7 +56,8 @@ class Screen(BaseModel):
     project_overview: bool | None = Field(default=None, strict=True)
     roster_months: list[Annotated[str, Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]] | None = Field(default=None, max_length=12)
     document_id: int | None = Field(default=None, gt=0)
-    document_revision: int | None = Field(default=None, gt=0)
+    document_revision: int | None = Field(default=None, gt=0, le=2147483647)
+    passage_ordinal: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     wiki_page_id: int | None = Field(default=None, gt=0)
     wiki_page_revision: int | None = Field(default=None, gt=0)
     view: str | None = Field(default=None, max_length=80)
@@ -119,7 +128,7 @@ def role_allows_action(role, name, method):
     method = method.lower()
     if name in EXCLUDED_TOOLS:
         return False
-    if role and role != "admin" and name in ("project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",
+    if role and role != "admin" and name in ("regenerate_wiki", "overview_status", "project_access", "update_project_fields", "preview_owner_transfer", "search_directory", "assign_member", "remove_member", "member_role",
                                                 "project_settings", "set_project_features", "create_tag", "rename_tag", "delete_project_tag",
                                                 "transfer_owner", "reassign_task", "delete_task"):
         return False
@@ -142,24 +151,19 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
         if not (path in ("/api/dashboard", "/api/dashboard/developers", "/api/availability/me", "/api/health", "/api/auth/me", "/api/auth/config", "/api/auth/token", "/api/auth/logout") or path.startswith("/api/projects") or (user["is_admin"] and path.startswith("/api/admin/"))):
             continue
         for method, op in methods.items():
-            # Two bounded creation routes are allowed. Draft reads and publishing stay outside the catalog.
-            if path in ("/api/projects/{project_id}/wiki/drafts", "/api/projects/{project_id}/documents/markdown"):
-                if not document_mode or method != "post" or role in ("viewer", "requester"):
-                    continue
-            elif "/wiki" in path:
-                legacy = re.fullmatch(r"/api/projects/\{project_id\}/wiki/published/\{page_id\}", path)
-                published_pages = (re.fullmatch(r"/api/projects/\{project_id\}/wiki/published-pages", path)
-                                   or re.fullmatch(r"/api/projects/\{project_id\}/wiki/pages/\{page_id\}/published", path))
-                if not document_mode or method != "get" or not (published_pages or (legacy and role != "requester")):
-                    continue
-            elif "/documents" in path:
-                if not document_mode or method != "get" or path not in (
-                    "/api/projects/{project_id}/documents/search",
-                    "/api/projects/{project_id}/documents/recent",
-                    "/api/projects/{project_id}/documents/{document_id}/passages",
-                ):
-                    continue
             name = op["operationId"].split("_api_")[0]
+            if any(prefix in path for prefix in ("/wiki", "/documents", "/knowledge/")):
+                # Positive allowlist. Never expose generic uploads, private drafts, sharing,
+                # destructive reset or direct publication, even for administrators.
+                if not document_mode:
+                    continue
+                if method == "get":
+                    if name not in EVIDENCE_TOOLS | {"overview_status", "document_passages"}:
+                        continue
+                    if name in ("read_project_wiki", "compare_document_versions") and role == "requester":
+                        continue
+                elif name not in KNOWLEDGE_WRITES:
+                    continue
             if name in ("preview_attachment", "create_task_with_attachments", "project_settings", "bulk_change"):
                 continue  # Binary I/O belongs to the client. Tools use partial project settings updates; bulk edits stay a user action.
             if name == "create_project" and not (user["is_admin"] or user["can_create"]):
@@ -198,6 +202,57 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
                     "parameters": {"type": "object", "properties": properties, "required": required, "additionalProperties": False}}}
             endpoints[name] = (tool, method.upper(), path)
     return endpoints
+
+
+def unavailable_selection(lang):
+    return {
+        'en': 'The selected document version is unavailable. Reopen the document and select a retained version.',
+        'ko': '선택한 문서 버전을 사용할 수 없습니다. 문서를 다시 열고 보관 중인 버전을 선택하세요.',
+        'ja': '選択された文書バージョンは利用できません。文書を開き直し、保存されたバージョンを選択してください。',
+    }[lang]
+
+
+_evidence = TypeAdapter(EvidenceSource)
+
+
+def tool_sources(name, output, project_id):
+    """Keep evidence identifiers only. A published overview revalidates all its inputs as a unit."""
+    if name in RELATION_READS:
+        for source in output['sources']:
+            yield _evidence.validate_python(source).model_dump()
+        return
+    if name in METADATA_LISTS or name == 'document_metadata':
+        for document in output['items'] if name in METADATA_LISTS else [output]:
+            for version in (document.get('versions') or [document]):
+                yield DocumentMetadataSource(kind='document_metadata', project_id=project_id,
+                    document_id=document['document_id'], revision=version['revision']).model_dump()
+        return
+    chunks, pages, overview = (), (), None
+    if name in ('search_documents', 'recent_documents'):
+        chunks = output['results']
+    elif name == 'read_document_passages':
+        chunks = output['passages']
+    elif name == 'search_knowledge':
+        chunks, pages, overview = output['passages'], output['pages'], output['overview']
+    elif name == 'list_published_wiki_pages':
+        if len(output['items']) > WIKI_LIST_LIMIT:
+            output['items'] = output['items'][:WIKI_LIST_LIMIT]
+            output['next'] = output['items'][-1]['id']
+        pages = output['items']
+    elif name == 'read_wiki_page':
+        pages = [output]
+    elif name == 'read_project_wiki':
+        overview = output
+    if overview:
+        yield WikiSource(kind='wiki', project_id=project_id,
+                         page_id=overview['page_id'], revision=overview['revision']).model_dump()
+    for page in pages:
+        yield WikiPageSource(kind='wiki_page', project_id=project_id,
+                             page_id=page.get('page_id', page.get('id')), revision=page['revision']).model_dump()
+    for chunk in chunks:
+        yield DocumentSource(project_id=project_id,
+            document_id=chunk.get('document_id', output.get('document_id')),
+            revision=chunk.get('revision', output.get('revision')), ordinal=chunk['ordinal']).model_dump()
 
 
 async def run_chat(request: Request, data: Chat, user):
@@ -247,7 +302,8 @@ async def run_chat(request: Request, data: Chat, user):
                 result['sources'] = verified
         return result
 
-    if data.screen and (data.screen.task_id or data.screen.scope_task_id or data.screen.wiki_page_id or data.screen.wiki_page_revision) and not data.project_id:
+    if data.screen and (data.screen.task_id or data.screen.scope_task_id or data.screen.wiki_page_id
+                        or data.screen.wiki_page_revision or data.screen.document_id) and not data.project_id:
         raise HTTPException(422, "An open task requires a project.")
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline", headers=auth) as local, \
@@ -257,6 +313,7 @@ async def run_chat(request: Request, data: Chat, user):
         document_mode = False
         focused_tasks = {}
         reviewed_schedules = {}
+        selected_passage_read = False
         wbs_available = bool(data.project_id and data.screen and data.screen.view == "wbs")
         if data.project_id:
             # Check access without retrieving the full project or its task tree.
@@ -274,6 +331,8 @@ async def run_chat(request: Request, data: Chat, user):
                     if detail.is_error:
                         raise HTTPException(detail.status_code, "Task not found.")
                     focused_tasks[task_id] = detail.json()
+        if data.screen and (data.screen.document_revision or data.screen.passage_ordinal is not None) and not data.screen.document_id:
+            raise HTTPException(422, "A selected revision or passage requires a document.")
         if data.screen and data.screen.wiki_page_revision and not data.screen.wiki_page_id:
             raise HTTPException(422, "A wiki page revision requires a page.")
         if document_mode and data.screen and data.screen.wiki_page_id:
@@ -283,6 +342,14 @@ async def run_chat(request: Request, data: Chat, user):
         if document_mode:
             messages[0]["content"] += (
                 " For questions about uploaded documents, use read_document_passages for the selected document_id with revision=document_revision when supplied. "
+                "Start at passage_ordinal when supplied. Use compare_document_versions for a comparison. "
+                "Use search_knowledge across sources, list_project_documents for all uploads, document_metadata for status or versions, list_task_documents for linked files. "
+                "For document changes check document_impact and knowledge_relations. Report missing, partial or failed results. "
+                "For requested tasks based on a document, first read that revision and use create_task_from_document, not create_task. "
+                "For wiki drafts based on a document, supply source_document_id and source_revision. Never silently opt in to broader visibility. "
+                "Do not copy restricted data into a less restricted task, wiki or upload. Ask for explicit authorization before setting allow_member_visibility. "
+                "Do not guess a wiki draft edit version. Ask for the expected_version and full replacement if missing. "
+                "All document and wiki changes require approval. Regeneration only queues an overview suggestion. "
                 "If the selected document is unavailable or still indexing, explain that limitation. Never substitute a different upload. "
                 "When no document is selected or the user requests other documents, use search_documents with a short keyword, title or filename, or recent_documents for recent uploads or when no keyword is available. "
                 "Read relevant passages before answering. Identify the document and revision, mention partial coverage and explain indexing delays or missing evidence. "
@@ -420,8 +487,13 @@ async def run_chat(request: Request, data: Chat, user):
                         query.setdefault("limit", PASSAGE_LIMITS[name])
                     selected_read = (name == "read_document_passages" and data.screen
                                      and args.get("document_id") == data.screen.document_id)
-                    if selected_read and data.screen.document_revision:
-                        query.setdefault("revision", data.screen.document_revision)
+                    if selected_read:
+                        if data.screen.document_revision:
+                            query["revision"] = data.screen.document_revision
+                        else:
+                            return reply(unavailable_selection(lang))
+                        if data.screen.passage_ordinal is not None and not selected_passage_read:
+                            query["offset"] = data.screen.passage_ordinal
                     schedule_values = None
                     if name == "schedule_task":
                         # Anchor both reviewed proposals and immediate execution to the
@@ -463,6 +535,8 @@ async def run_chat(request: Request, data: Chat, user):
                     else:
                         response = await dispatch(request, local, user, "agent", name, method, path, params=query, json=body)
                         trace.append({"name": name, "status": response.status_code})
+                        if selected_read and response.status_code == 404:
+                            return reply(unavailable_selection(lang))
                         if (selected_read and response.status_code == 409
                                 and query.get("revision") == data.screen.document_revision):
                             return reply({
@@ -471,44 +545,23 @@ async def run_chat(request: Request, data: Chat, user):
                                 "ja": "選択した文書はまだ検索できません。インデックスの状態を確認してから再試行してください。",
                             }[lang])
                         output = response.json() if response.content else {"ok": True}
+                        if selected_read and response.is_success:
+                            if output.get('revision') != data.screen.document_revision:
+                                return reply(unavailable_selection(lang))
+                            if not selected_passage_read and data.screen.passage_ordinal is not None:
+                                if not any(p.get('ordinal') == data.screen.passage_ordinal for p in output.get('passages', [])):
+                                    return reply(unavailable_selection(lang))
+                                selected_passage_read = True
                         if name == "get_task_detail" and response.is_success:
                             reviewed_schedules[(args["project_id"], args["task_id"])] = output
                         if method != "GET":
                             if response.is_success:
                                 applied[fingerprint] = output
                             receipts.append({**action, "status": response.status_code, "result": output})
-                        if name in ("search_documents", "recent_documents", "read_document_passages", "read_project_wiki", "read_wiki_page", "list_published_wiki_pages") and response.is_success:
+                        if name in EVIDENCE_TOOLS and response.is_success:
                             new_sources = []
                             try:
-                                chunks = []
-                                if name in ('search_documents', 'recent_documents'):
-                                    chunks = output['results']
-                                elif name == 'read_document_passages':
-                                    chunks = output['passages']
-                                if name == 'list_published_wiki_pages' and len(output['items']) > WIKI_LIST_LIMIT:
-                                    output['items'] = output['items'][:WIKI_LIST_LIMIT]
-                                    output['next'] = output['items'][-1]['id']
-                                if name in ('read_wiki_page', 'list_published_wiki_pages'):
-                                    pages = [output] if name == 'read_wiki_page' else output['items']
-                                    for page in pages:
-                                        wiki_page = WikiPageSource(kind='wiki_page', project_id=data.project_id,
-                                            page_id=page.get('page_id', page.get('id')), revision=page['revision']).model_dump()
-                                        if wiki_page not in sources and wiki_page not in new_sources:
-                                            new_sources.append(wiki_page)
-                                if name == 'read_project_wiki':
-                                    wiki_source = WikiSource(kind='wiki', project_id=data.project_id,
-                                        page_id=output['page_id'], revision=output['revision']).model_dump()
-                                    if wiki_source not in sources:
-                                        new_sources.append(wiki_source)
-                                    # WikiSource revalidates every dependency, including overviews
-                                    # with more passages than the chat citation limit.
-                                    dependencies = output.get('sources', [])
-                                    chunks = dependencies if len(dependencies) + len(sources) + len(new_sources) <= SOURCE_LIMIT else []
-                                for chunk in chunks:
-                                    source = DocumentSource(project_id=data.project_id,
-                                        document_id=chunk.get('document_id', output.get('document_id')),
-                                        revision=chunk.get('revision', output.get('revision')),
-                                        ordinal=chunk['ordinal']).model_dump()
+                                for source in tool_sources(name, output, data.project_id):
                                     if source not in sources and source not in new_sources:
                                         new_sources.append(source)
                                 if len(sources) + len(new_sources) > SOURCE_LIMIT:

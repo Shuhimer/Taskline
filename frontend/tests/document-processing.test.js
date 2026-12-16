@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { t } from '../src/i18n.js'
-import { documentTarget, indexing, refreshGeneration, processingLabel, retryable, supportsExtraction } from '../src/document-processing.js'
+import { storageSize, documentTarget, selectedDocumentTarget, groupPassages, indexing, refreshGeneration, processingLabel, retryable, supportsExtraction } from '../src/document-processing.js'
 
 test('unsupported files are shown as stored before and after the worker runs', () => {
   assert.equal(supportsExtraction('Project plan.DOCX'), true)
@@ -58,4 +58,38 @@ test('a first suggestion can appear after indexing without importing concurrent 
   const generated = { edit_version: 0, generation_status: 'queued', title: null, body: null }
   assert.deepEqual(refreshGeneration(null, generated), generated)
   assert.equal(refreshGeneration(null, { ...generated, edit_version: 1, body: 'Remote' }), null)
+})
+
+test('assistant keeps the requested revision and passage while loading or after pruning', () => {
+  const current = { revision: 4, processing_status: 'ready' }
+  const doc = { id: 5, current_version: current, versions: [current, { revision: 2, processing_status: 'ready' }] }
+  for (const source of [null, doc]) {
+    const target = selectedDocumentTarget(5, source, '1', '120')
+    assert.equal(target.document_id, 5)
+    assert.equal(target.document_revision, 1)
+    assert.equal(target.passage_ordinal, 120)
+    assert.notEqual(target.document_status, 'ready')
+  }
+  const historical = selectedDocumentTarget(5, doc, 2, 0)
+  assert.equal(historical.document_revision, 2)
+  assert.equal(historical.passage_ordinal, 0)
+  assert.equal(historical.document_status, 'ready')
+  assert.deepEqual(selectedDocumentTarget(5, doc), documentTarget(doc))
+  for (const [revision, passage] of [['1', '-1'], ['0', '1'], ['2', null], ['3', 'Infinity'], ['3', '2147483648'], [null, '0']]) {
+    assert.equal(selectedDocumentTarget(5, doc, revision, passage).document_revision, null)
+  }
+})
+
+test('knowledge results group by version without conflating duplicate titles or changing rank order', () => {
+  const hits = [14, 12, 14].map((version_id, ordinal) => ({ version_id, ordinal, title: 'Roadmap', revision: 1 }))
+  const groups = groupPassages(hits)
+  assert.deepEqual(groups.map(g => g.version_id), [14, 12])
+  assert.deepEqual(groups[0].hits, [hits[0], hits[2]])
+  assert.deepEqual(groups[1].hits, [hits[1]])
+})
+
+test('storage sizes remain legible for small Markdown and large document libraries', () => {
+  assert.equal(storageSize(140), '140 B')
+  assert.equal(storageSize(2048), '2 KiB')
+  assert.equal(storageSize(3145728), '3 MiB')
 })

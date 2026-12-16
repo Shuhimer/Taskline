@@ -129,3 +129,28 @@ class DocumentToolGatingTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('publish_wiki', tools)
             self.assertNotIn('download_document', tools)
             self.assertNotIn('upload_document', tools)
+
+    def test_real_knowledge_tools_require_consent_confirmation_and_editor_permissions(self):
+        from backend.app import app
+        from backend.tool_calls import KNOWLEDGE_WRITES
+
+        reads = {'document_metadata', 'list_task_documents', 'list_project_documents', 'search_knowledge',
+                 'knowledge_relations', 'compare_document_versions', 'document_impact', 'overview_status'}
+        tools = reads | KNOWLEDGE_WRITES
+        self.assertFalse(tools.intersection(catalog(app, self.user, 1, 'admin')))
+        manager = catalog(app, self.user, 1, 'admin', document_mode=True)
+        self.assertTrue(tools.issubset(manager))
+        self.assertFalse({'get_wiki', 'publish_wiki', 'reset_wiki', 'update_document', 'download_document'} & manager.keys())
+        for role in ('requester', 'viewer'):
+            limited = catalog(app, self.user, 1, role, document_mode=True)
+            self.assertFalse(KNOWLEDGE_WRITES.intersection(limited))
+            self.assertNotIn('overview_status', limited)
+        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED='true'):
+            mcp = external_tools(app, self.user, catalog)
+            self.assertTrue(tools.issubset(mcp))
+            for name in KNOWLEDGE_WRITES:
+                self.assertIn('confirm', mcp[name][0]['function']['parameters']['required'])
+            readonly = external_tools(app, dict(self.user, token_scope='read'), catalog)
+            self.assertFalse(KNOWLEDGE_WRITES.intersection(readonly))
+            restricted = external_tools(app, dict(self.user, token_tools=['search_knowledge']), catalog)
+            self.assertEqual(set(restricted), {'search_knowledge'})
