@@ -87,6 +87,8 @@ async def call_tool(request, user, entry, name, arguments):
     _, method, _ = entry
     path, query, body, offset = resolve_call(entry, arguments)
     query.pop("confirm", None)
+    if name == "monthly_roster":
+        query.setdefault("effective", True)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://taskline") as client:
         response = await dispatch(request, client, user, "mcp", name, method, path, params=query, json=body,
                                         headers={"Authorization": request.headers["authorization"],

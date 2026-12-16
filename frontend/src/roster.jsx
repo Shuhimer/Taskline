@@ -170,7 +170,9 @@ function MonthGrid({offset, navigate, editable, members, project, user, path, no
 }
 
 export function Roster({path,members,project,user,refresh,onScreenDetails}) {
-  const [edit,setEdit]=useState(false)
+  const [requestedEdit,setEdit]=useState(false)
+  const canEdit = !project.archived && ['admin', 'developer'].includes(project.role)
+  const edit = canEdit && requestedEdit
   const [left,setLeft]=useState(0)
   const [notice,setNotice]=useState('')
   const changeMode=value=>{setEdit(value);setNotice('')}
@@ -190,7 +192,7 @@ export function Roster({path,members,project,user,refresh,onScreenDetails}) {
   return <div className="roster">
     <header className="roster-heading"><div><h2>{t("Work schedule")}</h2><p>{t(`Scheduled members: ${managed.length}. Each person’s settings and workdays apply across all their projects.`, `관리 대상 ${managed.length}명 · 일정 관리 여부와 근무 일정은 사용자별로 모든 참여 프로젝트에 적용됩니다.`, `対象メンバー：${managed.length}名。勤務予定と対象者の設定は、その人が参加するすべてのプロジェクトに適用されます。`)}</p></div>
       <div className="wbs-modes"><button className="button secondary" aria-pressed={!edit} onClick={()=>changeMode(false)}>{t("View mode")}</button>
-      {project.role!=='requester' && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>{t("Edit mode")}</button>}</div></header>
+      {canEdit && <button className="button secondary" aria-pressed={edit} onClick={()=>changeMode(true)}>{t("Edit mode")}</button>}</div></header>
     {error && <p className="error" role="alert">{error}</p>}
     {managed.length ? <><small className="roster-key">{t("● Active　– Inactive")}{edit && t("　·　Click a day or drag across members and dates to toggle each day.", "　·　날짜를 클릭하거나 여러 멤버와 날짜를 드래그하여 상태를 전환합니다.", "　·　日付をクリックするか、複数のメンバーと日付をドラッグして状態を切り替えます。")}</small>
     <MonthGrid key={path+'/'+edit+'/'+left+'/'+managed.map(m=>m.id).join(',')}

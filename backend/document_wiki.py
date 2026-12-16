@@ -22,9 +22,12 @@ def enqueue_document(db, project_id, document_id, revision):
     if not generation_enabled(db, project_id):
         return
     db.execute('INSERT INTO project_wiki(project_id) VALUES(%s) ON CONFLICT DO NOTHING', (project_id,))
+    # An indexed version invalidates earlier input. Manual clicks must preserve
+    # the current worker's claim and any retry delay.
     db.execute("""INSERT INTO project_wiki_jobs(project_id) VALUES(%s)
         ON CONFLICT(project_id) DO UPDATE SET generation=project_wiki_jobs.generation+1,
-            status='queued', attempt=0, locked_at=NULL, claim_token=NULL, error=NULL, updated_at=now()""", (project_id,))
+            status='queued', attempt=0, locked_at=NULL, claim_token=NULL, error=NULL, updated_at=now()
+        WHERE %s OR project_wiki_jobs.status NOT IN ('queued','running')""", (project_id, document_id is not None))
 
 
 def source_stale(db, project_id, citations, role='admin'):
@@ -111,7 +114,10 @@ def router_for(main):
                 return {'page': None}
             row['id'] = row['project_id']
             role = project['role']
-            row['stale'] = inaccessible(db, project_id, row['draft_dependencies'], row['citations'], role)
+            empty_draft = row['edit_version'] == 0 and not row['body']
+            row['stale'] = not empty_draft and inaccessible(db, project_id, row['draft_dependencies'], row['citations'], role)
+            if empty_draft:
+                row['title'], row['body'] = None, None
             if project['role'] != 'admin':
                 if inaccessible(db, project_id, row['published_dependencies'], row['published_citations'], role):
                     return {'page': None}
@@ -198,7 +204,6 @@ def router_for(main):
             authorize(db, project_id, user, True)
             if not generation_enabled(db, project_id):
                 raise HTTPException(503, 'Wiki generation is not enabled.')
-            db.execute('INSERT INTO project_wiki(project_id) VALUES(%s) ON CONFLICT DO NOTHING', (project_id,))
             enqueue_document(db, project_id, None, None)
 
     @router.post('/api/projects/{project_id}/wiki/apply-suggestion', status_code=204)

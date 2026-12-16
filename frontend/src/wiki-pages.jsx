@@ -185,7 +185,7 @@ function PageDetail({ path, base, page, setPage, refresh, reload, isManager, use
   const saving = useRef(false)
   useEffect(() => { onEditing(mode === 'edit'); return () => onEditing(false) }, [mode, onEditing])
   const canEdit = !!page.draft && (isManager || page.author_id === userId) && !page.archived_at
-  const dirty = !!page.draft && (title !== page.draft.title || body !== page.draft.body)
+  const dirty = mode === 'edit' && !!page.draft && (title !== page.draft.title || body !== page.draft.body)
   useEffect(() => { editorValue.current = body }, [body])
   useEffect(() => () => { previewUrls.current.forEach(url => URL.revokeObjectURL(url)) }, [])
   const pagePath = base + '/' + page.id
@@ -214,7 +214,7 @@ function PageDetail({ path, base, page, setPage, refresh, reload, isManager, use
       return false
     } finally { saving.current = false; setBusy(false) }
   }, [title, body, pagePath, page.draft, reload, refresh, conflict, busy])
-  useEffect(() => { onDirtyChange(mode === 'edit' && dirty ? saveDraftNow : null); return () => onDirtyChange(null) }, [mode, dirty, saveDraftNow, onDirtyChange])
+  useEffect(() => { onDirtyChange(dirty ? saveDraftNow : null); return () => onDirtyChange(null) }, [dirty, saveDraftNow, onDirtyChange])
   function save(event) { event.preventDefault(); saveDraftNow() }
   async function showHistory(before = null) {
     try { const result = await api(pagePath + '/revisions' + (before ? '?before=' + before : '')); setHistory(previous => before ? [...(previous || []), ...result.items] : result.items); setHistoryNext(result.next); setError('') } catch (failure) { setError(failure.message) }
@@ -262,7 +262,7 @@ function PageDetail({ path, base, page, setPage, refresh, reload, isManager, use
   const pageLink = view && new URL(path + '?wiki_page=' + page.id + (historical ? '&wiki_page_revision=' + view.revision : ''), window.location.origin).href
   async function copyLink() { try { await navigator.clipboard.writeText(pageLink); setCopyStatus('copied') } catch { setCopyStatus('manual') } }
   return <article className="wiki-pages-page">
-    <div className="wiki-pages-heading"><h4>{view?.title || page.draft?.title}</h4><div>{view && mode === 'read' && <button type="button" className="button secondary" onClick={copyLink}>{historical ? label('Copy revision link', '버전 링크 복사', 'バージョンのリンクをコピー') : label('Copy page link', '페이지 링크 복사', 'ページのリンクをコピー')}</button>} {canEdit && <button type="button" className="button secondary" onClick={() => { if (mode === 'edit') requestLeave(() => { setTitle(page.draft.title); setBody(page.draft.body); editorValue.current = page.draft.body; setConflict(null); setError(''); setSnapshot(null); setMode('read') }); else { setTitle(page.draft.title); setBody(page.draft.body); editorValue.current = page.draft.body; setConflict(null); setError(''); setSnapshot(null); setMode('edit') } }}>{mode === 'edit' ? label('Read', '읽기', '表示') : label('Edit draft', '초안 편집', '下書きを編集')}</button>}</div></div>
+    <div className="wiki-pages-heading"><h4>{view?.title || page.draft?.title}</h4><div>{view && mode === 'read' && <button type="button" className="button secondary" onClick={copyLink}>{historical ? label('Copy revision link', '버전 링크 복사', 'バージョンのリンクをコピー') : label('Copy page link', '페이지 링크 복사', 'ページのリンクをコピー')}</button>} {canEdit && <button type="button" className="button secondary" onClick={() => { if (mode === 'edit') requestLeave(() => { setError(''); setMode('read') }); else { setTitle(page.draft.title); setBody(page.draft.body); editorValue.current = page.draft.body; setConflict(null); setError(''); setSnapshot(null); setMode('edit') } }}>{mode === 'edit' ? label('Read', '읽기', '表示') : label('Edit draft', '초안 편집', '下書きを編集')}</button>}</div></div>
     {copyStatus === 'copied' && <p role="status">{label('Link copied.', '링크를 복사했습니다.', 'リンクをコピーしました。')}</p>}{copyStatus === 'manual' && <input aria-label={label('Page link', '페이지 링크', 'ページのリンク')} readOnly value={pageLink} onFocus={event => event.target.select()} />}
     {error && mode !== 'edit' && <p className="error" role="alert">{error}</p>}{page.archived_at && <p role="status">{label('Archived page', '보관된 페이지', 'アーカイブ済みページ')}</p>}
     {mode === 'read' && <>{view ? <><p className="muted">{label('Published version', '게시 버전', '公開版')} {view.revision} · {visibilityName(view.visibility)}{page.author_name && ' · ' + label('Author ', '작성자 ', '作成者 ') + page.author_name}{view.publisher_name && ' · ' + label('Published by ', '게시자 ', '公開者 ') + view.publisher_name}{view.published_at && ' · ' + formatTime(view.published_at)}{view.editor_name && ' · ' + label('Edited by ', '편집자 ', '編集者 ') + view.editor_name}{view.edited_at && ' · ' + formatTime(view.edited_at)}</p><WikiMarkdown path={path} body={view.body} /></> : <p>{label('This draft has not been published.', '아직 게시되지 않은 초안입니다.', 'この下書きはまだ公開されていません。')}</p>}{snapshot && <button type="button" className="button secondary" onClick={() => setSnapshot(null)}>{label('Current published page', '현재 게시 페이지', '現在の公開ページ')}</button>}</>}

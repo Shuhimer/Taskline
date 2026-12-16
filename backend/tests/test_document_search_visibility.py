@@ -62,6 +62,28 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
             self.assertEqual([r['title'] for r in result['results']], ['everyone'])
             self.assertEqual(result['results'][0]['content'], 'unique common term')
 
+    def test_manager_index_counts_and_worker_heartbeat(self):
+        from backend import document_search, ops
+        settings = f'/api/projects/{self.project}/ai-settings'
+        app.app.dependency_overrides[app.session_user] = lambda: self.actor
+        self.addCleanup(app.app.dependency_overrides.pop, app.session_user)
+        self.assertEqual(self.client.get(settings).status_code, 403)
+        self.actor = {'id': self.admin, 'is_admin': False}
+        self.assertIsNone(self.client.get(settings).json()['worker_last_seen'])
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed',error='unsupported_format' WHERE version_id=%s",
+                       (self.docs['developer'][1],))
+            db.execute("UPDATE document_jobs SET status='failed',error='invalid_document' WHERE version_id=%s",
+                       (self.docs['admin'][1],))
+        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED='true', TASKLINE_DOCUMENT_MODEL_ENABLED='false'), patch.dict(ops._beat_written, clear=True):
+            document_search.worker(once=True)
+            state = self.client.get(settings).json()
+            self.assertTrue(state['mcp_enabled'])
+            self.assertIsNotNone(state['worker_last_seen'])
+            self.assertEqual(state['index_counts'], {'ready': 1, 'storage_only': 1, 'failed': 1, 'pending': 0})
+            recent = self.client.get(self.base+'/recent').json()
+            self.assertEqual((recent['failed_count'], recent['storage_only_count']), (1, 1))
+
     def test_project_ai_consent_and_suggestion_worker(self):
         from backend import document_wiki
         path = f'/api/projects/{self.project}'

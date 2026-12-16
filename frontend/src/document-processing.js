@@ -17,3 +17,31 @@ export function processingLabel(version) {
 export function retryable(version) {
   return version.processing_status === 'failed' && ['storage_unavailable', 'processing_interrupted'].includes(version.processing_error)
 }
+
+export function indexing(version) {
+  return ['pending', 'processing'].includes(version?.processing_status)
+}
+
+export function documentTarget(doc, revision = doc?.current_version?.revision) {
+  const version = doc?.versions?.find(item => item.revision === revision)
+    || (doc?.current_version?.revision === revision ? doc?.current_version : null)
+  return {
+    document_id: doc?.id ?? null,
+    document_title: doc?.title ?? null,
+    document_revision: version?.revision ?? null,
+    document_status: version && (version.processing_error === 'unsupported_format'
+      || (version.filename && !supportsExtraction(version.filename))) ? 'storage_only' : version?.processing_status ?? null,
+  }
+}
+
+export function refreshGeneration(previous, latest) {
+  if (!latest) return previous
+  if (!previous) return latest.edit_version === 0 ? latest : null
+  // Keep the local draft and its expected edit version together.
+  const next = { ...previous }
+  for (const field of ['generation_status', 'suggestion', 'suggestion_citations', 'suggestion_stale',
+    'suggestion_version', 'published_stale', 'audience_warning', 'stale']) {
+    next[field] = latest[field]
+  }
+  return next
+}

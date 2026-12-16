@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { aiChanges, generationHint, useProjectAI } from './project-ai'
 import { api } from './api'
-import { t as tr } from './i18n'
+import { locale, t as tr } from './i18n'
 
 export function AccessSelect({ value }) {
   const [mode, setMode] = useState(String(!!value))
@@ -283,6 +283,23 @@ function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
   </dialog>
 }
 
+function AIStatus({ settings }) {
+  const { model_configured, worker_last_seen, mcp_enabled, index_counts: counts } = settings
+  if (!counts) return null
+  return <div className="feature-setting">
+    <strong>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</strong>
+    <small>{model_configured ? tr('Model configured', '모델 설정됨', 'モデル設定済み') : tr('Model not configured', '모델 미설정', 'モデル未設定')}
+      {' · '}{mcp_enabled ? tr('Document MCP enabled', '문서 MCP 사용', '文書 MCP 有効') : tr('Document MCP disabled', '문서 MCP 사용 안 함', '文書 MCP 無効')}</small>
+    <small>{tr('Last worker check-in', '워커 마지막 연결', 'ワーカーの最終接続')} · {worker_last_seen
+      ? <time dateTime={worker_last_seen}>{new Date(worker_last_seen).toLocaleString(locale)}</time>
+      : tr('No check-in recorded', '연결 기록 없음', '接続記録なし')}</small>
+    <small>{tr('Document indexing', '문서 색인', '文書のインデックス作成')} · {tr('Ready', '완료', '完了')} {counts.ready}
+      {' · '}{tr('Pending', '대기 중', '待機中')} {counts.pending}
+      {' · '}{tr('Failed', '실패', '失敗')} {counts.failed}
+      {' · '}{tr('Storage only', '저장 전용', '保存のみ')} {counts.storage_only}</small>
+  </div>
+}
+
 export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh }) {
   const [section, setSection] = useState('general')
   const [dirty, setDirty] = useState(false)
@@ -292,6 +309,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
   const [pending, setPending] = useState(null)
   const generalForm = useRef(null)
   const [accessKey, setAccessKey] = useState(0)
+  const [needsRefresh, setNeedsRefresh] = useState(false)
   const [rosterOverride, setRoster] = useState(null)
   const [documentsOverride, setDocuments] = useState(null)
   const roster = rosterOverride ?? !!project.roster_enabled
@@ -306,7 +324,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     setAiDraft({ ...aiDraft, [event.target.name]: event.target.checked })
     setNotice(null)
   }
-  const featureDirty = aiDirty || roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
+  const featureDirty = needsRefresh || aiDirty || roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
   function navigate(target) {
     if (saving || target === section) return
     if (dirty || featureDirty) setPending(target)
@@ -322,6 +340,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     generalForm.current?.reset()
     setAccessKey(value => value + 1)
     setDirty(false)
+    setNeedsRefresh(false)
     setRoster(null)
     setDocuments(null)
     setAiDraft({})
@@ -372,13 +391,25 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     try {
       const changes = {}
       if (roster !== !!project.roster_enabled) changes.roster_enabled = roster
-      if (project.documents_available && documents !== !!project.documents_enabled) {
+      if (!needsRefresh && project.documents_available && documents !== !!project.documents_enabled) {
         if (!documents && !await confirmDisableDocuments()) return false
         changes.documents_enabled = documents
       }
-      if (Object.keys(changes).length) {
-        await request('/features', 'PUT', changes)
+      if (needsRefresh || Object.keys(changes).length) {
+        if (!needsRefresh) await api(path + '/features', { method: 'PUT', body: changes })
+        try {
+          await refresh({ fresh: true, throwOnError: true })
+        } catch (failure) {
+          setNeedsRefresh(true)
+          setNotice({ error: true, text: tr(
+            'Features were updated, but the project could not be reloaded. Retry to refresh and save any remaining changes.',
+            '기능 변경은 적용되었지만 다시 불러오지 못했습니다. 다시 시도하여 새로고침하고 남은 변경 사항을 저장하세요.',
+            '機能の変更は適用されましたが、再読み込みに失敗しました。再試行して更新し、残りの変更を保存してください。'
+          ) + ' ' + failure.message })
+          return false
+        }
         featuresSaved = true
+        setNeedsRefresh(false)
         setRoster(null)
         setDocuments(null)
       }
@@ -451,11 +482,11 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
       <h3>{tr("Project features")}</h3>
       <form className="form settings-form" onSubmit={saveFeatures}>
         <div className="feature-setting">
-          <label><input type="checkbox" name="roster" checked={roster} disabled={saving} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
+          <label><input type="checkbox" name="roster" checked={roster} disabled={saving || needsRefresh} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
           <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
         </div>
         <div className="feature-setting">
-          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
+          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
           <small id="documents-feature-help">{project.documents_available === false
             ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
             : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
@@ -473,8 +504,9 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
               <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
               {overviewHint && <small role="status">{overviewHint}</small>}
             </div>
+            {project.role === 'admin' && <AIStatus settings={ai.settings} />}
           </>}
-        <button className="button secondary" disabled={!featureDirty || saving}>{tr("Save feature settings")}</button>
+        <button className="button secondary" disabled={!featureDirty || saving}>{needsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save feature settings")}</button>
       </form>
       {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}
     </section>

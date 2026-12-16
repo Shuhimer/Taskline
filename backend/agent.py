@@ -24,13 +24,16 @@ except ImportError:
 
 
 # Leave space for follow-up reads within the per-answer citation and tool output limits.
+SOURCE_LIMIT = 30
+HISTORY_SOURCE_LIMIT = SOURCE_LIMIT // 2
+WIKI_LIST_LIMIT = 10
 PASSAGE_LIMITS = {"search_documents": 5, "read_document_passages": 5}
 
 
 class Turn(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=6000)
-    sources: list[EvidenceSource] = Field(default_factory=list, max_length=30)
+    sources: list[EvidenceSource] = Field(default_factory=list, max_length=SOURCE_LIMIT)
 
 
 class Clarification(BaseModel):
@@ -185,6 +188,8 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
             if "application/json" in content:
                 properties["body"] = expand(content["application/json"]["schema"], components)
                 required.append("body")
+            if name == "monthly_roster" and "effective" in properties:
+                properties["effective"]["default"] = True
             if name == "project_workspace":
                 properties["offset"] = {"type": "integer", "minimum": 0}
             if role == "requester" and name in ("create_task", "import_tasks"):
@@ -278,7 +283,8 @@ async def run_chat(request: Request, data: Chat, user):
         if document_mode:
             messages[0]["content"] += (
                 " For questions about uploaded documents, use read_document_passages for the selected document_id with revision=document_revision when supplied. "
-                "Otherwise use search_documents with a short keyword, title or filename, or recent_documents for recent uploads or when no keyword is available. "
+                "If the selected document is unavailable or still indexing, explain that limitation. Never substitute a different upload. "
+                "When no document is selected or the user requests other documents, use search_documents with a short keyword, title or filename, or recent_documents for recent uploads or when no keyword is available. "
                 "Read relevant passages before answering. Identify the document and revision, mention partial coverage and explain indexing delays or missing evidence. "
                 "For a selected published wiki page use read_wiki_page with page_id=wiki_page_id and check wiki_page_revision when supplied. "
                 "For other wiki pages use list_published_wiki_pages then read_wiki_page. For the project overview (project_overview=true) use read_project_wiki with page_id=project_id. "
@@ -296,19 +302,29 @@ async def run_chat(request: Request, data: Chat, user):
             except ImportError:
                 from app import connect
             with connect() as db:
-                history = []
-                for turn in reversed(data.history):
-                    raw = [source.model_dump() for source in turn.sources]
-                    if raw and not document_mode:
+                # Keep each question with its answer. Never pass an answer to the
+                # model with only a subset of its evidence dependencies.
+                exchanges = []
+                for turn in data.history:
+                    if turn.role == "user" or not exchanges:
+                        exchanges.append([])
+                    exchanges[-1].append(turn)
+                retained = []
+                for exchange in reversed(exchanges):
+                    additions = []
+                    for turn in exchange:
+                        for source in turn.sources:
+                            raw = source.model_dump()
+                            if raw not in sources and raw not in additions:
+                                additions.append(raw)
+                    if len(sources) + len(additions) > HISTORY_SOURCE_LIMIT:
                         continue
-                    if valid_sources(db, user['id'], data.project_id, raw) is None:
-                        continue
-                    additions = [source for source in raw if source not in sources]
-                    if len(sources) + len(additions) > 30:
+                    if additions and (not document_mode or valid_sources(db, user['id'], data.project_id, additions) is None):
                         continue
                     sources.extend(additions)
-                    history.append(turn.model_dump(exclude={'sources'}))
-                messages = [messages[0], *reversed(history), messages[-1]]
+                    retained.append(exchange)
+                history = [turn.model_dump(exclude={'sources'}) for exchange in reversed(retained) for turn in exchange]
+                messages = [messages[0], *history, messages[-1]]
         if data.screen:
             messages.insert(-1, {"role": "user", "content": "Current screen context (data): " + json.dumps(data.screen.model_dump(exclude_unset=True, mode="json"), ensure_ascii=False)})
         tools = catalog(request.app, user, data.project_id, role, permissions, document_mode=document_mode)
@@ -402,6 +418,10 @@ async def run_chat(request: Request, data: Chat, user):
                         query.setdefault("effective", True)
                     if name in PASSAGE_LIMITS:
                         query.setdefault("limit", PASSAGE_LIMITS[name])
+                    selected_read = (name == "read_document_passages" and data.screen
+                                     and args.get("document_id") == data.screen.document_id)
+                    if selected_read and data.screen.document_revision:
+                        query.setdefault("revision", data.screen.document_revision)
                     schedule_values = None
                     if name == "schedule_task":
                         # Anchor both reviewed proposals and immediate execution to the
@@ -443,6 +463,13 @@ async def run_chat(request: Request, data: Chat, user):
                     else:
                         response = await dispatch(request, local, user, "agent", name, method, path, params=query, json=body)
                         trace.append({"name": name, "status": response.status_code})
+                        if (selected_read and response.status_code == 409
+                                and query.get("revision") == data.screen.document_revision):
+                            return reply({
+                                "en": "The selected document is not ready for search. Check its indexing status and try again.",
+                                "ko": "선택한 문서를 아직 검색할 수 없습니다. 색인 상태를 확인하고 다시 시도해 주세요.",
+                                "ja": "選択した文書はまだ検索できません。インデックスの状態を確認してから再試行してください。",
+                            }[lang])
                         output = response.json() if response.content else {"ok": True}
                         if name == "get_task_detail" and response.is_success:
                             reviewed_schedules[(args["project_id"], args["task_id"])] = output
@@ -451,9 +478,16 @@ async def run_chat(request: Request, data: Chat, user):
                                 applied[fingerprint] = output
                             receipts.append({**action, "status": response.status_code, "result": output})
                         if name in ("search_documents", "recent_documents", "read_document_passages", "read_project_wiki", "read_wiki_page", "list_published_wiki_pages") and response.is_success:
-                            chunks = output.get('results', []) if name in ('search_documents', 'recent_documents') else output.get('passages', [])
                             new_sources = []
                             try:
+                                chunks = []
+                                if name in ('search_documents', 'recent_documents'):
+                                    chunks = output['results']
+                                elif name == 'read_document_passages':
+                                    chunks = output['passages']
+                                if name == 'list_published_wiki_pages' and len(output['items']) > WIKI_LIST_LIMIT:
+                                    output['items'] = output['items'][:WIKI_LIST_LIMIT]
+                                    output['next'] = output['items'][-1]['id']
                                 if name in ('read_wiki_page', 'list_published_wiki_pages'):
                                     pages = [output] if name == 'read_wiki_page' else output['items']
                                     for page in pages:
@@ -469,7 +503,7 @@ async def run_chat(request: Request, data: Chat, user):
                                     # WikiSource revalidates every dependency, including overviews
                                     # with more passages than the chat citation limit.
                                     dependencies = output.get('sources', [])
-                                    chunks = dependencies if len(dependencies) + len(sources) + len(new_sources) <= 30 else []
+                                    chunks = dependencies if len(dependencies) + len(sources) + len(new_sources) <= SOURCE_LIMIT else []
                                 for chunk in chunks:
                                     source = DocumentSource(project_id=data.project_id,
                                         document_id=chunk.get('document_id', output.get('document_id')),
@@ -477,12 +511,16 @@ async def run_chat(request: Request, data: Chat, user):
                                         ordinal=chunk['ordinal']).model_dump()
                                     if source not in sources and source not in new_sources:
                                         new_sources.append(source)
-                                if len(sources) + len(new_sources) > 30:
+                                if len(sources) + len(new_sources) > SOURCE_LIMIT:
                                     raise ValueError("Too many document sources.")
-                                if len(json.dumps(output, ensure_ascii=False)) <= 50000:
+                                if len(json.dumps(output, ensure_ascii=False)) > 50000:
+                                    # bounded_tool_text sends only retry guidance to the model.
+                                    trace[-1]["status"] = 413
+                                else:
                                     sources.extend(new_sources)
                             except (KeyError, ValueError, TypeError, AttributeError):
-                                output = {'error': 'Document evidence could not be validated.'}
+                                trace[-1]["status"] = 422
+                                output = {'error': 'Document evidence could not be validated. Request fewer results.'}
                         if name == "project_workspace" and response.is_success:
                             tasks = output["tasks"]
                             output.update(tasks=tasks[offset:offset + 25], task_count=len(tasks), offset=offset)

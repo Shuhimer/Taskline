@@ -31,6 +31,13 @@ const labels = {
   member_role: tr("Change member role", "멤버 역할 변경", "メンバーの役割を変更"),
   set_availability: tr("Change availability", "근무 가능률 변경", "勤務可能率を変更"),
   set_project_features: tr("Change project features", "프로젝트 기능 변경", "プロジェクト機能を変更"),
+  monthly_roster: tr('View monthly schedule', '월별 근무표 조회', '月別勤務表を表示'),
+  recent_documents: tr('View recent documents', '최근 문서 조회', '最近の文書を表示'),
+  search_documents: tr('Search documents', '문서 검색', '文書を検索'),
+  read_document_passages: tr('Read document passages', '문서 본문 조회', '文書の本文を表示'),
+  list_published_wiki_pages: tr('Find published wiki pages', '게시된 위키 검색', '公開済み Wiki を検索'),
+  read_wiki_page: tr('Read wiki page', '위키 페이지 조회', 'Wiki ページを表示'),
+  read_project_wiki: tr('Read project overview', '프로젝트 개요 조회', 'プロジェクト概要を表示'),
   update_roster: tr("Update work schedule", "근무 일정 변경", "勤務予定を変更"),
   roster_membership: tr("Change schedule membership", "근무표 관리 대상 변경", "勤務表の対象者を変更"),
   toggle_roster: tr("Toggle workdays", "근무일 전환", "勤務日を切り替え"),
@@ -148,9 +155,40 @@ function receiptText(receipts) {
   return (receipts || []).map(r => (labels[r.name] || r.name) + ' · ' + r.status + ' ' + r.path + (r.result?.id ? ' → #' + r.result.id : '')).join('\n')
 }
 
+function contextLabel(screen) {
+  const revision = screen.document_revision || screen.wiki_page_revision
+  const version = revision && tr('Version', '버전', 'バージョン') + ' ' + revision
+  if (screen.document_id) {
+    const status = {
+      storage_only: tr('File storage only', '파일 보관만 가능', 'ファイル保管のみ'),
+      pending: tr('Queued', '대기 중', '待機中'), processing: tr('Processing', '처리 중', '処理中'),
+      ready: tr('Searchable', '본문 검색 가능', '本文検索可能'), failed: tr('Extraction failed', '본문 추출 실패', '本文抽出に失敗'),
+    }[screen.document_status]
+    return [screen.document_title || '#' + screen.document_id, version, status].filter(Boolean).join(' · ')
+  }
+  if (screen.project_overview) return tr('Project overview', '프로젝트 개요', 'プロジェクト概要')
+  if (screen.wiki_page_id) return [tr('Published wiki page', '게시된 위키 페이지', '公開済み Wiki ページ') + ' #' + screen.wiki_page_id, version].filter(Boolean).join(' · ')
+  if ('wiki_page_id' in screen) return tr('Wiki · Published pages only', '위키 · 게시된 페이지만', 'Wiki · 公開済みページのみ')
+  if (screen.view === 'roster') return screen.roster_months?.join(', ')
+}
+
+function starterPrompts(screen, project) {
+  if (screen.task_id) return [tr('Summarize this task.', '이 태스크를 요약해 줘.', 'このタスクを要約して。')]
+  if (screen.view === 'wbs') return [tr('Which tasks are at risk in this period?', '이 기간에 일정 지연 위험이 있는 태스크를 알려줘.', 'この期間に遅延リスクがあるタスクを教えて。')]
+  if (screen.view === 'roster') return [tr('Summarize the work schedule for the visible months.', '화면에 표시된 월의 근무표를 요약해 줘.', '表示中の月の勤務予定を要約してください。')]
+  if (screen.project_overview) return [tr('Summarize the published project overview.', '게시된 프로젝트 개요를 요약해 줘.', '公開済みのプロジェクト概要を要約してください。')]
+  if (screen.wiki_page_id) return [tr('Summarize this published wiki page and cite it.', '게시된 이 위키 페이지를 요약하고 출처를 표시해 줘.', 'この公開済み Wiki ページを要約し、出典を示してください。')]
+  if ('wiki_page_id' in screen) return [tr('List published wiki pages.', '게시된 위키 페이지를 보여 줘.', '公開済みの Wiki ページを一覧にしてください。')]
+  if (screen.document_id && screen.document_status === 'ready') return [tr('Summarize this document and cite the relevant passages.', '이 문서를 요약하고 관련 본문을 인용해 줘.', 'この文書を要約し、関連する箇所を引用してください。')]
+  if (screen.view === 'documents') return [tr('Which documents can I search?', '검색 가능한 문서를 알려 줘.', '検索できる文書を教えてください。')]
+  return project ? [tr("Summarize work in progress by assignee."), tr("Show me upcoming deadlines.")] : [tr("Summarize the projects I can access.")]
+}
+
 export function Assistant({ navigate, access, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
   const [citation, setCitation] = useState(null)
   const [config, setConfig] = useState(null)
+  const [statusAttempt, setStatusAttempt] = useState(0)
+  const [statusFailed, setStatusFailed] = useState(false)
   const historyPath = '/agent/history' + (project?.id ? '?project_id=' + project.id : '')
   const state = useSyncExternalStore(store.subscribe, () => store.getState(historyPath))
   const elsewhere = useSyncExternalStore(store.subscribe, () => store.pendingElsewhere(historyPath))
@@ -160,13 +198,21 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
   const historyRef = useRef(null)
   const inputRef = useRef(null)
   const pending = turns.at(-1)?.question
+  const retrying = state.retry?.body.message === message.trim()
 
   useEffect(() => {
     const history = historyRef.current
     if (visible && history) history.scrollTop = history.scrollHeight
   }, [turns, visible])
   useEffect(() => { if (visible) inputRef.current?.focus({ preventScroll: true }) }, [visible])
-  useEffect(() => { api('/agent/status').then(setConfig).catch(f => store.update(historyPath, { error: f.message })) }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    setStatusFailed(false)
+    api('/agent/status', { signal: controller.signal }).then(setConfig).catch(() => {
+      if (!controller.signal.aborted) setStatusFailed(true)
+    })
+    return () => controller.abort()
+  }, [statusAttempt])
   useLayoutEffect(() => {
     setCitation(null)
     if (visible) store.refreshHistory(historyPath, access)
@@ -188,24 +234,23 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
     {visible && <AgentResizer />}
     <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
       {elsewhere > 0 && <small className="muted" role="status">{tr('Another conversation is still answering.', '다른 대화에서 응답을 생성 중입니다.', '別の会話で回答を生成中です。')}</small>}
-      <small>{[project?.name, viewLabel, screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
+      <small>{[project?.name, viewLabel, contextLabel(screen), screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
       <div className="agent-header-actions">
         <button type="button" className="button secondary" disabled={!turns.length || busy} onClick={() => { if (window.confirm(tr('Delete this conversation and start a new one?', '이 대화를 삭제하고 새 대화를 시작할까요?', 'この会話を削除して新しい会話を始めますか？'))) store.reset(historyPath) }}>
           <RotateCcw size={15} /> {tr('New conversation', '새 대화', '新しい会話')}</button>
         <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></div></header>
     <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
+      {statusFailed && <p className="error" role="alert">{tr('Could not check AI availability.', 'AI 연결 상태를 확인하지 못했습니다.', 'AI の利用状況を確認できませんでした。')} <button type="button" className="date-link" onClick={() => setStatusAttempt(value => value + 1)}>{tr('Retry', '다시 시도', '再試行')}</button></p>}
       {config && !config.enabled && <p className="agent-unavailable" role="status">{tr("You can start a conversation once an administrator configures the AI connection.")}</p>}
       {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => store.loadHistory(historyPath, { force: true })}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
       {!historyReady && !historyError && <p role="status">{tr('Loading conversation history…', '대화 기록을 불러오는 중입니다…', '会話履歴を読み込み中…')}</p>}
-      {historyReady && !turns.length && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
+      {historyReady && !turns.length && !state.retry && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
         {project && !screen.task_id && <button className="button secondary" onClick={() => send(tr(
           'Write a project status report with progress, overdue work, workload and upcoming deadlines.',
           '프로젝트 진행 상황, 지연 업무, 담당자별 업무량과 임박한 마감 일정을 보고서로 정리해 줘.',
           '進捗、遅延、担当者別の作業量、直近の期限をまとめたプロジェクト状況レポートを作成してください。'
         ))}>{labels.project_report}</button>}
-        {(screen.task_id ? [tr("Summarize this task.", "이 태스크를 요약해 줘.", "このタスクを要約して。")] :
-          screen.view === 'wbs' ? [tr("Which tasks are at risk in this period?", "이 기간에 일정 지연 위험이 있는 태스크를 알려줘.", "この期間に遅延リスクがあるタスクを教えて。")] :
-          project ? [tr("Summarize work in progress by assignee."), tr("Show me upcoming deadlines.")] : [tr("Summarize the projects I can access.")]).map(prompt =>
+        {starterPrompts(screen, project).map(prompt =>
           <button key={prompt} className="button secondary" onClick={() => send(prompt)}>{prompt}</button>)}
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
@@ -228,15 +273,22 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
           {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
         </div>}
       </section>)}
+      {state.retry && <section className="agent-turn" role="alert">
+        <p className="error">{error}</p>
+        <p>{state.retry.body.message}</p>
+        <small>{[contextLabel(state.retry.body.screen) || state.retry.body.screen.view, state.retry.body.apply_changes ? tr('Automatic changes on', '자동 적용 켜짐', '自動適用オン') : tr('Automatic changes off', '자동 적용 꺼짐', '自動適用オフ')].filter(Boolean).join(' · ')}</small>
+        <div><button className="button secondary" disabled={!config?.enabled || !historyReady || busy} onClick={() => send(state.retry.body.message)}>{tr('Retry original request', '원래 요청 다시 시도', '元のリクエストを再試行')}</button>
+          <button className="date-link" onClick={() => store.update(historyPath, { retry: null, error: '' })}>{tr('Dismiss', '닫기', '閉じる')}</button></div>
+      </section>}
       {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} navigate={navigate} close={() => setCitation(null)} />}
     </div>
     <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && !state.retry && <p role="alert" className="error">{error}</p>}
       <label>{pending ? tr("Answer the question") : tr("Message")}<textarea ref={inputRef} disabled={config?.enabled === false || !historyReady} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
         placeholder={pending ? tr("Enter your answer.") : tr("Ask about this project.")}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(message) } }} /></label>
-      <div className="agent-send"><label><input type="checkbox" checked={autoApply} disabled={busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />{tr("Apply changes automatically")}</label>
-        <button className="button primary" disabled={!config?.enabled || !historyReady || busy || !message.trim()}>{tr("Send")}</button></div>
+      <div className="agent-send"><label><input type="checkbox" checked={retrying ? state.retry.body.apply_changes : autoApply} disabled={retrying || busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />{tr("Apply changes automatically")}</label>
+        <button className="button primary" disabled={!config?.enabled || !historyReady || busy || !message.trim()}>{retrying ? tr('Retry', '다시 시도', '再試行') : tr("Send")}</button></div>
     </form>
   </aside>
 }

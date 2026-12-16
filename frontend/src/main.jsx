@@ -71,6 +71,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
     try {
       const meta = {}
       const workspace = await api(path + '?include_closed=true', { meta, fresh })
+      if (throwOnError && request !== revision.current) throw new Error(t('Refresh interrupted. Try again.', '새로고침이 중단되었습니다. 다시 시도하세요.', '更新が中断されました。もう一度お試しください。'))
       if (request === revision.current) {
         // An identical response (same ETag) needs no state update, which spares re-rendering large task lists.
         if (!meta.etag || meta.etag !== workspaceTag.current) setData(workspace)
@@ -78,7 +79,10 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         setLoadError('')
       }
     } catch (failure) {
-      if (request !== revision.current) return
+      if (request !== revision.current) {
+        if (throwOnError) throw failure
+        return
+      }
       if (failure.status === 401) onExpired()
       else { if ([403, 404].includes(failure.status)) { setData(null); workspaceTag.current = null } setLoadError(failure.message) }
       if (throwOnError) throw failure
@@ -223,7 +227,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'recurring' && <RecurringDialog path={path} tasks={data.tasks} close={closeDialog} onChanged={refresh} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async () => { await refresh(); await reloadProjects() }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
           {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
           {helpOpen && <ShortcutHelp close={() => setHelpOpen(false)} />}
@@ -376,7 +380,7 @@ function SignedIn({ user, onExpired }) {
   const projectLoad = useRef(0)
   const [transferMessage, setTransferMessage] = useState('')
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ throwOnError } = {}) => {
     const request = ++projectLoad.current
     try {
       const rows = await api('/projects')
@@ -384,9 +388,13 @@ function SignedIn({ user, onExpired }) {
       setProjects(rows)
       setError('')
     } catch (failure) {
-      if (request !== projectLoad.current) return
+      if (request !== projectLoad.current) {
+        if (throwOnError) throw failure
+        return
+      }
       if (failure.status === 401) onExpired()
       else setError(failure.message)
+      if (throwOnError) throw failure
     }
   }, [onExpired])
   useEffect(() => { load() }, [load])

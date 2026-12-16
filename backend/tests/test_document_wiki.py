@@ -107,6 +107,26 @@ class WikiTest(unittest.TestCase):
         with self.assertRaises(HTTPException): self.call('', 'GET', user=outsider)
         with self.assertRaises(HTTPException): self.call('', 'PATCH',data=wiki.WikiEdit(title='x',body='x',expected_version=2),user=member)
 
+    def test_first_generation_and_manual_retries_preserve_live_claim(self):
+        admin = self.users[0]
+        self.call('/regenerate', 'POST', user=admin)
+        page = self.call('', 'GET', user=admin)['page']
+        self.assertFalse(page['stale'])
+        self.assertIsNone(page['body'])
+        self.assertEqual(page['generation_status'], 'queued')
+        self.call('/regenerate', 'POST', user=admin)
+        with app.connect() as db:
+            job = db.execute("""UPDATE project_wiki_jobs SET status='running',attempt=1,
+                locked_at=now(),claim_token='worker' WHERE project_id=%s RETURNING *""", (self.project,)).fetchone()
+            self.assertEqual(job['generation'], 1)
+        self.call('/regenerate', 'POST', user=admin)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT * FROM project_wiki_jobs WHERE project_id=%s',
+                                        (self.project,)).fetchone(), job)
+            wiki.enqueue_document(db, self.project, self.doc, 2)
+            updated = db.execute('SELECT * FROM project_wiki_jobs WHERE project_id=%s', (self.project,)).fetchone()
+            self.assertEqual((updated['generation'], updated['status'], updated['claim_token']), (2, 'queued', None))
+
     def test_generation_preserves_edits_and_citations_become_stale(self):
         admin = self.users[0]
         self.call('', 'PATCH', data=wiki.WikiEdit(title='Mine',body='Manual',expected_version=0), user=admin)

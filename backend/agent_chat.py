@@ -171,35 +171,73 @@ def router_for(main):
                 raise HTTPException(404, "Conversation entry not found.")
 
 
+    def screen_snapshot(screen):
+        return screen.model_dump(mode="json", exclude_none=True) if screen else None
+
+
     @router.post("/api/agent/chat")
     async def agent_chat(request: Request, data: main.agent.Chat, user: main.User):
-        # Client history is untrusted. Only server-stored, currently authorized turns
-        # may be replayed; this remains true if document/model flags later change.
+        # Client history cannot establish completion, access or approval outcomes.
         with main.connect() as db:
-            _, access = access_snapshot(db, user, data.project_id)
-            rows = db.execute("""SELECT role,content,sources,payload FROM agent_history
+            role, access = access_snapshot(db, user, data.project_id)
+            rows = db.execute("""SELECT role,content,sources,payload,request_key,
+                    ARRAY(SELECT proposal_index FROM agent_approvals
+                          WHERE entry_id=h.id AND status='done') AS approved
+                FROM agent_history h
                 WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s AND status='done'
                   AND created_at >= now() - interval '30 days'
                 ORDER BY created_at DESC,id DESC LIMIT 25""", (user['id'], data.project_id)).fetchall()
-            rows = [row for row in reversed(rows) if can_replay(row, access)]
+            visible = []
             for row in rows:
+                if not can_replay(row, access):
+                    continue
                 row['sources'] = source_ids(row['sources'])
-                if row['role'] == 'assistant' and row['payload']:
-                    row['content'] = agent_plain_text({'message': row['content'], **row['payload']})
-            if rows and rows[-1]['role'] == 'user' and rows[-1]['content'] == data.message:
-                rows.pop()
-            history = [main.agent.Turn(role=row['role'], content=row['content'][:6000], sources=row['sources'])
-                       for row in rows if main.valid_sources(db, user['id'], data.project_id, row['sources']) is not None][-12:]
-            if not main.document_storage.enabled() and data.history and not any(turn.sources for turn in data.history):
-                used = db.execute("SELECT used_document_evidence FROM users WHERE id=%s", (user["id"],)).fetchone()
-                if used and not used["used_document_evidence"]:
-                    history = data.history
-        chat = data.model_copy(update={'history': history})
+                if main.valid_sources(db, user['id'], data.project_id, row['sources']) is not None:
+                    visible.append(row)
+
+        # Keyed prompts are marked done even if their answer failed, is pending,
+        # or has lost access. Keep both halves together through the history limit.
+        prompts = {r['request_key']: r for r in visible if r['role'] == 'user' and r['request_key']}
+        history = []
+        question = None
+        for row in visible:
+            key = row['request_key']
+            if key and (row['role'] == 'user' or key not in prompts):
+                continue
+            if len(history) + (2 if key else 1) > 12:
+                break
+            payload = row['payload'] or {}
+            if not history and key and payload.get('question'):
+                question = payload
+            content = row['content']
+            if row['role'] == 'assistant':
+                content = agent_plain_text({'message': content, **agent_history_payload(row, role),
+                                            'approved': row['approved']})
+            history.append(main.agent.Turn(role=row['role'], content=content[:6000], sources=row['sources']))
+            if key:
+                history.append(main.agent.Turn(role='user', content=prompts[key]['content'][:6000]))
+        if history and history[0].role == 'user' and history[0].content == data.message:
+            history.pop(0)
+
+        chat = data.model_copy(update={'history': history[::-1]})
+        if question:
+            # Revalidate as ordinary untrusted screen input. run_chat still checks
+            # project membership and resolves resources through authorized tools.
+            saved = question.get('screen')
+            chat.screen = main.agent.Screen.model_validate(saved) if saved is not None else None
+            if 'screen' not in question or saved != screen_snapshot(data.screen):
+                chat.apply_changes = False
+                notice = ("[Screen changed or unavailable. The supplied screen belongs to "
+                          "the original request. Confirm the target before changes.]\n")
+                chat.history[-1].content = (notice + chat.history[-1].content)[:6000]
         return await run_stored_chat(request, chat, user, original=data, initial_access=access)
 
 
     def agent_plain_text(result):
-        proposals = ", ".join(str(item.get("name")) for item in result.get("proposals") or [])
+        approved = result.get("approved") or []
+        proposals = ", ".join(
+            str(item.get("name")) + (" (applied)" if item.get("history_index", i) in approved else "")
+            for i, item in enumerate(result.get("proposals") or []))
         receipts = "\n".join(f"{item.get('name')} · {item.get('status')} {item.get('path')}" for item in result.get("receipts") or [])
         options = " / ".join((result.get("question") or {}).get("options") or [])
         return "\n".join(part for part in [result.get("message"), options, proposals and "Proposed actions: " + proposals, receipts] if part)[:30000]
@@ -304,7 +342,11 @@ def router_for(main):
                 logging.getLogger(__name__).exception("Assistant request failed")
                 await asyncio.to_thread(finish, "failed", "", {"error": "The assistant request failed."}, [])
                 raise
+            if original and screen_snapshot(data.screen) != screen_snapshot(original.screen):
+                result.pop("screen_action", None)
             payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts", "screen_action")}
+            if payload["question"]:
+                payload["screen"] = screen_snapshot(data.screen)
             await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])
             if not await asyncio.to_thread(check_current_access):
                 lang = main.agent.language(request.headers.get("accept-language"))

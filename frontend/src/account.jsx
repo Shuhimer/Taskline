@@ -130,6 +130,7 @@ export function TokenDialog({ close, onExpired, user }) {
         <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
         <div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
         <p>{t("Reload the configuration, then run the ")}<code>projects</code>{t(" tool. A list of accessible projects confirms the connection.")}</p>
+        <p>{t('Run project_capabilities with a project ID to check access. Use tools/list to see which tools the token allows. Document and wiki tools require the server’s MCP setting, separate from the project’s assistant setting.', '프로젝트 ID로 project_capabilities를 실행하여 접근 권한을 확인하세요. tools/list에서 토큰에 허용된 도구를 확인할 수 있습니다. 문서 및 위키 도구는 프로젝트 도우미 설정과 별도로 서버의 MCP 설정이 필요합니다.', 'プロジェクト ID で project_capabilities を実行し、権限を確認します。tools/list でトークンに許可されたツールを確認できます。文書・Wiki ツールにはプロジェクトのアシスタント設定とは別にサーバーの MCP 設定が必要です。')}</p>
         <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
       </details>
     </div>}

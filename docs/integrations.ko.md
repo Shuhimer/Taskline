@@ -99,6 +99,29 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 
 프로젝트 문서가 활성화되고 배포 환경에 `TASKLINE_DOCUMENT_MODEL_ENABLED=true`와 `OPENAI_MODEL`이 설정되면 워커가 기존 문서를 포함해 색인된 현재 버전의 공개 수준을 자동 추천합니다. 추천은 접근 수준을 변경하지 않으며 현재 프로젝트 멤버인 작성자 또는 유효 관리자가 변경을 적용할 수 있습니다. 게스트는 접근 가능한 현재 본문을 검색할 수 있지만 AI가 생성한 프로젝트 개요는 멤버 전용입니다.
 
+### 읽기 권한 확인
+
+읽기 전용 토큰으로 `tools/list`와 `allowed_tools`를 확인하세요. 같은 헤더로 다음 요청을 보낸 뒤 표에 따라 도구 이름과 인수를 바꾸세요. ID와 버전은 `projects`, 문서 검색 결과, 게시된 페이지 목록에서 가져오세요. 프로젝트 개요는 `page_id`에 프로젝트 ID를 넣습니다.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_capabilities","arguments":{"project_id":1}}}
+```
+
+| MCP | `arguments` |
+| --- | --- |
+| `monthly_roster` | `{"project_id":1,"month":"2026-12-01"}` |
+| `project_report` | `{"project_id":1}` |
+| `recent_documents` | `{"project_id":1,"limit":3}` |
+| `search_documents` | `{"project_id":1,"q":"login"}` |
+| `read_document_passages` | `{"project_id":1,"document_id":8,"revision":2,"limit":5}` |
+| `list_published_wiki_pages` | `{"project_id":1}` |
+| `read_wiki_page` | `{"project_id":1,"page_id":7}` |
+| `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+
+`project.view_roster`를 먼저 확인하세요. MCP와 내장 도우미의 기본값은 `effective=true`입니다. 관리 대상 멤버별 `working_days`에는 월요일부터 금요일까지의 기본 근무일에 개별 설정을 반영한 날짜가 일 단위 숫자로 나옵니다. 개별 설정만 보려면 `"effective":false`를 지정하세요. REST `GET /api/projects/{project_id}/roster`는 기존대로 기본 응답에 개별 설정만 포함합니다.
+
+`project.view_documents`와 각 문서 및 게시 페이지의 공개 범위를 확인하세요. MCP 문서 및 위키 도구는 `TASKLINE_DOCUMENT_MCP_ENABLED`로, 내장 도우미는 프로젝트의 `document_ai_enabled`로 활성화합니다. 관리자가 변경하기 전에는 `TASKLINE_DOCUMENT_MODEL_ENABLED`가 프로젝트 기본값입니다. 어느 설정도 읽기 권한을 부여하지 않습니다. 응답을 사용하기 전에 `error`와 `result.isError`를 확인하세요.
+
 ## 사용자가 작성한 위키 페이지
 
 페이지 API의 기준 경로는 `/api/projects/{project_id}/wiki/pages`입니다. 멤버가 페이지를 만들고 작성자 또는 유효 프로젝트 관리자가 저장된 초안을 편집·게시할 수 있습니다. 게시 공개 범위는 `members`, `admin`, `everyone`이며 전체 공개는 관리자만 할 수 있습니다. 공개 범위는 프로젝트 접근 권한을 대체하지 않습니다. 관리자는 페이지를 보관·복원할 수 있습니다. 접근 가능한 게시 이력은 `GET .../pages/{page_id}/revisions`와 `GET .../pages/{page_id}/revisions/{revision}`으로 조회합니다. 조회할 때 현재 프로젝트와 버전 권한을 확인합니다.

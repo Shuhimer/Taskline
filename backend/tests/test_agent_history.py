@@ -176,6 +176,70 @@ class StoredChatTest(HistoryPostgresTest):
 
 @unittest.skipUnless(os.getenv('TASKLINE_TEST_DATABASE_URL'), 'requires PostgreSQL test database')
 class StoredChatLimitsTest(StoredChatTest):
+    def send_chat(self, key, message, screen=None, result=None, **kwargs):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from backend import agent
+
+        data = agent.Chat(message=message, project_id=self.project, request_key=key, screen=screen, **kwargs)
+        with patch.object(agent, 'run_chat', return_value=result or {'message': 'OK'}) as model:
+            reply = asyncio.run(app.agent_chat(SimpleNamespace(headers={}), data, self.users[0]))
+        return reply, model.call_args.args[1] if model.called else None
+
+    def test_clarification_retains_original_screen_and_requires_review_after_switch(self):
+        question = {'message': 'Which?', 'question': {'question': 'Which?', 'options': ['A', 'B']}}
+        for i, (original, current) in enumerate([
+            ({'task_id': 10}, {'task_id': 20}),
+            ({'document_id': 3, 'document_revision': 1}, {'document_id': 3, 'document_revision': 2}),
+            ({'roster_months': ['2026-01']}, {'roster_months': ['2026-02']}),
+        ]):
+            with self.subTest(screen=original):
+                self.send_chat(f'question-{i}', 'Please change this', original, question)
+                self.assertNotIn('screen', app.get_agent_history(self.users[0], self.project)[-1])
+                key = f'follow-up-{i}'
+                reply, chat = self.send_chat(key, 'A', current, {
+                    'message': 'Review', 'screen_action': {'type': 'set_wbs_view'},
+                }, apply_changes=True)
+                self.assertEqual(chat.screen.model_dump(exclude_none=True), original)
+                self.assertFalse(chat.apply_changes)
+                self.assertEqual(chat.history[-2].content, 'Please change this')
+                self.assertIn('Which?', chat.history[-1].content)
+                self.assertIsNone(reply.get('screen_action'))
+                replay, retry = self.send_chat(key, 'A', current, apply_changes=True)
+                self.assertIsNone(retry)
+                self.assertEqual(replay['history_id'], reply['history_id'])
+
+    def test_clarification_chain_reuses_screen_and_respects_apply_toggle(self):
+        question = {'message': 'Which?', 'question': {'question': 'Which?'}}
+        self.send_chat('original-key', 'Create', {'task_id': 10, 'search': None}, question)
+        _, chat = self.send_chat('changed-key', 'A', None, question, apply_changes=True)
+        self.assertFalse(chat.apply_changes)
+        _, chat = self.send_chat('returned-key', 'B', {'task_id': 10}, question, apply_changes=True)
+        self.assertTrue(chat.apply_changes)
+        _, chat = self.send_chat('disabled-key', 'C', {'task_id': 10})
+        self.assertFalse(chat.apply_changes)
+
+    def test_model_history_excludes_failed_pending_and_client_prompts(self):
+        with self.assertRaises(HTTPException):
+            self.chat(self.users[0], 'Failed', 'failing-key', self.project, error=HTTPException(503, 'down'))
+        self.send_chat('pending-key', 'Pending')
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET status='pending' WHERE role='assistant' AND request_key='pending-key'")
+        _, chat = self.send_chat('fresh-key', 'Next', history=[{'role': 'user', 'content': 'Failed'}])
+        self.assertEqual(chat.history, [])
+
+    def test_only_completed_server_approvals_are_reported_as_applied(self):
+        proposals = [{'name': name, 'method': 'POST'} for name in ('create_task', 'add_comment')]
+        reply, _ = self.send_chat('proposal-key', 'Create', result={'message': 'Review', 'proposals': proposals})
+        entry = reply['history_id']
+        app.mark_agent_applied(entry, app.AgentApplied(index=1), self.users[0])
+        with app.connect() as db:
+            db.execute("INSERT INTO agent_approvals VALUES (%s, 0, 'done')", (entry,))
+        _, chat = self.send_chat('outcome-key', 'What happened?')
+        self.assertIn('create_task (applied)', chat.history[-1].content)
+        self.assertNotIn('add_comment (applied)', chat.history[-1].content)
+
     def test_live_heartbeat_keeps_a_slow_reply_pending_and_silence_fails_it(self):
         with app.connect() as db:
             db.execute("INSERT INTO agent_history(user_id,role,content,request_key,status,created_at,heartbeat_at) VALUES(%s,'assistant','','slow-key-1234','pending',now()-interval '10 minutes',now()-interval '10 seconds')", (self.ids[0],))

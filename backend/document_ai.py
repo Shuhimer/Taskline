@@ -56,7 +56,17 @@ def router_for(main):
 
     def response(db, project_id, user):
         row = settings(db, project_id)
-        return {"document_ai_enabled": row["document_ai_enabled"], "wiki_enabled": row["wiki_enabled"],
+        worker = db.execute("SELECT last_success_at FROM job_heartbeats WHERE name='document_worker'").fetchone()
+        counts = db.execute("""SELECT count(*) FILTER (WHERE j.status='ready') AS ready,
+                count(*) FILTER (WHERE j.status IN ('pending','processing')) AS pending,
+                count(*) FILTER (WHERE j.status='failed' AND j.error IS DISTINCT FROM 'unsupported_format') AS failed,
+                count(*) FILTER (WHERE j.error='unsupported_format') AS storage_only
+            FROM project_documents d JOIN document_jobs j ON j.version_id=d.current_version_id
+            WHERE d.project_id=%s AND d.archived_at IS NULL AND %s""",
+            (project_id, row["documents_enabled"] and document_storage.enabled())).fetchone()
+        return {"worker_last_seen": worker["last_success_at"] if worker else None, "index_counts": counts,
+                "mcp_enabled": os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true",
+                "document_ai_enabled": row["document_ai_enabled"], "wiki_enabled": row["wiki_enabled"],
                 "model_configured": bool(os.getenv("OPENAI_MODEL", "").strip()),
                 "can_manage_document_ai": bool(user["is_admin"]), "can_manage_wiki": True}
 

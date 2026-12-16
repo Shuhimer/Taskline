@@ -115,14 +115,37 @@ Check from the agent host with a personal token (keep it secret):
 
 ```sh
 curl -sS https://taskline.example.com/api/mcp \
-  -H "Authorization: Bearer $TASKLINE_TOKEN" \
+  -H "Authorization: Bearer $TASKLINE_API_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2025-06-18' \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
-Inspect the JSON-RPC result for document tools, then call an appropriate read tool against an accessible project. If tools are absent, check both flags and restart; if a call is denied or returns no document, check project membership, document audience, and project document settings. Browser Origin headers are rejected; use a server-side client.
+Inspect the JSON-RPC result for document tools, then call an appropriate read tool against an accessible project. If tools are absent, check the MCP flag and token restrictions; if a call is denied or returns no document, check project membership, document audience, and project document settings. Browser Origin headers are rejected; use a server-side client.
+
+### Test read access
+
+Use a read token and check `tools/list` against its `allowed_tools`. Send this request with the same headers, then substitute the tool name and arguments below. Use IDs from `projects`, document search results (including the revision) and the published page list. For the project overview, set `page_id` to the project ID.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_capabilities","arguments":{"project_id":1}}}
+```
+
+| MCP | `arguments` |
+| --- | --- |
+| `monthly_roster` | `{"project_id":1,"month":"2026-12-01"}` |
+| `project_report` | `{"project_id":1}` |
+| `recent_documents` | `{"project_id":1,"limit":3}` |
+| `search_documents` | `{"project_id":1,"q":"login"}` |
+| `read_document_passages` | `{"project_id":1,"document_id":8,"revision":2,"limit":5}` |
+| `list_published_wiki_pages` | `{"project_id":1}` |
+| `read_wiki_page` | `{"project_id":1,"page_id":7}` |
+| `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+
+Check `project.view_roster` before requesting a month. MCP and the assistant default to `effective=true`. Each managed member’s `working_days` contains day numbers after applying overrides to the Monday–Friday schedule. Pass `"effective":false` for overrides alone. REST `GET /api/projects/{project_id}/roster` still defaults to overrides alone.
+
+Check `project.view_documents` and the audience of each document or publication. MCP exposes document and wiki tools through `TASKLINE_DOCUMENT_MCP_ENABLED`. The built-in assistant instead checks the project's `document_ai_enabled`, which defaults to `TASKLINE_DOCUMENT_MODEL_ENABLED` until an administrator changes it. Neither setting grants access. Check both JSON-RPC `error` and `result.isError` before using a response.
 
 ## User-authored wiki pages
 

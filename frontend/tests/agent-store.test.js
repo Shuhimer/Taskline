@@ -152,3 +152,64 @@ test('a role change discards cached turns before authorized history is restored'
   await refresh
   assert.equal(store.getState(path).turns.length, 0)
 })
+
+test('five missing replies restore the prompt and retry with the original key, context and intent', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  store.resetAgentStore()
+  const path = '/agent/history?project_id=7'
+  globalThis.nextReply = { body: [] }
+  await store.refreshHistory(path, 'developer')
+  const text = 'Summarize'
+  store.update(path, { message: text, autoApply: true })
+  globalThis.nextReply = new Error('Disconnected')
+  const screen = { view: 'documents', document_id: 5, document_revision: 2, document_title: 'Plan', document_status: 'ready' }
+  await store.send(path, { text, projectId: 7, screen, applyChanges: true })
+  const original = calls.at(-1)[2]
+  assert.deepEqual(original.screen, { view: 'documents', document_id: 5, document_revision: 2 })
+  globalThis.nextReply = { body: [] }
+  for (let i = 0; i < 4; i++) await poll(t)
+  assert.equal(store.getState(path).busy, true)
+  await poll(t)
+  const recovered = store.getState(path)
+  assert.equal(recovered.busy, false)
+  assert.deepEqual(recovered.turns, [])
+  assert.equal(recovered.message, text)
+  assert.ok(recovered.error)
+  assert.deepEqual(JSON.parse(sessionStorage.getItem('taskline-agent:' + path)).retry.body, original)
+  globalThis.nextReply = { body: { message: 'Answer', history_id: 9 } }
+  await store.send(path, { text, projectId: 7, screen: { view: 'board' }, applyChanges: false })
+  assert.deepEqual(calls.at(-1)[2], original)
+  assert.equal(store.getState(path).message, '')
+  assert.equal(store.getState(path).retry, null)
+  assert.equal(store.getState(path).error, '')
+})
+
+test('retry preserves a new draft and does not redirect an old screen action', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let originalActions = 0
+  const { path, key } = await sendWbs(new Error('Disconnected'), () => { originalActions++; return false })
+  store.update(path, { message: 'New draft' })
+  globalThis.nextReply = { body: [] }
+  for (let i = 0; i < 5; i++) await poll(t)
+  assert.equal(store.getState(path).message, 'New draft')
+  globalThis.nextReply = { body: { message: 'Answer', history_id: 10, screen_action: wbsAction } }
+  await store.send(path, { text: store.getState(path).retry.body.message, screen: { view: 'board' },
+    onScreenAction: () => assert.fail(), failedScreenText: 'View unavailable' })
+  assert.equal(calls.at(-1)[2].request_key, key)
+  assert.equal(originalActions, 1)
+  assert.equal(store.getState(path).message, 'New draft')
+  assert.equal(store.getState(path).turns.at(-1).content, 'View unavailable')
+})
+
+test('late history resolves an uncertain request without replaying actions or losing edits', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { path, key } = await sendWbs(new Error('Disconnected'), () => assert.fail())
+  globalThis.nextReply = { body: [] }
+  for (let i = 0; i < 5; i++) await poll(t)
+  store.update(path, { message: 'Edited' })
+  globalThis.nextReply = { body: [wbsReply(key)] }
+  await store.loadHistory(path, { force: true })
+  assert.equal(store.getState(path).retry, null)
+  assert.equal(store.getState(path).message, 'Edited')
+  assert.equal(store.getState(path).error, '')
+})

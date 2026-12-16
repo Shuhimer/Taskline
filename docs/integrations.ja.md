@@ -99,6 +99,29 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 
 プロジェクト文書が有効で、配備環境に `TASKLINE_DOCUMENT_MODEL_ENABLED=true` と `OPENAI_MODEL` が設定されていれば、ワーカーは既存文書を含むインデックス済み現在版の公開レベルを自動で推奨します。推奨はアクセスレベルを変更せず、変更できるのは現在もプロジェクトメンバーである作成者または実効管理者です。ゲストはアクセス可能な現在版の本文を検索できますが、AI が生成するプロジェクト概要はメンバー専用です。
 
+### 読み取り権限の確認
+
+読み取り専用トークンで `tools/list` と `allowed_tools` を確認します。同じヘッダーで次の例を送り、表に従ってツール名と引数を変更します。ID と版番号は `projects`、文書検索結果、公開ページ一覧から取得してください。プロジェクト概要では `page_id` にプロジェクト ID を指定します。
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_capabilities","arguments":{"project_id":1}}}
+```
+
+| MCP | `arguments` |
+| --- | --- |
+| `monthly_roster` | `{"project_id":1,"month":"2026-12-01"}` |
+| `project_report` | `{"project_id":1}` |
+| `recent_documents` | `{"project_id":1,"limit":3}` |
+| `search_documents` | `{"project_id":1,"q":"login"}` |
+| `read_document_passages` | `{"project_id":1,"document_id":8,"revision":2,"limit":5}` |
+| `list_published_wiki_pages` | `{"project_id":1}` |
+| `read_wiki_page` | `{"project_id":1,"page_id":7}` |
+| `read_project_wiki` | `{"project_id":1,"page_id":1}` |
+
+`project.view_roster` を確認してください。MCP と内蔵アシスタントでは `effective=true` が既定です。管理対象者の `working_days` は月曜から金曜を勤務日とし、個別設定を反映した日付の日の部分です。個別設定のみ取得するには `"effective":false` を指定します。REST の `GET /api/projects/{project_id}/roster` は従来どおり個別設定のみが既定です。
+
+`project.view_documents` と各文書・公開ページの公開範囲を確認してください。MCP の文書・Wiki ツールは `TASKLINE_DOCUMENT_MCP_ENABLED`、内蔵アシスタントはプロジェクトの `document_ai_enabled`（管理者が変更するまでは `TASKLINE_DOCUMENT_MODEL_ENABLED`）で有効になります。どちらも閲覧権限を付与しません。結果を使う前に `error` と `result.isError` を確認します。
+
 ## ユーザーが作成する Wiki ページ
 
 ページ API の基点は `/api/projects/{project_id}/wiki/pages` です。メンバーがページを作成し、作成者または実効プロジェクト管理者が保存済みの下書きを編集・公開できます。公開範囲は `members`、`admin`、`everyone` で、全員への公開は管理者のみ可能です。公開範囲はプロジェクトのアクセス権に優先しません。管理者はページをアーカイブ・復元できます。アクセス可能な公開履歴は `GET .../pages/{page_id}/revisions` および `GET .../pages/{page_id}/revisions/{revision}` で取得します。取得時に現在のプロジェクトと版の権限を確認します。

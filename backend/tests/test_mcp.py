@@ -140,6 +140,28 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
         task.assert_called_once_with(self.db, 3, 4)
         self.assertTrue(any("INSERT INTO task_comments" in call.args[0] and call.args[1] == (4, 7, "hello") for call in self.db.execute.call_args_list))
 
+    async def test_monthly_roster_defaults_and_access(self):
+        tools = (await self.rpc("tools/list")).json()["result"]["tools"]
+        roster = next(tool for tool in tools if tool["name"] == "monthly_roster")
+        self.assertIs(roster["inputSchema"]["properties"]["effective"]["default"], True)
+        args = {"project_id": 3, "month": "2026-12-01"}
+        self.db.execute.return_value.fetchall.return_value = []
+        with patch("backend.app.get_project", return_value={"role": "viewer", "roster_enabled": True}) as project:
+            for options in ({}, {"effective": True}, {"effective": False}):
+                response = await self.rpc("tools/call", {"name": "monthly_roster", "arguments": {**args, **options}})
+                result = response.json()["result"]
+                self.assertFalse(result["isError"])
+                expected = {"month": "2026-12", "members": []} if options.get("effective", True) else []
+                self.assertEqual(json.loads(result["content"][0]["text"]), expected)
+            rest = await self.client.get("/api/projects/3/roster", params={"month": args["month"]}, headers=HEADERS)
+            self.assertEqual(rest.json(), [])
+            for role, enabled in (("requester", True), ("admin", False)):
+                project.return_value = {"role": role, "roster_enabled": enabled}
+                response = await self.rpc("tools/call", {"name": "monthly_roster", "arguments": args})
+                result = response.json()["result"]
+                self.assertTrue(result["isError"])
+                self.assertEqual(json.loads(result["content"][0]["text"])["status"], 404)
+
     async def test_unknown_tool_and_invalid_arguments_fail(self):
         for name, arguments in (("no_such_tool", {}), ("add_comment", {"project_id": "bad", "task_id": 4, "body": {"body": "hello"}})):
             response = await self.rpc("tools/call", {"name": name, "arguments": arguments})

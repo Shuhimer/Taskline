@@ -20,7 +20,7 @@ DESCRIPTIONS = {
     "list_published_wiki_pages": "Find visible published wiki pages by optional title or body substring q. Use next as before for another page. Read content with read_wiki_page.",
     "read_wiki_page": "Read the current publication of one wiki page by page_id and check its revision. Drafts are excluded.",
     "read_project_wiki": "Read the published project overview and its sources. Supply the project ID for both project_id and page_id.",
-    "monthly_roster": "Pass month as YYYY-MM-01 and effective=true for managed members and their working day numbers, including defaults. With effective=false only explicit overrides are returned.",
+    "monthly_roster": "Pass month as YYYY-MM-01. By default (effective=true), members[].working_days lists calendar day numbers for each managed member, combining weekday defaults and overrides. Set effective=false for explicit overrides only.",
     "project_report": "Get a current project status report with scoped leaf-task totals, overdue tasks, workload and due timeline. Optional due_from/due_to filter by deadline, not completion date. Limit caps detail rows only.",
     "create_markdown_document": "Save Markdown as a new project document after approval. Use title and body. Never include restricted material in a broader audience.",
     "create_wiki_draft": "Create an unpublished Markdown wiki draft after approval. Supply title and body. Publication is a separate manual step.",

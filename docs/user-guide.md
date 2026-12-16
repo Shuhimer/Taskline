@@ -299,6 +299,10 @@ With local sign-in, a system administrator can create a password reset link unde
 
 ## AI agent
 
+After uploading a readable document, check its name, version and indexing status in the assistant header. Wait for **Searchable** before asking for a summary. **Project settings → Features** shows the configured model status, the document MCP setting, the last worker check-in and indexing counts. A configured model does not guarantee the provider is reachable.
+
+If the assistant asks a follow-up question and you change screens, it keeps the original target and turns off automatic changes for that reply. Review the proposal before applying it. If delivery is uncertain, **Retry original request** resends the same request with its original target and automatic-apply setting. Check those details before retrying.
+
 Drag the left edge of the AI panel to resize it. With the divider focused, use the left arrow to widen the panel and the right arrow to narrow it. Taskline remembers your preferred width in this browser.
 
 Each project, and the Home screen, has its own conversation. Moving between projects, tabs, or reloading the page keeps the conversation, the message you were typing, the automatic-apply setting, and any answer still being prepared; the answer is saved on the server even if you close the tab. Proposed changes and the agent's questions reappear when you return, and a proposal you already applied shows as **Applied**. While another conversation is still answering, the panel header says so. Each person can have two answers in progress at once and about ten requests per minute; beyond that the assistant asks you to wait. An answer whose server stops reporting for two minutes is shown as failed. To start over, select **New conversation** in the panel header; it permanently deletes that project's (or Home's) saved conversation and your draft, and is unavailable while an answer is still being prepared. Other projects' conversations are not affected.

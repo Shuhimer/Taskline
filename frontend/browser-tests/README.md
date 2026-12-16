@@ -15,3 +15,18 @@ python frontend/browser-tests/overview_draft.py
 Set `TASKLINE_BROWSER_CHROMIUM` to a Chromium executable path when using a system browser. The default is the browser installed by Playwright. The test covers retaining an unsaved overview when leaving and recovering from a failed refresh after saving without issuing a second PATCH.
 
 Run `python frontend/browser-tests/task_drafts.py` with the same environment variables to check task draft protection and failure recovery. The account needs permission to create tasks in the disposable project. The script creates a uniquely named task and leaves it there, so use a project dedicated to tests. It intercepts save and reload responses to test failure handling.
+
+## Automated assistant and project checks
+
+The main CI job runs these after the production build. Both use disposable data. The assistant test creates and drops a private schema in the test database, serves the built UI on loopback and uses a local model stub. The project settings test intercepts API calls in Chromium.
+
+From the repository root, with the backend dependencies installed and `TASKLINE_TEST_DATABASE_URL` pointing to a test database, run
+
+```sh
+python -m pip install playwright==1.56.0
+python -m playwright install chromium
+npm run build --prefix frontend
+PYTHONPATH=. python frontend/browser-tests/agent_documents.py
+```
+
+For the second test, start `npm run dev --prefix frontend` and run `python frontend/browser-tests/project_features.py` in another terminal. Set `TASKLINE_BROWSER_BASE_URL` if Vite uses a port other than 5173.

@@ -169,6 +169,10 @@ def process_one():
 
 
 def worker(once=False):
+    if __package__:
+        from .app import heartbeat
+    else:
+        from app import heartbeat
     last_cleanup = 0
     while True:
         if time.monotonic() - last_cleanup >= 60:
@@ -184,6 +188,8 @@ def worker(once=False):
             except Exception:
                 log.exception('Document storage cleanup failed')
             last_cleanup = time.monotonic()
+        if os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true':
+            heartbeat("document_worker", 60)
         processed = process_one()
         if not processed:
             try:
@@ -228,7 +234,7 @@ def install_document_search(app):
             visibility = visible_sql(project['role'])
             return db.execute(f"""WITH visible AS (
                     SELECT d.id AS document_id,d.title,v.id AS version_id,v.filename,v.revision,
-                           j.status,v.created_at
+                           j.status,j.error,v.created_at
                     FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
                     JOIN document_jobs j ON j.version_id=v.id
                     WHERE d.project_id=%s AND d.archived_at IS NULL AND ({visibility})
@@ -242,7 +248,8 @@ def install_document_search(app):
                     WHERE v.status='ready' ORDER BY v.created_at DESC,v.version_id DESC LIMIT %s
                 )
                 SELECT count(*) FILTER (WHERE status IN ('pending','processing')) AS pending_count,
-                       count(*) FILTER (WHERE status='failed') AS failed_count,
+                       count(*) FILTER (WHERE status='failed' AND error IS DISTINCT FROM 'unsupported_format') AS failed_count,
+                       count(*) FILTER (WHERE error='unsupported_format') AS storage_only_count,
                        coalesce((SELECT json_agg(previews) FROM previews),'[]') AS results
                 FROM visible""", (project_id, limit)).fetchone()
 

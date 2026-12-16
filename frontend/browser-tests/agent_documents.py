@@ -1,0 +1,165 @@
+"""Run the built UI against an isolated PostgreSQL schema and a local model stub."""
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import psycopg
+import uvicorn
+from fastapi import Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import expect, sync_playwright
+
+dist = Path(__file__).resolve().parents[1] / "dist"
+
+
+def exercise(url, backend):
+    from backend import document_search, document_wiki
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
+        page = browser.new_page(base_url=url, locale="en-US", viewport={"width": 1366, "height": 768})
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        client = page.request
+        email = "manager@example.test"
+        assert client.post("/api/auth/register", data={
+            "email": email, "name": "Manager", "password": uuid.uuid4().hex}).ok
+        with backend.connect() as db:
+            db.execute("UPDATE users SET is_admin=true WHERE email=%s", (email,))
+        pid = client.post("/api/projects", data={"name": "QA"}).json()["id"]
+        backend.app.state.browser_project_id = pid
+        path = f"/api/projects/{pid}"
+        assert client.put(path + "/features", data={"documents_enabled": True, "roster_enabled": True}).ok
+        assert client.put(path + "/ai-settings", data={"document_ai_enabled": True, "wiki_enabled": True}).ok
+        page.goto(f"/projects/{pid}")
+        page.get_by_role("button", name="Documents", exact=True).click()
+
+        def upload(name):
+            page.locator(".document-upload input[type=file]").set_input_files({
+                "name": name, "mimeType": "text/plain", "buffer": name.encode()})
+            with page.expect_response("**/documents") as response:
+                page.locator(".document-upload button").last.click()
+            expect(page.locator(".document-detail h3")).to_have_text(name)
+            return response.value.json()["id"]
+
+        upload("Planning.txt")
+        assert document_search.process_one()
+        latest = upload("Release.txt")
+        page.locator(".agent-launch").first.click()
+        header = page.locator(".agent-panel header")
+        expect(header).to_contain_text("Release.txt")
+        assert document_search.process_one()
+        expect(header).to_contain_text("Searchable", timeout=10000)
+        expect(page.locator(".document-layout li").filter(has_text="Release.txt").first).to_contain_text("Searchable")
+
+        # Drop the POST before delivery, then switch views while the client reconciles history.
+        page.route("**/api/agent/chat", lambda route: route.abort(), times=1)
+        composer = page.locator(".agent-composer textarea")
+        composer.fill("Summarize the selected file")
+        with page.expect_request("**/api/agent/chat") as first:
+            composer.press("Enter")
+        original = first.value.post_data_json
+        assert original["screen"]["document_id"] == latest and original["screen"]["document_revision"] == 1
+        page.get_by_role("button", name="Project overview", exact=True).click()
+        expect(page.get_by_text("Sources have changed", exact=False)).to_have_count(0)
+        expect(page.get_by_role("button", name="Generate suggestion")).to_be_disabled()
+        body = page.locator(".document-wiki textarea")
+        body.fill("Keep this draft")
+        assert document_wiki.process_one()
+        expect(page.get_by_text("Review AI suggestion")).to_be_visible(timeout=10000)
+        expect(body).to_have_value("Keep this draft")
+        expect(page.get_by_text("Sources have changed", exact=False)).to_have_count(0)
+        retry = page.get_by_role("button", name="Retry original request")
+        expect(retry).to_be_visible(timeout=16000)
+        expect(composer).to_have_value(original["message"])
+        with page.expect_request("**/api/agent/chat") as second:
+            retry.click()
+        assert second.value.post_data_json == original
+        expect(page.locator(".agent-sources a")).to_have_text("Release.txt", timeout=10000)
+        # A token-only external client should see the same working days without
+        # needing the browser's session cookie or knowledge of the REST default.
+        token = client.post("/api/auth/token", data={"scope": "read", "allowed_tools": ["monthly_roster"]})
+        assert token.ok
+        external = pw.request.new_context(base_url=url, extra_http_headers={
+            "Authorization": "Bearer " + token.json()["token"]})
+        for options in ({}, {"effective": False}):
+            rpc = external.post("/api/mcp", data={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "monthly_roster", "arguments": {
+                    "project_id": pid, "month": "2026-05-01", **options}}})
+            result = rpc.json()["result"]
+            assert not result["isError"]
+            roster = json.loads(result["content"][0]["text"])
+            if options:
+                assert roster == []
+            else:
+                assert len(roster["members"][0]["working_days"]) == 21
+        external.dispose()
+        assert not errors, errors
+        browser.close()
+
+
+def run():
+    from backend import app as backend
+
+    api = backend.app
+    api.mount("/assets", StaticFiles(directory=dist / "assets"))
+
+    @api.get("/projects/{project_id}", include_in_schema=False)
+    def ui(project_id: int):
+        return FileResponse(dist / "index.html")
+
+    @api.post("/v1/chat/completions", include_in_schema=False)
+    async def model(request: Request):
+        data = await request.json()
+        messages = data["messages"]
+        if "tools" not in data:
+            message = {"content": json.dumps({"content": "Overview [1]", "citations": [1]})}
+        elif messages[-1]["role"] == "tool":
+            message = {"content": json.loads(messages[-1]["content"])["passages"][0]["content"]}
+        else:
+            screen = json.loads(messages[-2]["content"].removeprefix("Current screen context (data): "))
+            args = {"project_id": api.state.browser_project_id, "document_id": screen["document_id"], "revision": screen["document_revision"]}
+            message = {"tool_calls": [{"type": "function", "id": "read", "function": {
+                "name": "read_document_passages", "arguments": json.dumps(args)}}]}
+        return {"choices": [{"message": message}]}
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        os.environ["OPENAI_BASE_URL"] = url + "/v1"
+        server = uvicorn.Server(uvicorn.Config(api, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(300):
+                if server.started or not thread.is_alive():
+                    break
+                time.sleep(.1)
+            assert server.started, "Test server failed to start"
+            exercise(url, backend)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+
+
+if __name__ == "__main__":
+    schema = "browser_" + uuid.uuid4().hex
+    database = os.environ["TASKLINE_TEST_DATABASE_URL"]
+    with tempfile.TemporaryDirectory() as storage, psycopg.connect(database, autocommit=True) as db:
+        db.execute(f"CREATE SCHEMA {schema}")
+        try:
+            os.environ.update(DATABASE_URL=database, PGOPTIONS="-c search_path=" + schema,
+                              TASKLINE_DOCUMENT_STORAGE="filesystem", TASKLINE_DOCUMENT_DIR=storage,
+                              TASKLINE_DOCUMENTS_ENABLED="true", TASKLINE_DOCUMENT_MODEL_ENABLED="false",
+                              TASKLINE_WIKI_ENABLED="false", OPENAI_MODEL="fixture", OPENAI_API_KEY="")
+            run()
+        finally:
+            db.execute(f"DROP SCHEMA {schema} CASCADE")
+    print("PASS document selection, polling, draft preservation and chat retry across views, MCP roster")
