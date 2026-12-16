@@ -501,7 +501,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
             <div className="feature-setting">
               <label><input type="checkbox" name="wiki_enabled" checked={aiValues.wiki_enabled} disabled={saving || !ai.settings.can_manage_wiki} aria-describedby="overview-ai-help" onChange={toggleAI} />
                 {tr('Enable project overview generation', '프로젝트 개요 생성 사용', 'プロジェクト概要の生成を有効にする')}</label>
-              <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
+              <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Wiki → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 위키 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → Wiki → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
               {overviewHint && <small role="status">{overviewHint}</small>}
             </div>
             {project.role === 'admin' && <AIStatus settings={ai.settings} />}

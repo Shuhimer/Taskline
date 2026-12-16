@@ -77,40 +77,37 @@
 .document-status-filter { width: 100%; margin-top: .4rem; }
 .document-text { margin-top: .55rem; }
 .document-text p { white-space: pre-wrap; }
-.document-management {
-  display: grid;
-  gap: .8rem;
-  min-width: 0;
-}
 .document-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: .6rem;
 }
-.document-stats button, .document-health {
+.document-stats button {
   background: var(--c-b-ffffff);
   color: inherit;
   border: 1px solid var(--border);
-  padding: .9rem;
+  display: flex; align-items: center; justify-content: space-between; gap: .4rem;
+  padding: .6rem .8rem; font-size: .88rem;
   border-radius: .7rem;
   text-align: start;
 }
-.document-stats button { font-size: .88rem; }
 .document-stats button:hover { border-color: var(--accent-text); }
-.document-stats strong { display: block; margin-top: .4rem; font-size: 1.35rem; }
-.document-health-row {
-  display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 9rem;
-  gap: .65rem;
-  padding: .7rem .25rem;
-  font-size: .9rem;
-  overflow-wrap: anywhere;
+.document-stats strong { font-size: 1.15rem; }
+.documents-view .upload-dialog .document-upload { display: grid; align-items: stretch; border: none; padding: 1rem 0 0; }
+.upload-dialog .document-upload .form-actions { justify-content: flex-end; }
+.documents-view .document-library > ul li { padding: 0; margin: 0; }
+.document-library > ul button.document-row {
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .55rem;
+  color: inherit; border: 0; background: transparent; font-size: .94rem; margin: 0; padding: .8rem;
 }
-.document-health-row + .document-health-row { border-top: 1px solid var(--border); }
-.document-health-row small { display: block; line-height: 1.45; }
-.document-health-row .date-link { text-align: start; }
-@media (max-width: 850px) {
-  .document-health-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .document-health-row .date-link { grid-column: 1 / -1; }
-}
+.document-library > ul button.document-row:hover { background: var(--c-b-edf2f8); }
+.document-row small { grid-column: 2; font-weight: 400; }
+.doc-state { width: 1.2rem; height: 1.2rem; text-align: center; border-radius: 50%; background: #e5effe; color: #22499b; }
+.doc-state[data-state="ready"] { background: #dcf6ea; color: #116445; }
+.doc-state[data-state="failed"], .processing-failure { background: #fff0ed; color: #a7341b; }
+.doc-state[data-state="stored"] { background: #edf2f8; color: #455569; }
+.processing-failure { padding: .65rem; border-radius: .45rem; }
+.library-search { display: flex; gap: .5rem; margin-top: .6rem; }
+.library-search input { min-width: 0; flex: 1; font: inherit; padding: .5rem; border-radius: .45rem; border: 1px solid var(--border); }
+.document-placeholder { display: grid; place-items: center; min-height: 13rem; color: #586479; }
+@media (max-width: 700px) { .document-placeholder { display: none; } }

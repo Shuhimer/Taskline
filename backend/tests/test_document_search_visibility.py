@@ -264,6 +264,17 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
             only = self.client.get(self.base+'/search', params={'q':'synonym'}).json()['results']
             self.assertEqual([r['title'] for r in only], ['everyone'])
 
+    def test_library_title_and_filename_filter_respects_visibility(self):
+        self.actor['id'] = self.developer
+        def titles(q, **params):
+            response = self.client.get(self.base, params={'name': q, **params})
+            self.assertEqual(response.status_code, 200)
+            return {row['title'] for row in response.json()['documents']}
+        self.assertEqual(titles('ADMIN'), set())
+        self.assertEqual(titles(' NoTeS.TXT ', status='ready'), {'everyone', 'developer'})
+        self.assertEqual(titles('EVERY', limit=1), {'everyone'})
+        self.assertEqual(titles('%'), set())
+
     def test_document_management_status_and_retained_bytes(self):
         self.actor['id'] = self.developer
         self.assertEqual(self.client.get(self.base+'/management').status_code, 403)

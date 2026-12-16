@@ -47,7 +47,12 @@ def exercise(url, backend):
         assert client.put(base + "/ai-settings", data={"document_ai_enabled": True, "wiki_enabled": True}).ok
         page.goto(f"/projects/{solo}")
         page.get_by_role("button", name="문서", exact=True).click()
-        page.get_by_role("button", name="프로젝트 개요", exact=True).click()
+        tabs = page.get_by_role("navigation", name="문서 보기")
+        expect(tabs.locator("button")).to_have_text(["문서함", "위키"])
+        tabs.get_by_role("button", name="위키", exact=True).click()
+        expect(page.locator(".document-upload")).to_have_count(0)
+        pinned = page.locator(".wiki-pages-overview button")
+        expect(pinned).to_have_attribute("aria-current", "page")
         page.get_by_role("button", name="제안 생성").click(timeout=5000)
         expect(page.get_by_text("제안 상태: 대기 중", exact=False)).to_be_visible()
         expect(page.get_by_text("AI 제안 검토")).to_be_visible(timeout=20000)
@@ -64,8 +69,8 @@ def exercise(url, backend):
         assert document_wiki.process_one()
         assert "日本語の概要" in client.get(base + "/wiki").json()["page"]["suggestion"]
 
-        page.get_by_role("button", name="위키", exact=True).click()
-        pinned = page.locator(".wiki-pages-overview button")
+        tabs.get_by_role("button", name="문서함", exact=True).click()
+        tabs.get_by_role("button", name="위키", exact=True).click()
         expect(pinned).to_have_count(1)
         expect(pinned).to_contain_text("AI 제안")
         pinned.click()
@@ -78,14 +83,25 @@ def exercise(url, backend):
         reset.click()
         expect(page.get_by_text("프로젝트 개요를 초기화했습니다.")).to_be_visible()
         expect(reset).to_have_count(0)
-        page.get_by_role("button", name="위키", exact=True).click()
-        expect(page.get_by_text("일치하는 페이지가 없습니다.")).to_be_visible()
-        expect(pinned).to_have_count(0)
+        expect(pinned).to_contain_text("미게시")
+        expect(page.get_by_role("button", name="제안 생성")).to_be_visible()
 
         # Search an indexed file, compare retained versions and trace its downstream work.
-        page.get_by_role("button", name="문서 관리", exact=True).click()
+        tabs.get_by_role("button", name="문서함", exact=True).click()
         expect(page.locator(".document-stats button strong").first).to_have_text("1")
-        expect(page.locator(".document-health-row")).to_have_count(1)
+        rows = page.locator(".document-row")
+        expect(rows).to_have_count(1)
+        page.locator(".document-stats button").filter(has_text="본문 추출 실패").click()
+        expect(rows).to_have_count(0)
+        page.locator(".document-stats button").filter(has_text="본문 검색 가능").click()
+        expect(rows).to_have_count(1)
+        names = page.locator(".library-search input")
+        names.fill("missing.txt")
+        names.press("Enter")
+        expect(rows).to_have_count(0)
+        names.fill("overview.md")
+        names.press("Enter")
+        expect(rows).to_have_count(1)
         search = page.locator("form.document-search input")
         search.fill("Updated")
         search.press("Enter")
@@ -141,11 +157,19 @@ def exercise(url, backend):
         page.goto(f"/projects/{pid}")
         page.get_by_role("button", name="Documents", exact=True).click()
 
+        page.locator(".upload-trigger").click()
+        page.locator(".document-upload input[name=title]").fill("Discard me")
+        page.keyboard.press("Escape")
+        expect(page.locator(".upload-dialog")).not_to_be_visible()
+
         def upload(name):
+            page.locator(".upload-trigger").click()
+            expect(page.locator(".document-upload input[name=title]")).to_have_value("")
             page.locator(".document-upload input[type=file]").set_input_files({
                 "name": name, "mimeType": "text/plain", "buffer": name.encode()})
             with page.expect_response("**/documents") as response:
                 page.locator(".document-upload button").last.click()
+            expect(page.locator(".upload-dialog")).not_to_be_visible()
             expect(page.locator(".document-detail h3")).to_have_text(name)
             return response.value.json()["id"]
 
@@ -167,7 +191,7 @@ def exercise(url, backend):
             composer.press("Enter")
         original = first.value.post_data_json
         assert original["screen"]["document_id"] == latest and original["screen"]["document_revision"] == 1
-        page.get_by_role("button", name="Project overview", exact=True).click()
+        page.get_by_role("button", name="Wiki", exact=True).click()
         expect(page.get_by_text("Sources have changed", exact=False)).to_have_count(0)
         expect(page.get_by_role("button", name="Generate suggestion")).to_be_disabled()
         body = page.locator(".document-wiki textarea")
@@ -203,6 +227,59 @@ def exercise(url, backend):
             else:
                 assert len(roster["members"][0]["working_days"]) == 21
         external.dispose()
+
+        # A guest must not see even the pinned title. A member sees the publication only.
+        overview = client.get(base + "/wiki").json()["page"]
+        version = overview["edit_version"] if overview else 0
+        assert client.patch(base + "/wiki", data={
+            "title": "Reviewed", "body": "Member introduction", "expected_version": version}).ok
+        assert client.post(base + "/wiki/publish", data={"expected_version": version + 1}).ok
+        reader_page = browser.new_page(base_url=url, locale="en-US")
+        reader_email = "reader@example.test"
+        assert reader_page.request.post("/api/auth/register", data={
+            "email": reader_email, "name": "Reader", "password": uuid.uuid4().hex}).ok
+        with backend.connect() as db:
+            db.execute("UPDATE projects SET public_intake=true WHERE id=%s", (solo,))
+        for member in (False, True):
+            if member:
+                with backend.connect() as db:
+                    db.execute("""INSERT INTO project_members(project_id,user_id,role)
+                        SELECT %s,id,'developer' FROM users WHERE email=%s""", (solo, reader_email))
+            reader_page.goto(f"/projects/{solo}")
+            reader_page.get_by_role("button", name="Documents", exact=True).click()
+            views = reader_page.get_by_role("navigation", name="Documents views")
+            expect(views.locator("button")).to_have_text(["Library", "Wiki"])
+            expect(reader_page.locator(".document-stats")).to_have_count(0)
+            expect(reader_page.locator(".upload-trigger")).to_have_count(int(member))
+            with reader_page.expect_response("**/wiki/pages") as listing:
+                views.get_by_role("button", name="Wiki", exact=True).click()
+            assert listing.value.ok
+            expect(reader_page.locator(".wiki-pages-overview")).to_have_count(int(member))
+            if member:
+                expect(reader_page.locator(".document-wiki")).to_contain_text("Member introduction")
+                expect(reader_page.locator(".document-wiki textarea")).to_have_count(0)
+            else:
+                expect(reader_page.locator(".wiki-pages-content")).to_be_empty()
+        reader_page.close()
+
+        with backend.connect() as db:
+            db.execute("""UPDATE document_jobs SET status='failed', error='processing_interrupted'
+                WHERE version_id=(SELECT current_version_id FROM project_documents WHERE id=%s)""", (doc["id"],))
+        manager = browser.new_page(base_url=url, locale="ko-KR")
+        manager.context.add_cookies(page.context.cookies())
+        manager.goto(f"/projects/{solo}")
+        manager.get_by_role("button", name="문서", exact=True).click()
+        manager.locator(".document-stats button").filter(has_text="본문 추출 실패").click()
+        manager.locator(".document-row").click(timeout=5000)
+        manager.get_by_role("button", name="처리 재시도").click(timeout=5000)
+        expect(manager.locator(".document-stats button").filter(has_text="처리 중").locator("strong")).to_have_text("1")
+        expect(manager.locator(".document-row")).to_have_count(0)
+        manager.locator(".document-stats button").filter(has_text="본문 검색 가능").click()
+        with backend.connect() as db:
+            db.execute("""UPDATE document_jobs SET status='ready'
+                WHERE version_id=(SELECT current_version_id FROM project_documents WHERE id=%s)""", (doc["id"],))
+        expect(manager.locator(".document-row")).to_have_count(1, timeout=10000)
+        manager.close()
         assert not errors, errors
         browser.close()
 

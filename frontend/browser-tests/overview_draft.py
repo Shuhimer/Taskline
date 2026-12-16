@@ -12,7 +12,7 @@ with sync_playwright() as w:
  b=w.chromium.launch(executable_path=chromium, args=['--no-sandbox'])
  c=b.new_context(base_url=base_url,locale='en-US')
  assert c.request.post('/api/auth/login',data={'email':email,'password':password}).ok
- p=c.new_page(); p.goto(f'/projects/{project_id}'); p.get_by_role('button',name='Documents',exact=True).click(); p.get_by_role('button',name='Project overview',exact=True).click()
+ p=c.new_page(); p.goto(f'/projects/{project_id}'); p.get_by_role('button',name='Documents',exact=True).click(); p.get_by_role('button',name='Wiki',exact=True).click()
  p.locator('.document-wiki input').fill('Audit');p.locator('.document-wiki textarea').fill(content)
  p.get_by_role('button',name='Library',exact=True).click(); assert p.get_by_text('Unsaved wiki changes').is_visible();p.get_by_role('button',name='Keep editing').click();assert p.locator('.document-wiki textarea').input_value()==content
  counts={'patch':0,'fail':True}

@@ -246,7 +246,11 @@ Project owners and developers see **Recurring & templates** in the project heade
 
 New projects start with documents turned off. In **Project settings → Features**, select **Enable project documents** and save to show the document library and wiki. Turning it off hides both and blocks access through project links and APIs. Turning it back on restores access to retained content under its existing permissions. If the checkbox is unavailable, ask the server operator to configure document storage and enable the document service.
 
-Upload a file with an optional title, then select it to download versions, upload a new version, read extracted text, or link it to a task. A document must finish processing before its content can be searched; retry a failed version from its details. Project administrators can rename or archive documents.
+In **Documents → Library**, select **Upload document**, choose a file and its audience, and enter an optional title.
+
+![Upload dialog with file, optional title and audience](images/user-guide/en/document-upload.webp)
+
+Select the uploaded document to download versions, upload a new version, read extracted text or link a task. Project administrators can rename or archive documents.
 
 New documents default to **Project members** (developers and administrators). Choose **Project administrators** to restrict access further. After upload, an author who is a project member can narrow the audience. Only a project administrator can widen it, including when an administrator previously restricted it. Only administrators can select **Everyone with project access** at upload or later, or upload a new version while that level is active. Confirming this audience makes the current version visible to everyone who can enter the project, including guests on public-intake projects. Guests see each replacement immediately. Private projects still require project access, and archiving hides the document.
 
@@ -262,25 +266,23 @@ The library distinguishes searchable documents, files still processing, storage-
 
 ### Find and use a document
 
-**Search documents, wiki and overview** finds accessible passages, published wiki pages and the published project overview. Select a passage to open the matching version. If a section is unavailable, use **Retry**. Use **Document status** in the library to filter files by processing state.
+**Search documents, wiki and overview** finds accessible passages, published wiki pages and the published project overview. Select a passage to open the matching version. If a section is unavailable, use **Retry**. Search by title or filename in the library. Use the status cards or the **Document status** menu to narrow the results.
 
 - **Version** switches between indexed versions. Select a passage to focus on it. **Compare versions** shows changes in extracted text when at least two indexed versions are available.
 - **Create from document** lets editors create a linked task or an unpublished wiki draft from the current version. Enter a title and content. Taskline adds the source reference and version. For administrator-only sources, confirm that members may see the new task text. The document keeps its access level.
 - **Links and references** shows related items you can open. Enter `[[document:12]]`, `[[task:34]]` or `[[wiki:56]]` in a document or task description or a wiki page, using IDs from the same project. Wiki references appear after publication. On the current document, **Change impact** lists affected tasks and wiki pages and flags a published overview that needs review.
 - **Ask AI** prepares a message for the selected indexed version. Review and send it to request a summary with citations. Editors can also request a task or wiki draft proposal for the current version.
 
-Project administrators can open **Document management** to check retained versions and storage use, retry eligible failures and select **Audience review** to inspect suggested changes.
-
-![Document management with storage, indexing and audience review filters](images/user-guide/en/document-management.webp)
+Project administrators can see retained versions and storage use in **Library**. Select **Extraction failed** and open a document to see the cause and retry eligible failures. Select **Audience review** to inspect suggested changes.
 
 ### Configure document AI
 
 To configure AI for this project, open **Project settings → Features**, change the relevant settings and save.
 
 - **Allow AI access to documents** (system administrators only) lets the assistant use documents you can read, published wiki pages and the published project overview. It can list recent indexed documents and report how many are awaiting indexing or failed. Wiki and overview drafts stay out of its answers.
-- **Enable project overview generation** is managed by project administrators. When indexing finishes, the worker generates a suggestion from documents visible to developers. For previously indexed files, select **Documents → Project overview → Generate suggestion**. Generation requires both settings, enabled project documents, and a configured model. The worker indexes new files. For indexed files, the API can pick up a queued suggestion automatically. Wait for the status to update without resubmitting. Manual suggestions use your Taskline language (the browser language in Auto mode). Automatic suggestions use the language of the user who uploaded the file or new version. The result is shared across the project. Review the suggestion before applying it to the draft and publishing. Changes to sources can mark an overview as stale.
-- **Documents → Wiki** pins one **Project overview** entry as soon as a suggestion is ready. Open it to review the suggestion. Regeneration updates this entry. Only administrators see suggestions and drafts. Members see the last reviewed publication, and guests have no access.
-- In **Project overview**, project administrators can select **Reset overview** and confirm. Reset removes the current publication, draft, unsaved edits, suggestion and pinned entry. It discards pending generation results. Published history, source documents and other wiki pages remain available. A new generation or draft adds the entry again.
+- **Enable project overview generation** is managed by project administrators. When indexing finishes, the worker generates a suggestion from documents visible to developers. For previously indexed files, select **Documents → Wiki → Project overview → Generate suggestion**. Generation requires both settings, enabled project documents, and a configured model. The worker indexes new files. For indexed files, the API can pick up a queued suggestion automatically. Wait for the status to update without resubmitting. Manual suggestions use your Taskline language (the browser language in Auto mode). Automatic suggestions use the language of the user who uploaded the file or new version. The result is shared across the project. Review the suggestion before applying it to the draft and publishing. Changes to sources can mark an overview as stale.
+- In **Documents → Wiki**, administrators can always open **Project overview** at the top of the page list to create a draft or review an AI suggestion. Members see the entry only when a publication is available to them. Guests cannot access it.
+- Administrators can confirm **Reset overview** to remove the publication, draft, unsaved edits and AI suggestion and discard pending generation results. The entry stays available to administrators. Publication history, source documents and other pages are preserved.
 
 Saved changes override the server defaults for this project. The server controls embeddings, document access recommendations and external MCP tools separately. See [installation](install.md#optional-project-documents). The assistant can also use the **Work schedule** when enabled, independently of the document settings.
 

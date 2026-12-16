@@ -386,6 +386,7 @@ def install_documents(app, connect, User):
     @app.get('/api/projects/{project_id}/documents')
     def list_documents(project_id: int, user: User, task_id: Annotated[int | None, Query(gt=0)] = None, offset: Annotated[int, Query(ge=0)] = 0,
                        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                       name: Annotated[str, Query(max_length=120)] = '',
                        status: Literal['ready', 'pending', 'failed', 'storage_only', 'recommendations'] | None = None):
         with connect() as db:
             access = document_access_module()
@@ -401,6 +402,8 @@ def install_documents(app, connect, User):
                 'storage_only': "j.error='unsupported_format'",
                 'recommendations': 'd.recommended_access_level<>d.access_level',
             }[status]
+            term = name.strip()
+            name_filter = " AND (position(lower(%s) in lower(d.title)) > 0 OR position(lower(%s) in lower(v.filename)) > 0)" if term else ""
             rows = db.execute("""SELECT d.*, ARRAY(SELECT l.task_id FROM document_task_links l
                     WHERE l.project_id=d.project_id AND l.document_id=d.id""" + TASK_SCOPE.format(p='l.project_id', t='l.task_id') + """ ORDER BY l.task_id) AS task_ids,
                     to_jsonb(v) - 'storage_key' - 'document_id' - 'recommend_after' ||
@@ -410,9 +413,9 @@ def install_documents(app, connect, User):
                 FROM project_documents d JOIN document_versions v ON v.id=d.current_version_id
                 LEFT JOIN document_jobs j ON j.version_id=v.id
                 WHERE d.project_id=%s AND d.archived_at IS NULL AND (""" + visible + """)
-                AND """ + access.linked_task_sql(role) + " AND (" + status_filter + """)
+                AND """ + access.linked_task_sql(role) + " AND (" + status_filter + ")" + name_filter + """
                 ORDER BY d.updated_at DESC,d.id DESC LIMIT %s OFFSET %s""",
-                (project_id, *access.linked_task_params(role, task_id, user['id']), limit + 1, offset)).fetchall()
+                (project_id, *access.linked_task_params(role, task_id, user['id']), *((term, term) if term else ()), limit + 1, offset)).fetchall()
             if project['role'] == 'requester':
                 for row in rows:
                     row.pop('shared_version_id', None)
