@@ -573,6 +573,8 @@ dialog:has(.task-entry-form) .dialog-heading { position: sticky; top: -1.2rem; z
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   height: 100dvh;
 }
+/* The archive banner is an extra row: keep it compact and give the remaining height to the workspace. */
+.main-area:has(> .archive-banner) { grid-template-rows: auto auto minmax(0, 1fr); }
 .project-workspace {
   display: flex;
   flex-direction: column;
@@ -1038,6 +1040,7 @@ dialog:has(.notification-panel) { width: min(calc(100% - 1.6rem), 40rem); color:
 .status-pill.status-rejected { background: var(--c-b-fdeaea); }
 .archive-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .6rem 1rem; background: var(--c-b-fff7e0); border-bottom: 1px solid var(--c-o-f0d98a); }
 .danger-zone { margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--c-o-f1c0c0); border-radius: 8px; }
+.danger-zone > h2 { font-size: 1.17em; } /* same size as the h3 used inside project settings */
 .audit-table { width: 100%; font-size: .9rem; }
 .reset-link { word-break: break-all; padding: .5rem; background: var(--c-b-f4f6fa); border-radius: 6px; }
 

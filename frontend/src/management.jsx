@@ -27,7 +27,8 @@ export function SaveForm({ children, submit, button }) {
   </form>
 }
 
-export function ProjectLifecycle({ project, path, done, goHome }) {
+export function ProjectLifecycle({ project, path, done, goHome, headingLevel = 3 }) {
+  const Heading = `h${headingLevel}`
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function run(action) {
@@ -45,7 +46,7 @@ export function ProjectLifecycle({ project, path, done, goHome }) {
     await run(async () => { await api(path + '?confirm_name=' + encodeURIComponent(typed), { method: 'DELETE' }); goHome() })
   }
   return <div className="danger-zone">
-    <h3>{project.archived ? tr('Archived project', '보관된 프로젝트', 'アーカイブ済みプロジェクト') : tr('Archive project', '프로젝트 보관', 'プロジェクトのアーカイブ')}</h3>
+    <Heading>{project.archived ? tr('Archived project', '보관된 프로젝트', 'アーカイブ済みプロジェクト') : tr('Archive project', '프로젝트 보관', 'プロジェクトのアーカイブ')}</Heading>
     {project.archived ? <div className="member-actions">
       <button type="button" className="button secondary" disabled={busy} onClick={() => run(() => api(path + '/archive', { method: 'DELETE' }))}>{tr('Restore project', '프로젝트 복원', 'プロジェクトを復元')}</button>
       <button type="button" className="button secondary" disabled={busy} onClick={remove}>{tr('Delete permanently', '영구 삭제', '完全に削除')}</button>
