@@ -521,6 +521,7 @@
   --muted: #a6b1c3;
   --border: #2d3649;
   --accent-text: #ff9a82;
+  --warn-text: #f0c060;
   --sidebar: #0f1420;
   --shadow: 0 2px 4px #00000040;
 }
@@ -793,6 +794,7 @@
     --muted: #a6b1c3;
     --border: #2d3649;
     --accent-text: #ff9a82;
+    --warn-text: #f0c060;
     --sidebar: #0f1420;
     --shadow: 0 2px 4px #00000040;
   }

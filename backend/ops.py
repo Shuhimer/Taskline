@@ -38,12 +38,28 @@ def beat(connect, name, interval, error=None):
 JOBS = {"cleanup": 3600, "deadline_reminders": 3600, "notification_delivery": 15, "recurring_scheduler": 60}
 
 
+def _flag(name, default=""):
+    return os.getenv(name, default).strip().lower() == "true"
+
+
+def optional_jobs():
+    """Jobs that exist only when their feature is configured. They show in the status but never fail readiness:
+    the document worker runs in its own container, and a stalled overview queue should not take the API down."""
+    jobs = {}
+    if _flag("TASKLINE_DOCUMENTS_ENABLED"):
+        jobs["document_worker"] = 60
+        if _flag("TASKLINE_WIKI_API_FALLBACK", "true") and os.getenv("OPENAI_MODEL", "").strip():
+            jobs["overview_generation"] = 60
+    return jobs
+
+
 def job_status(db):
     """Per job: seconds since the last success and whether that is overdue (three intervals, at least five minutes)."""
     rows = {r["name"]: r for r in db.execute("SELECT name,interval_seconds,last_error,last_error_at,"
                                              "extract(epoch FROM now()-last_success_at) AS age FROM job_heartbeats").fetchall()}
     result = {}
-    for name, interval in JOBS.items():
+    optional = optional_jobs()
+    for name, interval in {**JOBS, **optional}.items():
         row = rows.get(name)
         limit = max(3 * interval, 300)
         if row is None or row["age"] is None:
@@ -52,7 +68,7 @@ def job_status(db):
         else:
             age = float(row["age"])
             ok = age <= limit
-        result[name] = {"ok": ok, "age_seconds": None if age is None else round(age), "interval_seconds": interval,
+        result[name] = {"ok": ok, "critical": name not in optional, "age_seconds": None if age is None else round(age), "interval_seconds": interval,
                         "last_error": row["last_error"] if row else None,
                         "last_error_at": row["last_error_at"] if row else None}
     return result

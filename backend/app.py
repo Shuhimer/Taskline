@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import bulk, totp, recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
+    from . import bulk, jobs, totp, recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
@@ -43,6 +43,7 @@ else:
     import identities
     import lifecycle
     import bulk
+    import jobs
     import totp
     import external_notifications
     import notifications
@@ -186,29 +187,6 @@ def heartbeat(name, interval, error=None):
         logging.getLogger(__name__).exception("Could not record a heartbeat for %s", name)
 
 
-async def agent_history_cleanup():
-    while True:
-        await asyncio.sleep(3600)
-        try:
-            await asyncio.to_thread(purge_agent_history)
-            await asyncio.to_thread(heartbeat, "cleanup", 3600)
-        except Exception:
-            logging.getLogger(__name__).exception("Failed to purge expired agent history")
-            await asyncio.to_thread(heartbeat, "cleanup", 3600, "purge failed")
-
-
-async def overview_fallback():
-    """Leave file extraction to the worker. Only consume overdue overview jobs."""
-    if os.getenv("TASKLINE_WIKI_API_FALLBACK", "true").lower() != "true":
-        return
-    while document_wiki.generation_available():
-        await asyncio.sleep(3)
-        try:
-            await asyncio.to_thread(document_wiki.process_one, grace_seconds=8)
-        except Exception:
-            logging.getLogger(__name__).exception("Could not process queued project overview")
-
-
 @asynccontextmanager
 async def lifespan(_app):
     _app.state.sso_provider = sso.load_provider()
@@ -217,20 +195,11 @@ async def lifespan(_app):
         if os.getenv("TASKLINE_AUTO_MIGRATE", "true").lower() == "true":
             migrate(db)
         db.execute("DELETE FROM agent_history WHERE created_at < now() - interval '30 days'")
-    overview = asyncio.create_task(overview_fallback())
-    cleanup = asyncio.create_task(agent_history_cleanup())
-    reminders = asyncio.create_task(notifications.reminder_loop(connect, heartbeat))
-    deliveries = asyncio.create_task(external_notifications.delivery_loop(connect, heartbeat))
-    recurring_tasks = asyncio.create_task(recurring.scheduler_loop(sys.modules[__name__]))
+    background = jobs.start(sys.modules[__name__])
     try:
         yield
     finally:
-        for background in (cleanup, reminders, deliveries, recurring_tasks, overview):
-            background.cancel()
-            try:
-                await background
-            except asyncio.CancelledError:
-                pass
+        await jobs.stop(background)
         if _pool is not None:
             _pool.close()
 
