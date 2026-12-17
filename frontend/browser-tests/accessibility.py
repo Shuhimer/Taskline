@@ -59,10 +59,17 @@ def seed(request, backend):
     assert request.post(f"{base}/tasks/{doing}/comments", data={"body": "Started on the layout."}).ok
     archived = request.post("/api/projects", data={"name": "Last year", "description": ""}).json()["id"]
     assert request.put(f"/api/projects/{archived}/archive").ok
-    return project, doing, archived
+    assert request.put(base + "/features", data={"documents_enabled": True, "roster_enabled": False}).ok
+    document = request.post(base + "/documents", multipart={
+        "file": {"name": "release.md", "mimeType": "text/markdown", "buffer": b"# Release checklist"},
+        "request_key": uuid.uuid4().hex,
+    })
+    assert document.ok, document.text()
+    assert backend.document_search.process_one()
+    return project, doing, archived, document.json()["id"]
 
 
-def screens(project, task, archived):
+def screens(project, task, archived, document):
     """(name, path, action) — action prepares the screen after the page has loaded."""
     def tab(label):
         return lambda page: page.get_by_role("button", name=label, exact=True).click()
@@ -76,7 +83,27 @@ def screens(project, task, archived):
         if not button.is_visible():  # phones keep secondary header actions under "More"
             page.get_by_role("button", name="More", exact=True).click()
         button.click()
-        page.wait_for_selector("dialog[open]")
+        page.wait_for_selector('#project-general-settings input[name="name"]')
+
+    library_path = f"/projects/{project}?document={document}"
+
+    def library(page):
+        page.wait_for_selector(".document-stats")
+        page.wait_for_selector(".document-actions .knowledge-toolbar button")
+
+    def upload(page):
+        library(page)
+        page.locator(".upload-trigger").click()
+        page.wait_for_selector(".upload-dialog[open] input[type=file]")
+
+    def overview(page):
+        tab("Wiki")(page)
+        page.wait_for_selector(".document-wiki textarea")
+
+    def wiki_editor(page):
+        overview(page)
+        tab("New page")(page)
+        page.wait_for_selector(".wiki-pages-editor textarea")
 
     def account(page):
         trigger = page.locator(".account-trigger")
@@ -84,6 +111,11 @@ def screens(project, task, archived):
             page.get_by_role("button", name="Open project navigation").click()
         page.locator(".account-trigger").click()
         page.wait_for_selector(".account-menu")
+
+    def system_status(page):
+        account(page)
+        tab("System status")(page)
+        page.wait_for_selector(".document-queues tbody tr")
 
     return [
         ("home", "/", None),
@@ -95,7 +127,12 @@ def screens(project, task, archived):
         ("all tasks", f"/projects/{project}", tab("All tasks")),
         ("task detail", f"/projects/{project}", detail),
         ("project settings", f"/projects/{project}", settings),
+        ("document library", library_path, library),
+        ("document upload", library_path, upload),
+        ("project overview", library_path, overview),
+        ("new wiki page", library_path, wiki_editor),
         ("account menu", f"/projects/{project}", account),
+        ("system status", "/", system_status),
         ("archived project", f"/projects/{archived}", None),
     ]
 
@@ -112,7 +149,7 @@ def exercise(url, backend):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
         setup = browser.new_context(base_url=url)
-        project, task, archived = seed(setup.request, backend)
+        project, task, archived, document = seed(setup.request, backend)
         state = setup.storage_state()
         setup.close()
         for theme in ("light", "dark"):
@@ -132,7 +169,7 @@ def exercise(url, backend):
                 sign_in.wait_for_selector("input[name=email]")
                 failures += [f"[{theme}/{viewport_name}] sign-in: {v}" for v in audit(sign_in)]
                 signed_out.close()
-                for name, path, action in screens(project, task, archived):
+                for name, path, action in screens(project, task, archived, document):
                     page.goto(path)
                     page.wait_for_selector(".main-area, .workspace", timeout=10000)
                     page.wait_for_load_state("networkidle")
@@ -186,9 +223,9 @@ if __name__ == "__main__":
         try:
             os.environ.update(DATABASE_URL=database, PGOPTIONS="-c search_path=" + schema,
                               TASKLINE_DOCUMENT_STORAGE="filesystem", TASKLINE_DOCUMENT_DIR=storage,
-                              TASKLINE_DOCUMENTS_ENABLED="false", OPENAI_MODEL="", OPENAI_API_KEY="")
+                              TASKLINE_DOCUMENTS_ENABLED="true", OPENAI_MODEL="", OPENAI_API_KEY="")
             run()
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE")
-    print("PASS axe: sign-in, home, project views, task detail, settings, account menu, archived project "
+    print("PASS axe: sign-in, home, project views, task detail, settings, documents, wiki, account menu, archived project "
           "in light and dark at desktop and phone sizes")

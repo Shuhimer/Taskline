@@ -1116,7 +1116,8 @@ dialog:has(.recurring-panel) { width: min(calc(100% - 1.6rem), 48rem); color: va
 .shortcut-list dd { margin: 0; }
 kbd { display: inline-block; min-width: 1.5rem; padding: .1rem .4rem; text-align: center; border: 1px solid var(--c-o-aab5c8); border-bottom-width: 2px; border-radius: .3rem; background: var(--c-b-f4f7fb); font: inherit; font-family: ui-monospace, monospace; color: var(--c-t-223049); }
 
-.system-status table { width: 100%; border-collapse: collapse; margin-bottom: .8rem; }
+.system-status caption { text-align: start; font-weight: 700; padding-block: .7rem .3rem; }
+.system-status table { overflow-wrap: anywhere; width: 100%; border-collapse: collapse; margin-bottom: .8rem; }
 .system-status th, .system-status td { padding: .5rem .4rem; border-bottom: 1px solid var(--border); text-align: left; font-weight: 500; }
 .system-status thead th { font-weight: 700; }
 .status-ok { color: var(--c-t-1c6b3a); }

@@ -18,7 +18,7 @@ Run `python frontend/browser-tests/task_drafts.py` with the same environment var
 
 ## Automated assistant and project checks
 
-The main CI job runs these after the production build. Both use disposable data. The assistant test creates and drops a private schema in the test database, serves the built UI on loopback and uses a local model stub. The project settings test intercepts API calls in Chromium.
+The main CI job runs these after the production build. These checks use disposable data. The assistant test creates and drops a private schema in the test database, serves the built UI on loopback and uses a local model stub. The project settings test intercepts API calls in Chromium and verifies recovery from a missing settings module. Run it against a production preview to also check new release detection.
 
 From the repository root, with the backend dependencies installed and `TASKLINE_TEST_DATABASE_URL` pointing to a test database, run
 
@@ -30,6 +30,6 @@ PYTHONPATH=. python frontend/browser-tests/agent_documents.py
 PYTHONPATH=. python frontend/browser-tests/accessibility.py
 ```
 
-`accessibility.py` seeds a small project in its own schema and runs axe on the sign-in page, home, every project view, task details, project settings, the account menu and an archived project, in the light and dark themes at desktop (1280px) and phone (390px) widths. Any violation fails the run and lists the screen, theme and size.
+`accessibility.py` seeds a small project in its own schema and runs axe on the sign-in page, home, every project view, task details, project settings, the document library and upload dialog, project overview, wiki editor, the account menu, system status and an archived project, in the light and dark themes at desktop (1280px) and phone (390px) widths. Any violation fails the run and lists the screen, theme and size.
 
-For the second test, start `npm run dev --prefix frontend` and run `python frontend/browser-tests/project_features.py` in another terminal. Set `TASKLINE_BROWSER_BASE_URL` if Vite uses a port other than 5173.
+For the settings test, start `npm run dev --prefix frontend` and run `python frontend/browser-tests/project_features.py` in another terminal. Set `TASKLINE_BROWSER_BASE_URL` if Vite uses a port other than 5173.

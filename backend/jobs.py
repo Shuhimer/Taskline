@@ -12,14 +12,15 @@ log = logging.getLogger(__name__)
 
 
 async def _cleanup(main):
+    # Refresh any stale heartbeat from a previous deployment before the first hourly wait.
     while True:
-        await asyncio.sleep(3600)
         try:
             await asyncio.to_thread(main.purge_agent_history)
             await asyncio.to_thread(main.heartbeat, "cleanup", 3600)
         except Exception:
             log.exception("Failed to purge expired agent history")
             await asyncio.to_thread(main.heartbeat, "cleanup", 3600, "purge failed")
+        await asyncio.sleep(3600)
 
 
 async def _overview_fallback(main):

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api'
-import { t } from './i18n'
+import { locale, t } from './i18n'
 import { Dialog } from './ui'
 
 const JOB_LABELS = {
@@ -16,20 +16,65 @@ function age(seconds) {
   return t(`${Math.round(seconds / 3600)} h ago`, `${Math.round(seconds / 3600)}시간 전`, `${Math.round(seconds / 3600)}時間前`)
 }
 
+function DocumentQueues({ queues }) {
+  if (!queues?.indexing || !queues?.overviews) return null
+  const labels = {
+    indexing: t('Document indexing', '문서 색인', '文書のインデックス登録'),
+    overviews: t('Project overviews', '프로젝트 개요', 'プロジェクト概要'),
+  }
+  return <table className="document-queues">
+    <caption>{t('Current jobs in active projects', '활성 프로젝트의 현재 작업', '有効なプロジェクトの現在のジョブ')}</caption>
+    <thead><tr>
+      <th scope="col">{t('Queue', '작업', 'キュー')}</th>
+      <th scope="col">{t('Pending', '대기', '待機中')}</th>
+      <th scope="col">{t('Running', '처리 중', '実行中')}</th>
+      <th scope="col">{t('Failed', '실패', '失敗')}</th>
+      <th scope="col">{t('Last success', '최근 성공', '最終成功')}</th>
+    </tr></thead>
+    <tbody>{Object.entries(labels).map(([key, label]) => {
+      const job = queues[key]
+      return <tr key={key}>
+        <th scope="row">{label}</th>
+        <td>{job.pending}</td><td>{job.running}</td>
+        <td>{job.failed ? <strong className="status-bad">{job.failed}</strong> : 0}</td>
+        <td>{job.last_success_at ? <time dateTime={job.last_success_at}>{new Date(job.last_success_at).toLocaleString(locale, {dateStyle: 'short', timeStyle: 'short'})}</time> : '—'}</td>
+      </tr>
+    })}</tbody>
+  </table>
+}
+
 export function SystemStatusDialog({ close }) {
   const [state, setState] = useState(null)
   const [error, setError] = useState('')
-  useEffect(() => { api('/admin/system').then(setState).catch(failure => setError(failure.message)) }, [])
+  const [revision, setRevision] = useState(0)
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setError('')
+    api('/admin/system', { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setState(data)
+    }).catch(failure => {
+      if (controller.signal.aborted) return
+      setState(null)
+      setError(failure.message)
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [revision])
   return <Dialog title={t('System status', '시스템 상태', 'システム状態')} close={close}>
-    <div className="system-status">
+    <div className="system-status" aria-busy={loading}>
+      <button type="button" className="button secondary" disabled={loading} onClick={() => setRevision(n => n + 1)}>
+        {t('Refresh', '새로고침', '更新')}
+      </button>
       {error && <p role="alert" className="error">{error}</p>}
       {!state && !error && <p role="status" className="muted">{t('Loading…', '불러오는 중…', '読み込み中…')}</p>}
       {state && <>
+        <DocumentQueues queues={state.document_queues} />
         <table>
-          <thead><tr><th scope="col">{t('Background job', '백그라운드 작업', 'バックグラウンドジョブ')}</th><th scope="col">{t('Status', '상태', '状態')}</th><th scope="col">{t('Last success', '마지막 성공', '最終成功')}</th></tr></thead>
+          <thead><tr><th scope="col">{t('Background job', '백그라운드 작업', 'バックグラウンドジョブ')}</th><th scope="col">{t('Status', '상태', '状態')}</th><th scope="col">{t('Last check-in', '최근 정상 응답', '最終正常応答')}</th></tr></thead>
           <tbody>{Object.entries(state.jobs).map(([name, job]) => <tr key={name}>
             <th scope="row">{JOB_LABELS[name] || name}</th>
-            <td><strong className={job.ok ? 'status-ok' : job.critical === false ? 'status-warn' : 'status-bad'}>{job.ok ? t('OK', '정상', '正常') : t('Overdue', '지연', '遅延')}</strong>{!job.ok && job.critical === false && <small className="muted"> · {t('does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}</td>
+            <td><strong className={job.ok ? 'status-ok' : job.critical === false ? 'status-warn' : 'status-bad'}>{job.ok ? (job.age_seconds === null ? t('Starting', '시작 중', '起動中') : t('OK', '정상', '正常')) : t('Overdue', '지연', '遅延')}</strong>{!job.ok && job.critical === false && <small className="muted"> · {t('does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}</td>
             <td>{age(job.age_seconds)}{job.last_error && <small className="muted"> · {t('last error: ', '마지막 오류: ', '直近のエラー: ')}{job.last_error}</small>}</td>
           </tr>)}</tbody>
         </table>

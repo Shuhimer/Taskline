@@ -1,4 +1,5 @@
 """PostgreSQL tests: readiness, job heartbeats and the administrator status."""
+import asyncio
 import os
 import unittest
 import uuid
@@ -51,7 +52,22 @@ class StatusTest(unittest.TestCase):
         ops.beat(app.connect, 'recurring_scheduler', 60)
         with app.connect() as db:
             db.execute("UPDATE job_heartbeats SET last_success_at=now()-interval '1 hour'")
-        self.assertFalse(self.jobs()['recurring_scheduler']['ok'])
+        with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 120):
+            self.assertFalse(self.jobs()['recurring_scheduler']['ok'])
+
+    def test_restart_grace_is_bounded_and_only_applies_to_local_jobs(self):
+        for name in ('cleanup', 'deadline_reminders', 'recurring_scheduler', 'notification_delivery', 'document_worker'):
+            ops.beat(app.connect, name, ops.JOBS.get(name, 60))
+        with app.connect() as db:
+            db.execute("UPDATE job_heartbeats SET last_success_at=now()-interval '4 hours'")
+        route = next(r for r in app.auth_routes.router_for(app).routes if r.path == '/api/health/ready')
+        with mock.patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': ''}):
+            with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 10):
+                body = route.endpoint()
+                self.assertEqual(body['status'], 'ok')
+                self.assertEqual(body['warnings'], ['document_worker'])
+            with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 120):
+                self.assertEqual(route.endpoint().status_code, 503)
 
     def test_successful_beats_are_throttled(self):
         ops.beat(app.connect, 'cleanup', 3600)
@@ -70,11 +86,12 @@ class StatusTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             panel.endpoint({'id': 1, 'is_admin': False})
         result = panel.endpoint({'id': 1, 'is_admin': True})
-        self.assertEqual(set(result), {'jobs', 'deliveries', 'recurring_rules_with_errors'})
+        self.assertEqual(set(result), {'jobs', 'deliveries', 'recurring_rules_with_errors', 'document_queues'})
 
 
     def test_optional_jobs_follow_configuration_and_only_warn(self):
-        self.assertNotIn('document_worker', self.jobs())
+        with mock.patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': 'false', 'TASKLINE_ATTACHMENTS_EXTERNAL': 'false'}):
+            self.assertNotIn('document_worker', self.jobs())
         env = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': 'm', 'TASKLINE_WIKI_API_FALLBACK': 'true'}
         with mock.patch.dict(os.environ, env):
             jobs = self.jobs()
@@ -120,7 +137,25 @@ class RequestIdTest(unittest.TestCase):
 
 
 
+class CleanupStartTest(unittest.IsolatedAsyncioTestCase):
+    async def test_cleanup_reports_a_real_pass_before_sleeping(self):
+        from backend import jobs
+        main = mock.Mock()
+        with mock.patch.object(jobs.asyncio, 'sleep', side_effect=asyncio.CancelledError) as sleep:
+            with self.assertRaises(asyncio.CancelledError):
+                await jobs._cleanup(main)
+        main.purge_agent_history.assert_called_once_with()
+        main.heartbeat.assert_called_once_with('cleanup', 3600)
+        sleep.assert_awaited_once_with(3600)
+
+
 class JobRegistryTest(unittest.TestCase):
+    def test_external_attachments_alone_require_only_the_worker(self):
+        env = {'TASKLINE_DOCUMENTS_ENABLED': 'false', 'TASKLINE_ATTACHMENTS_EXTERNAL': 'true',
+               'TASKLINE_WIKI_API_FALLBACK': 'true', 'OPENAI_MODEL': 'm'}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(ops.optional_jobs(), {'document_worker': 60})
+
     def test_every_loop_is_listed_for_the_status_panel(self):
         from backend import jobs
         env = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': 'm', 'TASKLINE_WIKI_API_FALLBACK': 'true'}

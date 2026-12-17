@@ -18,6 +18,8 @@ request_log = logging.getLogger("taskline.request")
 STARTED = time.monotonic()
 _beat_written = {}
 HEARTBEAT_WRITE_SECONDS = 60
+# The last in-process loop starts after 60 seconds (deadline reminders).
+RESTART_GRACE_SECONDS = 90
 
 
 def beat(connect, name, interval, error=None):
@@ -46,10 +48,11 @@ def optional_jobs():
     """Jobs that exist only when their feature is configured. They show in the status but never fail readiness:
     the document worker runs in its own container, and a stalled overview queue should not take the API down."""
     jobs = {}
-    if _flag("TASKLINE_DOCUMENTS_ENABLED"):
+    documents = _flag("TASKLINE_DOCUMENTS_ENABLED")
+    if documents or _flag("TASKLINE_ATTACHMENTS_EXTERNAL"):
         jobs["document_worker"] = 60
-        if _flag("TASKLINE_WIKI_API_FALLBACK", "true") and os.getenv("OPENAI_MODEL", "").strip():
-            jobs["overview_generation"] = 60
+    if documents and _flag("TASKLINE_WIKI_API_FALLBACK", "true") and os.getenv("OPENAI_MODEL", "").strip():
+        jobs["overview_generation"] = 60
     return jobs
 
 
@@ -59,15 +62,16 @@ def job_status(db):
                                              "extract(epoch FROM now()-last_success_at) AS age FROM job_heartbeats").fetchall()}
     result = {}
     optional = optional_jobs()
+    uptime = time.monotonic() - STARTED
     for name, interval in {**JOBS, **optional}.items():
         row = rows.get(name)
         limit = max(3 * interval, 300)
         if row is None or row["age"] is None:
-            ok = time.monotonic() - STARTED < max(limit, 600)  # not reported yet: fine during start-up only
+            ok = uptime < max(limit, 600)  # not reported yet: fine during start-up only
             age = None
         else:
             age = float(row["age"])
-            ok = age <= limit
+            ok = age <= limit or (name in JOBS and uptime < RESTART_GRACE_SECONDS)
         result[name] = {"ok": ok, "critical": name not in optional, "age_seconds": None if age is None else round(age), "interval_seconds": interval,
                         "last_error": row["last_error"] if row else None,
                         "last_error_at": row["last_error_at"] if row else None}

@@ -178,11 +178,12 @@ def worker(once=False):
         from .app import heartbeat
     else:
         from app import heartbeat
-    last_cleanup = 0
+    last_cleanup = None
     failures = 0
     enabled = os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true'
+    cleanup_only = not enabled and os.getenv('TASKLINE_ATTACHMENTS_EXTERNAL', '').lower() == 'true'
     while True:
-        if time.monotonic() - last_cleanup >= 60:
+        if last_cleanup is None or time.monotonic() - last_cleanup >= 60:
             try:
                 if __package__:
                     from .wiki_images import cleanup_wiki_images
@@ -194,7 +195,20 @@ def worker(once=False):
                 cleanup_document_storage()
             except Exception:
                 log.exception('Document storage cleanup failed')
+                if cleanup_only:
+                    heartbeat("document_worker", 60, "storage cleanup failed")
+                if once:
+                    raise
+            else:
+                if cleanup_only:
+                    heartbeat("document_worker", 60)
             last_cleanup = time.monotonic()
+        if cleanup_only:
+            # Report only real cleanup passes when there is no indexing queue.
+            if once:
+                return
+            time.sleep(60)
+            continue
         try:
             processed = process_one()
         except Exception:
@@ -204,7 +218,7 @@ def worker(once=False):
             if enabled:
                 heartbeat("document_worker", 60, "document job processing failed")
             if once:
-                return
+                raise
             time.sleep(retry_delay(failures))
             continue
         failures = 0
@@ -221,6 +235,8 @@ def worker(once=False):
                 pass
             except Exception:
                 log.exception('Wiki indexing failed')
+                if once:
+                    raise
         try:
             if __package__:
                 from . import document_recommendations
@@ -231,6 +247,8 @@ def worker(once=False):
             pass
         except Exception:
             log.exception('Document access recommendation failed')
+            if once:
+                raise
         if once:
             return
         if not processed:

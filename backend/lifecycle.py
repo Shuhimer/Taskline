@@ -15,6 +15,29 @@ def spreadsheet_safe(value):
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
+def document_queues(db):
+    """Summarize active work without exposing projects, titles, model responses or storage keys."""
+    indexing = db.execute("""
+        SELECT count(*) FILTER (WHERE j.status='pending') AS pending,
+               count(*) FILTER (WHERE j.status='processing') AS running,
+               count(*) FILTER (WHERE j.status='failed' AND j.error IS DISTINCT FROM 'unsupported_format') AS failed,
+               max(j.updated_at) FILTER (WHERE j.status='ready') AS last_success_at
+        FROM document_jobs j
+        JOIN project_documents d ON d.current_version_id=j.version_id
+        JOIN projects p ON p.id=d.project_id
+        WHERE d.archived_at IS NULL AND p.archived_at IS NULL AND p.documents_enabled
+    """).fetchone()
+    overviews = db.execute("""
+        SELECT count(*) FILTER (WHERE j.status='queued') AS pending,
+               count(*) FILTER (WHERE j.status='running') AS running,
+               count(*) FILTER (WHERE j.status='failed') AS failed,
+               max(j.updated_at) FILTER (WHERE j.status='done') AS last_success_at
+        FROM project_wiki_jobs j JOIN projects p ON p.id=j.project_id
+        WHERE p.archived_at IS NULL AND p.documents_enabled
+    """).fetchone()
+    return {"indexing": indexing, "overviews": overviews}
+
+
 def router_for(main):
     router = APIRouter()
     User = main.User
@@ -116,10 +139,11 @@ def router_for(main):
             raise HTTPException(403, "System administrator access is required.")
         with main.connect() as db:
             jobs = ops.job_status(db)
+            queues = document_queues(db) if main.document_storage.enabled() else {}
             deliveries = db.execute("""SELECT count(*) FILTER (WHERE status='pending') AS pending,
                 count(*) FILTER (WHERE status='failed' AND created_at > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
             rules = db.execute("SELECT count(*) AS n FROM recurring_rules WHERE enabled AND last_error IS NOT NULL").fetchone()["n"]
-        return {"jobs": jobs, "deliveries": deliveries, "recurring_rules_with_errors": rules}
+        return {"jobs": jobs, "document_queues": queues, "deliveries": deliveries, "recurring_rules_with_errors": rules}
 
     @router.get("/api/metrics", include_in_schema=False)
     def metrics(request: Request):
@@ -129,7 +153,7 @@ def router_for(main):
             raise HTTPException(404, "Not found.")
         with main.connect() as db:
             pending = db.execute("SELECT count(*) AS n FROM agent_history WHERE status='pending' AND coalesce(heartbeat_at,created_at) > now() - interval '2 minutes'").fetchone()["n"]
-            jobs = db.execute("SELECT count(*) AS n FROM document_jobs WHERE status IN ('pending','running')").fetchone()["n"] if db.execute("SELECT to_regclass('document_jobs') AS t").fetchone()["t"] else 0
+            jobs = db.execute("SELECT count(*) AS n FROM document_jobs WHERE status IN ('pending','processing')").fetchone()["n"] if db.execute("SELECT to_regclass('document_jobs') AS t").fetchone()["t"] else 0
         return Response(ops.metrics.render([("taskline_agent_replies_pending", pending), ("taskline_document_jobs_queued", jobs)]),
                         media_type="text/plain; version=0.0.4")
 

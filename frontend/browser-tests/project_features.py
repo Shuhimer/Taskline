@@ -1,5 +1,6 @@
 """Run against Vite. All API responses are local fixtures."""
 import os
+import re
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -53,7 +54,29 @@ with sync_playwright() as playwright:
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
 
+    # An old tab may request a settings module removed by a deployment.
+    missing = re.compile(r"/(?:assets|src)/member-settings(?:-[^/?]+)?\.jsx?(?:\?.*)?$")
+    page.route(missing, lambda route: route.fulfill(status=404))
+    # Production bundles use hashed entry points. Simulate a new release at the origin.
+    home = re.compile(r"^https?://[^/]+/$")
+    page.route(home, lambda route: route.fulfill(
+        content_type="text/html", body='<script type="module" src="/assets/index-new.js"></script>'))
     page.goto("/projects/1")
+    button("Project settings").click()
+    expect(page.get_by_role("alert")).to_contain_text("This screen could not load")
+    if page.locator('script[type="module"][src^="/assets/"]').count():
+        expect(page.get_by_text("A new version of Taskline is available.")).to_be_visible()
+    page.unroute(home)
+    button("Retry").click()
+    expect(button("Reload page")).to_be_visible()
+    button("Close").click()
+    expect(button("Project settings")).to_be_visible()
+    button("Project settings").click()
+    expect(button("Reload page")).to_be_visible()
+    page.unroute(missing)
+    # Browsers can cache a rejected module until the document reloads.
+    with page.expect_navigation():
+        button("Reload page").click()
     button("Project settings").click()
     page.get_by_text("Features", exact=True).click()
     expect(page.get_by_text("AI service status")).to_be_visible()

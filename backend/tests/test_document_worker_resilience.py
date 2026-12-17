@@ -36,10 +36,33 @@ class WorkerResilienceTest(unittest.TestCase):
         calls = [c.args for c in self.beats.call_args_list]
         self.assertEqual(calls, [("document_worker", 60, "document job processing failed")] * 2 + [("document_worker", 60)])
 
-    def test_once_returns_after_a_failure(self):
+    def test_once_propagates_failure_to_the_cli(self):
         with mock.patch.object(document_search, "process_one", side_effect=RuntimeError("db gone")):
-            document_search.worker(once=True)
+            with self.assertRaisesRegex(RuntimeError, "db gone"):
+                document_search.worker(once=True)
         self.beats.assert_called_once_with("document_worker", 60, "document job processing failed")
+
+    def test_external_attachments_only_report_cleanup_success(self):
+        env = {"TASKLINE_DOCUMENTS_ENABLED": "false", "TASKLINE_ATTACHMENTS_EXTERNAL": "true"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(document_search, "process_one") as index:
+            document_search.worker(once=True)
+        index.assert_not_called()
+        self.beats.assert_called_once_with("document_worker", 60)
+
+    def test_failed_cleanup_cannot_be_masked_by_idle_indexing(self):
+        env = {"TASKLINE_DOCUMENTS_ENABLED": "false", "TASKLINE_ATTACHMENTS_EXTERNAL": "true"}
+        with mock.patch.dict(os.environ, env), mock.patch("backend.documents.cleanup_document_storage",
+                                                        side_effect=RuntimeError("cleanup failed")):
+            with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                document_search.worker(once=True)
+        self.beats.assert_called_once_with("document_worker", 60, "storage cleanup failed")
+
+    def test_once_propagates_overview_and_recommendation_failures(self):
+        for module in ("document_wiki", "document_recommendations"):
+            with self.subTest(module=module), mock.patch.object(document_search, "process_one", return_value=False), \
+                    mock.patch("backend." + module + ".process_one", side_effect=RuntimeError("db gone")):
+                with self.assertRaisesRegex(RuntimeError, "db gone"):
+                    document_search.worker(once=True)
 
     def test_delay_is_capped(self):
         self.assertEqual([document_search.retry_delay(n) for n in (1, 2, 5, 6, 20)], [2, 4, 32, 60, 60])

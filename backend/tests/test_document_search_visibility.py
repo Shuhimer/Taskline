@@ -275,6 +275,36 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
         self.assertEqual(titles('EVERY', limit=1), {'everyone'})
         self.assertEqual(titles('%'), set())
 
+    def test_admin_queue_counts_are_distinct_from_worker_heartbeat(self):
+        self.assertEqual(self.client.get('/api/admin/system').status_code, 403)
+        self.actor.update(id=self.admin, is_admin=True)
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed',error='unsupported_format' WHERE version_id=%s",
+                       (self.docs['developer'][1],))
+            db.execute("UPDATE document_jobs SET status='processing' WHERE version_id=%s", (self.docs['admin'][1],))
+            db.execute("INSERT INTO project_wiki_jobs(project_id,status,error) VALUES(%s,'failed','model_http')",
+                       (self.project,))
+            db.execute("INSERT INTO job_heartbeats(name,interval_seconds,last_success_at) VALUES('document_worker',60,now())")
+        panel = self.client.get('/api/admin/system').json()
+        self.assertTrue(panel['jobs']['document_worker']['ok'])
+        queues = panel['document_queues']
+        self.assertEqual(queues['indexing']['running'], 1)
+        self.assertEqual(queues['indexing']['failed'], 0)
+        self.assertIsNotNone(queues['indexing']['last_success_at'])
+        self.assertEqual(queues['overviews'], dict(pending=0, running=0, failed=1, last_success_at=None))
+        with app.connect() as db:
+            db.execute("UPDATE document_jobs SET status='failed', error='invalid_document' WHERE version_id=%s",
+                       (self.docs['admin'][1],))
+            db.execute("UPDATE project_wiki_jobs SET status='queued' WHERE project_id=%s", (self.project,))
+        queues = self.client.get('/api/admin/system').json()['document_queues']
+        self.assertEqual(queues['indexing']['failed'], 1)
+        self.assertEqual(queues['overviews']['pending'], 1)
+        with app.connect() as db:
+            db.execute("UPDATE projects SET archived_at=now() WHERE id=%s", (self.project,))
+        queues = self.client.get('/api/admin/system').json()['document_queues']
+        for row in queues.values():
+            self.assertEqual(row, dict(pending=0, running=0, failed=0, last_success_at=None))
+
     def test_document_management_status_and_retained_bytes(self):
         self.actor['id'] = self.developer
         self.assertEqual(self.client.get(self.base+'/management').status_code, 403)
