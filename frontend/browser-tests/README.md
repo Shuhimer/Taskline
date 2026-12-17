@@ -27,6 +27,9 @@ python -m pip install playwright==1.56.0
 python -m playwright install chromium
 npm run build --prefix frontend
 PYTHONPATH=. python frontend/browser-tests/agent_documents.py
+PYTHONPATH=. python frontend/browser-tests/accessibility.py
 ```
+
+`accessibility.py` seeds a small project in its own schema and runs axe on the sign-in page, home, every project view, task details, project settings, the account menu and an archived project, in the light and dark themes at desktop (1280px) and phone (390px) widths. Any violation fails the run and lists the screen, theme and size.
 
 For the second test, start `npm run dev --prefix frontend` and run `python frontend/browser-tests/project_features.py` in another terminal. Set `TASKLINE_BROWSER_BASE_URL` if Vite uses a port other than 5173.
