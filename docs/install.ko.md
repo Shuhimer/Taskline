@@ -164,7 +164,7 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 
 ## 상태 확인, 보관 기간, 백업과 복구
 
-`GET /api/health/ready`는 DB 연결과 함께 백그라운드 작업(정리, 마감 알림, 외부 알림 전달, 반복 작업)이 최근에 동작했는지 확인하며, 하나라도 지연되면 503을 반환합니다. 로드 밸런서나 오케스트레이터의 점검에 사용하세요. 시스템 관리자는 사이드바의 **시스템 상태**에서 같은 정보를 볼 수 있습니다. 모든 응답에는 `X-Request-ID` 헤더가 붙고(유효한 요청 값은 그대로 사용), `TASKLINE_JSON_LOGS=true`이면 로그에도 기록됩니다.
+`GET /api/health/ready`는 DB 연결과 함께 백그라운드 작업(정리, 마감 알림, 외부 알림 전달, 반복 작업)이 최근에 동작했는지 확인하며, 하나라도 지연되면 503을 반환합니다. 로드 밸런서나 오케스트레이터의 점검에 사용하세요. 문서 기능을 켜면 문서 처리 작업자(별도 컨테이너)와 프로젝트 개요 생성도 표시되며, 이들이 멈추면 `warnings`에만 나타나고 503은 반환하지 않습니다(로그인과 작업은 계속 동작하므로). 시스템 관리자는 계정 메뉴의 **시스템 상태**에서 같은 정보를 볼 수 있습니다. 모든 응답에는 `X-Request-ID` 헤더가 붙고(유효한 요청 값은 그대로 사용), `TASKLINE_JSON_LOGS=true`이면 로그에도 기록됩니다.
 
 감사 로그는 기본 730일(최소 30일, `TASKLINE_AUDIT_RETENTION_DAYS`), 앱 내 알림은 기본 90일(최소 1일, `TASKLINE_NOTIFICATION_RETENTION_DAYS`) 보관합니다.
 

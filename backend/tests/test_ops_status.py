@@ -73,6 +73,25 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(set(result), {'jobs', 'deliveries', 'recurring_rules_with_errors'})
 
 
+    def test_optional_jobs_follow_configuration_and_only_warn(self):
+        self.assertNotIn('document_worker', self.jobs())
+        env = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': 'm', 'TASKLINE_WIKI_API_FALLBACK': 'true'}
+        with mock.patch.dict(os.environ, env):
+            jobs = self.jobs()
+            self.assertEqual({jobs['document_worker']['critical'], jobs['overview_generation']['critical']}, {False})
+            self.assertTrue(jobs['cleanup']['critical'])
+            for name, interval in ops.JOBS.items():
+                ops._beat_written.pop(name, None)
+                ops.beat(app.connect, name, interval)
+            with mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 100000):
+                route = next(r for r in app.auth_routes.router_for(app).routes if r.path == '/api/health/ready')
+                body = route.endpoint()
+            self.assertEqual(body['status'], 'ok')
+            self.assertEqual(body['warnings'], ['document_worker', 'overview_generation'])
+        with mock.patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': ''}):
+            self.assertIn('document_worker', self.jobs())
+            self.assertNotIn('overview_generation', self.jobs())
+
     def test_retention_is_configurable_with_floors(self):
         self.assertEqual(ops.retention_days('X_UNSET_RETENTION', 90, 1), 90)
         with mock.patch.dict(os.environ, {'X_R': '400'}):
@@ -98,6 +117,21 @@ class RequestIdTest(unittest.TestCase):
         self.assertRegex(generated, r'^[0-9a-f]{32}$')
         self.assertEqual(client.get('/api/auth/config', headers={'X-Request-ID': 'trace-abc_123'}).headers['x-request-id'], 'trace-abc_123')
         self.assertNotEqual(client.get('/api/auth/config', headers={'X-Request-ID': 'bad id!\n'}).headers['x-request-id'], 'bad id!')
+
+
+
+class JobRegistryTest(unittest.TestCase):
+    def test_every_loop_is_listed_for_the_status_panel(self):
+        from backend import jobs
+        env = {'TASKLINE_DOCUMENTS_ENABLED': 'true', 'OPENAI_MODEL': 'm', 'TASKLINE_WIKI_API_FALLBACK': 'true'}
+        with mock.patch.dict(os.environ, env):
+            known = set(ops.JOBS) | set(ops.optional_jobs())
+        coroutines = jobs.loops(mock.MagicMock())
+        for coroutine in coroutines.values():
+            if hasattr(coroutine, 'close'):
+                coroutine.close()
+        self.assertLessEqual(set(coroutines), known)
+        self.assertIn('document_worker', known)  # reported by the separate worker process
 
 
 if __name__ == '__main__':

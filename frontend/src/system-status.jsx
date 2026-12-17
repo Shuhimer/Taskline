@@ -6,6 +6,7 @@ import { Dialog } from './ui'
 const JOB_LABELS = {
   cleanup: t('Housekeeping', '정리 작업', '定期クリーンアップ'), deadline_reminders: t('Deadline reminders', '마감 알림', '期限リマインダー'),
   notification_delivery: t('External notification delivery', '외부 알림 전달', '外部通知の配信'), recurring_scheduler: t('Recurring tasks', '반복 작업', '繰り返しタスク'),
+  document_worker: t('Document processing worker', '문서 처리 작업자', 'ドキュメント処理ワーカー'), overview_generation: t('Project overview generation', '프로젝트 개요 생성', 'プロジェクト概要の生成'),
 }
 
 function age(seconds) {
@@ -28,7 +29,7 @@ export function SystemStatusDialog({ close }) {
           <thead><tr><th scope="col">{t('Background job', '백그라운드 작업', 'バックグラウンドジョブ')}</th><th scope="col">{t('Status', '상태', '状態')}</th><th scope="col">{t('Last success', '마지막 성공', '最終成功')}</th></tr></thead>
           <tbody>{Object.entries(state.jobs).map(([name, job]) => <tr key={name}>
             <th scope="row">{JOB_LABELS[name] || name}</th>
-            <td><strong className={job.ok ? 'status-ok' : 'status-bad'}>{job.ok ? t('OK', '정상', '正常') : t('Overdue', '지연', '遅延')}</strong></td>
+            <td><strong className={job.ok ? 'status-ok' : job.critical === false ? 'status-warn' : 'status-bad'}>{job.ok ? t('OK', '정상', '正常') : t('Overdue', '지연', '遅延')}</strong>{!job.ok && job.critical === false && <small className="muted"> · {t('does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}</td>
             <td>{age(job.age_seconds)}{job.last_error && <small className="muted"> · {t('last error: ', '마지막 오류: ', '直近のエラー: ')}{job.last_error}</small>}</td>
           </tr>)}</tbody>
         </table>

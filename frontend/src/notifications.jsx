@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Bell } from 'lucide-react'
 import { api } from './api'
 import { t as tr } from './i18n'
-import { ExternalNotificationSettings } from './external-notifications'
+import { ExternalNotificationSettings } from './lazy'
 
 const POLL_MS = 60000
 

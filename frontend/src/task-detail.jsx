@@ -3,7 +3,7 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react
 import { projectSampleCsv, readImport, validateImport, api } from './api'
 import { t, locale } from './i18n'
 import { ArrowDown, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
-import { ScheduleFields, TaskRelations } from './management'
+import { ScheduleFields, TaskRelations } from './task-relations'
 import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
 import { CommentBody, MentionTextarea } from './mentions'
 import { TaskControls, History } from './insights'

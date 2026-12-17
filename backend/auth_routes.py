@@ -28,8 +28,9 @@ def router_for(main):
         """Database reachable and every background loop reporting; for load balancers and orchestrators."""
         with main.connect() as db:
             jobs = main.ops.job_status(db)
-        healthy = all(job["ok"] for job in jobs.values())
-        body = {"status": "ok" if healthy else "degraded", "jobs": {name: job["ok"] for name, job in jobs.items()}}
+        healthy = all(job["ok"] for job in jobs.values() if job["critical"])
+        body = {"status": "ok" if healthy else "degraded", "jobs": {name: job["ok"] for name, job in jobs.items()},
+                "warnings": sorted(name for name, job in jobs.items() if not job["ok"] and not job["critical"])}
         return body if healthy else JSONResponse(body, status_code=503)
 
 

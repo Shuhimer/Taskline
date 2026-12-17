@@ -8,6 +8,7 @@
   --accent: #b93e23;
   --accent-dark: #9c311b;
   --accent-text: var(--accent);
+  --warn-text: #8a5300;
   --sidebar: #171e2e;
   --shadow: 0 2px 4px #19274808;
 }
@@ -1117,6 +1118,7 @@ kbd { display: inline-block; min-width: 1.5rem; padding: .1rem .4rem; text-align
 .system-status thead th { font-weight: 700; }
 .status-ok { color: var(--c-t-1c6b3a); }
 .status-bad { color: var(--c-t-b3261e); }
+.status-warn { color: var(--warn-text); }
 
 .recovery-codes { columns: 2; list-style: none; padding: .75rem; margin: .5rem 0; background: var(--c-b-f4f6fa); border-radius: 6px; }
 .recovery-codes code, .totp-secret { font-size: 1rem; letter-spacing: .05em; }
