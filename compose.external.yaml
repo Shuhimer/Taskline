@@ -1,6 +1,7 @@
 # Standalone deployment against an existing PostgreSQL server.
 services:
   api:
+    restart: unless-stopped
     build: ./backend
     env_file:
       - path: ${TASKLINE_ENV_FILE:-.env}
@@ -23,6 +24,7 @@ services:
       timeout: 3s
       retries: 10
   document-worker:
+    restart: unless-stopped
     profiles: ["documents"]
     build: ./backend
     env_file:
@@ -43,6 +45,7 @@ services:
       api:
         condition: service_healthy
   web:
+    restart: unless-stopped
     build: ./frontend
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:80"
