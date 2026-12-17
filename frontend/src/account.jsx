@@ -11,6 +11,7 @@ export function TokenDialog({ close, onExpired, user }) {
   const [details, setDetails] = useState(null)
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
+  const [guideMessage, setGuideMessage] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [tab, setTab] = useState('token')
@@ -80,9 +81,9 @@ export function TokenDialog({ close, onExpired, user }) {
   async function copyMcpConfig() {
     try {
       await navigator.clipboard.writeText(mcpConfig)
-      setMessage(t("MCP configuration copied."))
+      setGuideMessage(t("MCP configuration copied."))
     } catch {
-      setMessage(t("Copy the MCP configuration from the field manually."))
+      setGuideMessage(t("Copy the MCP configuration from the field manually."))
     }
   }
 
@@ -93,7 +94,11 @@ export function TokenDialog({ close, onExpired, user }) {
   return <Dialog title={t("API token")} close={() => { if (!busy) close() }}>
     <div className="account-dialog">
     <nav className="view-tabs" aria-label={t('Account tools', '계정 도구', 'アカウントツール')}><button type="button" aria-current={tab === 'token' ? 'page' : undefined} onClick={() => setTab('token')}>{t('API token', 'API 토큰', 'APIトークン')}</button><button type="button" aria-current={tab === 'history' ? 'page' : undefined} onClick={() => setTab('history')}>{t('Execution history', '실행 이력', '実行履歴')}</button></nav>
-    {tab === 'history' ? <ExecutionHistory isAdmin={!!user?.is_admin} onExpired={onExpired} /> : <div className="form">
+    <div key={tab} className="account-content">
+    {tab === 'history' ? <ExecutionHistory isAdmin={!!user?.is_admin} onExpired={onExpired} /> : <div className="token-layout">
+      <div className="token-settings">
+      <section className="form token-access">
+      <h3>{t('Token permissions', '토큰 권한', 'トークンの権限')}</h3>
       <p className="muted">{t("Use this token as a Bearer token in an external tool's Authorization header. Tokens are valid for 90 days.")}</p>
       {details?.expires_at && <p className="muted">{t("Expires: ")}{commentDate.format(new Date(details.expires_at))}{t(". Issuing a new token immediately revokes the old one.")}</p>}
       {details?.expires_at && <p className="muted">{t('Current scope:', '현재 범위:', '現在の範囲:')} {details.scope === 'write' ? t('Read and write', '읽기 및 쓰기', '読み取りと書き込み') : t('Read only', '읽기 전용', '読み取り専用')}{details.allowed_tools != null && ' · ' + t('Restricted tools:', '제한된 도구:', '制限されたツール:') + ' ' + details.allowed_tools.length}</p>}
@@ -121,19 +126,26 @@ export function TokenDialog({ close, onExpired, user }) {
         {details?.expires_at && <button className="button secondary" disabled={busy} onClick={() => changeToken('DELETE')}>{t("Revoke token")}</button>}
         {details && <button className="button primary" disabled={busy || !canIssue} onClick={() => changeToken('POST')}>{details.expires_at ? t("Reissue token") : t("Issue token")}</button>}
       </div>
+      </section>
+      <section className="token-rest">
+        <h3>REST API</h3>
+        <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
+      </section>
+      </div>
       <details className="agent-connect-guide" open><summary>{t("External agent connection guide")}</summary>
         <ol>
           <li>{t("Save the token issued in this dialog to ")}<code>TASKLINE_API_TOKEN</code>{locale === "en-US" && " "}{t("in the agent's environment.")}</li>
           <li>{t("Select ")}<strong>Streamable HTTP</strong>{locale === "en-US" && " "}{t("in your client and register the server URL below. Select Bearer authentication and provide the stored token.")}</li>
         </ol>
-        <label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
+        <div className="form"><label>{t("MCP server URL")}<input readOnly value={window.location.origin+'/api/mcp'} onFocus={event => event.target.select()}/></label>
         <label>{t("Add to Codex configuration")}<textarea value={mcpConfig} readOnly rows={3} onFocus={event => event.target.select()} /></label>
-        <div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
+        </div><div><button className="button secondary" type="button" onClick={copyMcpConfig}>{t("Copy MCP configuration")}</button></div>
+        {guideMessage && <p className="muted" role="status">{guideMessage}</p>}
         <p>{t("Reload the configuration, then run the ")}<code>projects</code>{t(" tool. A list of accessible projects confirms the connection.")}</p>
-        <p>{t('Run project_capabilities with a project ID to check access. Use tools/list to see which tools the token allows. Document and wiki tools require the server’s MCP setting, separate from the project’s assistant setting.', '프로젝트 ID로 project_capabilities를 실행하여 접근 권한을 확인하세요. tools/list에서 토큰에 허용된 도구를 확인할 수 있습니다. 문서 및 위키 도구는 프로젝트 도우미 설정과 별도로 서버의 MCP 설정이 필요합니다.', 'プロジェクト ID で project_capabilities を実行し、権限を確認します。tools/list でトークンに許可されたツールを確認できます。文書・Wiki ツールにはプロジェクトのアシスタント設定とは別にサーバーの MCP 設定が必要です。')}</p>
-        <p>{t("REST API URL: ")}<code>{window.location.origin}/api</code>{t(". Use the same token in the ")}<code>Authorization: Bearer</code>{t(" header. ")}<a href="/api/docs" target="_blank" rel="noreferrer">{t("Open API documentation")}</a></p>
+        <p>{t('Run project_capabilities with a project ID to check access. Use tools/list to see which tools the token allows. Document and wiki tools require external MCP access in both global and project settings.', '프로젝트 ID로 project_capabilities를 실행하여 접근 권한을 확인하세요. tools/list에서 토큰에 허용된 도구를 확인할 수 있습니다. 문서와 위키 도구는 전역 권한 관리와 프로젝트 설정에서 외부 MCP 문서 접근을 모두 허용해야 합니다.', 'プロジェクト ID で project_capabilities を実行し、権限を確認します。tools/list でトークンに許可されたツールを確認できます。文書と Wiki のツールには、全体とプロジェクトの両方で外部 MCP の文書アクセスを許可する必要があります。')}</p>
       </details>
     </div>}
+    </div>
     </div>
   </Dialog>
 }

@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
+import './system-status.css'
 import { api } from './api'
 import { locale, t } from './i18n'
 import { Dialog } from './ui'
@@ -61,28 +63,56 @@ export function SystemStatusDialog({ close }) {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [revision])
-  return <Dialog title={t('System status', '시스템 상태', 'システム状態')} close={close}>
-    <div className="system-status" aria-busy={loading}>
-      <button type="button" className="button secondary" disabled={loading} onClick={() => setRevision(n => n + 1)}>
-        {t('Refresh', '새로고침', '更新')}
-      </button>
+  const refresh = <button type="button" className="button secondary" disabled={loading} onClick={() => setRevision(n => n + 1)}>
+    <RefreshCw size={16} aria-hidden="true" />{t('Refresh', '새로고침', '更新')}
+  </button>
+  return <Dialog title={t('System status', '시스템 상태', 'システム状態')} close={close} headerAction={refresh}>
+    <div className="system-status" aria-busy={loading} role="region" tabIndex={0}
+      aria-label={t('Service diagnostics', '서비스 진단', 'サービス診断')}>
       {error && <p role="alert" className="error">{error}</p>}
       {!state && !error && <p role="status" className="muted">{t('Loading…', '불러오는 중…', '読み込み中…')}</p>}
       {state && <>
+        <dl className="system-metrics">
+          <div>
+            <dt>{t('Pending external notifications', '대기 중인 외부 알림', '配信待ちの外部通知')}</dt>
+            <dd>{state.deliveries.pending}</dd>
+          </div>
+          <div>
+            <dt>{t('Failed external notifications (24 h)', '실패한 외부 알림 (24시간)', '失敗した外部通知（24時間）')}</dt>
+            <dd className={state.deliveries.failed_24h ? 'status-bad' : undefined}>{state.deliveries.failed_24h}</dd>
+          </div>
+          <div>
+            <dt>{t('Recurring rules with an error', '오류가 있는 반복 규칙', 'エラーのある繰り返しルール')}</dt>
+            <dd className={state.recurring_rules_with_errors ? 'status-bad' : undefined}>{state.recurring_rules_with_errors}</dd>
+          </div>
+        </dl>
         <DocumentQueues queues={state.document_queues} />
-        <table>
-          <thead><tr><th scope="col">{t('Background job', '백그라운드 작업', 'バックグラウンドジョブ')}</th><th scope="col">{t('Status', '상태', '状態')}</th><th scope="col">{t('Last check-in', '최근 정상 응답', '最終正常応答')}</th></tr></thead>
-          <tbody>{Object.entries(state.jobs).map(([name, job]) => <tr key={name}>
-            <th scope="row">{JOB_LABELS[name] || name}</th>
-            <td><strong className={job.ok ? 'status-ok' : job.critical === false ? 'status-warn' : 'status-bad'}>{job.ok ? (job.age_seconds === null ? t('Starting', '시작 중', '起動中') : t('OK', '정상', '正常')) : t('Overdue', '지연', '遅延')}</strong>{!job.ok && job.critical === false && <small className="muted"> · {t('does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}</td>
-            <td>{age(job.age_seconds)}{job.last_error && <small className="muted"> · {t('last error: ', '마지막 오류: ', '直近のエラー: ')}{job.last_error}</small>}</td>
-          </tr>)}</tbody>
+        <table className="system-jobs">
+          <caption>{t('Background jobs', '백그라운드 작업', 'バックグラウンドジョブ')}</caption>
+          <thead><tr>
+            <th scope="col">{t('Job', '작업', 'ジョブ')}</th>
+            <th scope="col">{t('Status', '상태', '状態')}</th>
+            <th scope="col">{t('Last check-in', '최근 정상 응답', '最終正常応答')}</th>
+          </tr></thead>
+          <tbody>{Object.entries(state.jobs).map(([name, job]) => {
+            const starting = job.ok && job.age_seconds === null
+            const optionalDelay = !job.ok && job.critical === false
+            const tone = starting ? 'status-starting' : job.ok ? 'status-ok' : optionalDelay ? 'status-warn' : 'status-bad'
+            return <tr key={name}>
+              <th scope="row">{JOB_LABELS[name] || name}</th>
+              <td>
+                <strong className={tone}>
+                  {starting ? t('Starting', '시작 중', '起動中') : job.ok ? t('OK', '정상', '正常') : t('Overdue', '지연', '遅延')}
+                </strong>
+                {optionalDelay && <small className="muted">{t('Does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}
+              </td>
+              <td>
+                {age(job.age_seconds)}
+                {job.last_error && <small className="muted">{t('Last error: ', '마지막 오류: ', '直近のエラー: ')}{job.last_error}</small>}
+              </td>
+            </tr>
+          })}</tbody>
         </table>
-        <ul>
-          <li>{t('Pending external notifications: ', '대기 중인 외부 알림: ', '配信待ちの外部通知: ')}{state.deliveries.pending}</li>
-          <li>{t('Failed external notifications (24 h): ', '실패한 외부 알림 (24시간): ', '失敗した外部通知（24時間）: ')}{state.deliveries.failed_24h}</li>
-          <li>{t('Recurring rules with an error: ', '오류가 있는 반복 규칙: ', 'エラーのある繰り返しルール: ')}{state.recurring_rules_with_errors}</li>
-        </ul>
       </>}
     </div>
   </Dialog>

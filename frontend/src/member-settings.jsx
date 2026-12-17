@@ -1,3 +1,4 @@
+import { Bot, LayoutGrid, Plug } from 'lucide-react'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { aiChanges, generationHint, useProjectAI } from './project-ai'
 import { api } from './api'
@@ -138,14 +139,14 @@ function AIStatus({ settings, path }) {
     } catch (failure) { setResults(values => ({ ...values, [mode]: { error: failure.message } })) }
     finally { setTesting(null) }
   }
-  return <div className="feature-setting ai-service">
+  return <div className="ai-service">
     <div className="ai-setting-row">
-      <strong>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</strong>
+      <h3>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</h3>
       <small>{model_configured ? tr('Model configured', '모델 설정됨', 'モデル設定済み') : tr('Model not configured', '모델 미설정', 'モデル未設定')}</small>
     </div>
     <small>{!model_configured ? modelResult({ reason: 'unconfigured' })
       : tr('Tests send no project data and do not execute any tool.', '테스트는 프로젝트 데이터를 보내거나 도구를 실행하지 않습니다.', 'テストはプロジェクトデータを送信せず、ツールも実行しません。')}</small>
-    {modes.map(([mode, label]) => {
+    <div className="model-probes">{modes.map(([mode, label]) => {
       const result = results[mode]
       return <div className="model-probe" key={mode}>
         <button type="button" className="button secondary" onClick={() => testModel(mode)} disabled={!!testing || !model_configured}>{label}</button>
@@ -153,7 +154,7 @@ function AIStatus({ settings, path }) {
           {testing === mode ? tr('Testing…', '확인 중…', '確認中…') : result ? result.error || modelResult(result, mode) : ''}
         </small>
       </div>
-    })}
+    })}</div>
     <small>{tr('Last worker check-in', '워커 마지막 연결', 'ワーカーの最終接続')} · {worker_last_seen
       ? <time dateTime={worker_last_seen}>{new Date(worker_last_seen).toLocaleString(locale)}</time>
       : tr('No check-in recorded', '연결 기록 없음', '接続記録なし')}</small>
@@ -359,56 +360,64 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     </table></div>
     </section>
     <section hidden={section !== 'features'} className="roster-feature">
-      <h3>{tr("Project features")}</h3>
       <form id="project-feature-settings" className="form settings-form" onSubmit={saveFeatures}>
-        <div className="feature-setting">
-          <label><input type="checkbox" name="roster" checked={roster} disabled={saving || needsRefresh} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
-          <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
-        </div>
-        <div className="feature-setting">
-          <label><input type="checkbox" ref={documentsInput} name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={toggleDocuments}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
-          <small id="documents-feature-help">{project.documents_available === false
-            ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
-            : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
-        </div>
+        <section className="feature-group feature-tabs">
+          <h3><LayoutGrid aria-hidden="true" size={17}/>{tr('Project tabs', '프로젝트 탭', 'プロジェクトタブ')}</h3>
+          <div className="feature-setting">
+            <label><input type="checkbox" ref={documentsInput} name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={toggleDocuments}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
+            <small id="documents-feature-help">{project.documents_available === false
+              ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
+              : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
+          </div>
+          <div className="feature-setting">
+            <label><input type="checkbox" name="roster" checked={roster} disabled={saving || needsRefresh} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
+            <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
+          </div>
+        </section>
         {ai.error ? <p role="alert" className="error">{ai.error} <button type="button" className="date-link" onClick={ai.retry}>{tr('Retry', '다시 시도', '再試行')}</button></p>
           : !ai.settings ? <p role="status">{generationHint(null)}</p> : <>
-            <div className="feature-setting">
-              <label><input type="checkbox" name="document_ai_enabled" checked={aiValues.document_ai_enabled} disabled={saving || !ai.settings.can_manage_document_ai} aria-describedby="document-ai-help" onChange={toggleAI} />
-                {tr('Allow AI access to documents', 'AI 문서 접근 허용', 'AI の文書へのアクセスを許可する')}</label>
-              <small id="document-ai-help">{tr('Document content may be sent to the configured AI provider. Only system administrators can change this setting.', '문서 내용이 설정된 AI 제공업체에 전송될 수 있습니다. 전체 관리자만 이 설정을 변경할 수 있습니다.', '文書の内容が設定済みの AI プロバイダーに送信される場合があります。システム管理者のみがこの設定を変更できます。')}</small>
-            </div>
-            <div className="feature-setting">
-              <label><input type="checkbox" name="wiki_enabled" checked={aiValues.wiki_enabled} disabled={saving || !ai.settings.can_manage_wiki} aria-describedby="overview-ai-help" onChange={toggleAI} />
-                {tr('Enable project overview generation', '프로젝트 개요 생성 사용', 'プロジェクト概要の生成を有効にする')}</label>
-              <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Wiki → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 위키 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → Wiki → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
-              {overviewHint && <small role="status">{overviewHint}</small>}
-            </div>
-            {typeof ai.settings.document_mcp_enabled === 'boolean' && <div className="feature-setting">
-              <label><input name="document_mcp_enabled" type="checkbox" checked={aiValues.document_mcp_enabled}
-                aria-describedby="mcp-help mcp-status" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
-                {tr('Allow external MCP document access', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}</label>
-              <small id="mcp-help">{tr('This controls external clients only. Taskline’s assistant uses the AI access setting above.', '외부 클라이언트에만 적용됩니다. Taskline 내부 에이전트는 위의 AI 문서 접근 설정을 따릅니다.', '外部クライアント専用です。Taskline のアシスタントには上の AI 文書アクセス設定が適用されます。')}</small>
-              <ul className="mcp-readiness" aria-label={tr('External MCP prerequisites', '외부 MCP 동작 조건', '外部 MCP の前提条件')}>
-                <li><small>{tr('Server document storage', '서버 문서 저장소', 'サーバー文書ストレージ')} · {project.documents_available
-                  ? tr('Enabled on server', '서버에서 켜짐', 'サーバーで有効')
-                  : tr('Off. Ask a server administrator to enable document storage.', '꺼짐. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', '無効です。サーバー管理者に有効化を依頼してください。')}</small></li>
-                <li><small>{tr('Project documents', '프로젝트 문서', 'プロジェクト文書')} · {project.documents_enabled
-                  ? tr('On', '켜짐', '有効') : tr('Off', '꺼짐', '無効')}</small>
-                  {!documents && project.documents_available && <button type="button" className="date-link" disabled={saving || needsRefresh} onClick={() => documentsInput.current?.focus()}>{tr('Go to document setting', '문서 설정으로 이동', '文書設定へ移動')}</button>}</li>
-                <li><small>{tr('Global permission', '전역 허용', '全体許可')} · {ai.settings.mcp_global_enabled
-                  ? tr('Allowed', '허용됨', '許可') : tr('Blocked', '차단됨', 'ブロック中')}</small>
-                  {!ai.settings.mcp_global_enabled && openGlobalMcp && <button type="button" className="date-link" disabled={saving} onClick={() => navigate('global-mcp')}>{tr('Open global MCP settings', '전역 MCP 설정 열기', '全体 MCP 設定を開く')}</button>}</li>
-                <li><small>{tr('Project permission', '프로젝트 허용', 'プロジェクト許可')} · {ai.settings.document_mcp_enabled
-                  ? tr('Allowed', '허용됨', '許可') : tr('Off', '꺼짐', '無効')}</small></li>
-              </ul>
-              <small id="mcp-status" role="status">{!ai.settings.mcp_global_enabled
-                ? tr('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
-                : !documents || !project.documents_available ? tr('Enable project documents first.', '프로젝트 문서를 먼저 켜세요.', '先にプロジェクト文書を有効にしてください。')
-                : aiUpdates.document_mcp_enabled !== undefined || documents !== !!project.documents_enabled ? tr('Save feature settings to apply.', '기능 설정을 저장하면 적용됩니다.', '機能設定を保存すると反映されます。')
-                : ai.settings.mcp_enabled ? tr('Active for authorized tokens and documents.', '토큰과 문서 권한 범위에서 접근할 수 있습니다.', 'トークンと文書の権限の範囲で利用できます。')
-                : tr('Access is off for this project.', '이 프로젝트에서 접근이 꺼져 있습니다.', 'このプロジェクトでは無効です。')}</small>
-            </div>}
+            <section className="feature-group">
+              <h3><Bot aria-hidden="true" size={18}/>{tr('Taskline assistant', 'Taskline AI 에이전트', 'Taskline アシスタント')}</h3>
+              <div className="feature-setting">
+                <label><input type="checkbox" name="document_ai_enabled" checked={aiValues.document_ai_enabled} disabled={saving || !ai.settings.can_manage_document_ai} aria-describedby="document-ai-help" onChange={toggleAI} />
+                  {tr('Allow AI access to documents', 'AI 문서 접근 허용', 'AI の文書へのアクセスを許可する')}</label>
+                <small id="document-ai-help">{tr('Document content may be sent to the configured AI provider. Only system administrators can change this setting.', '문서 내용이 설정된 AI 제공업체에 전송될 수 있습니다. 전체 관리자만 이 설정을 변경할 수 있습니다.', '文書の内容が設定済みの AI プロバイダーに送信される場合があります。システム管理者のみがこの設定を変更できます。')}</small>
+              </div>
+              <div className="feature-setting">
+                <label><input type="checkbox" name="wiki_enabled" checked={aiValues.wiki_enabled} disabled={saving || !ai.settings.can_manage_wiki} aria-describedby="overview-ai-help" onChange={toggleAI} />
+                  {tr('Enable project overview generation', '프로젝트 개요 생성 사용', 'プロジェクト概要の生成を有効にする')}</label>
+                <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Wiki → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 위키 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → Wiki → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
+                {overviewHint && <small className="feature-hint" role="status">{overviewHint}</small>}
+              </div>
+            </section>
+            {typeof ai.settings.document_mcp_enabled === 'boolean' && <section className="feature-group">
+              <h3><Plug aria-hidden="true" size={18}/>{tr('External integrations', '외부 연동', '外部連携')}</h3>
+              <div className="feature-setting">
+                <label><input name="document_mcp_enabled" type="checkbox" checked={aiValues.document_mcp_enabled}
+                  aria-describedby="mcp-help mcp-status" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
+                  {tr('Allow external MCP document access', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}</label>
+                <small id="mcp-help">{tr('External clients use token and document permissions independently of Taskline’s assistant.', '내부 AI 설정과 별개로 외부 클라이언트의 토큰 및 문서 권한을 적용합니다.', '内部 AI の設定とは別に、外部クライアントのトークンと文書の権限が適用されます。')}</small>
+                <ul className="mcp-readiness" aria-label={tr('External MCP prerequisites', '외부 MCP 동작 조건', '外部 MCP の前提条件')}>
+                  <li><small>{tr('Server document storage', '서버 문서 저장소', 'サーバー文書ストレージ')} · {project.documents_available
+                    ? tr('Enabled on server', '서버에서 켜짐', 'サーバーで有効')
+                    : tr('Off. Ask a server administrator to enable document storage.', '꺼짐. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', '無効です。サーバー管理者に有効化を依頼してください。')}</small></li>
+                  <li><small>{tr('Project documents', '프로젝트 문서', 'プロジェクト文書')} · {documents
+                    ? tr('On', '켜짐', '有効') : tr('Off', '꺼짐', '無効')}</small>
+                    {!documents && project.documents_available && <button type="button" className="date-link" disabled={saving || needsRefresh} onClick={() => documentsInput.current?.focus()}>{tr('Go to document setting', '문서 설정으로 이동', '文書設定へ移動')}</button>}</li>
+                  <li><small>{tr('Global permission', '전역 허용', '全体許可')} · {ai.settings.mcp_global_enabled
+                    ? tr('Allowed', '허용됨', '許可') : tr('Blocked', '차단됨', 'ブロック中')}</small>
+                    {!ai.settings.mcp_global_enabled && openGlobalMcp && <button type="button" className="date-link" disabled={saving} onClick={() => navigate('global-mcp')}>{tr('Open global MCP settings', '전역 MCP 설정 열기', '全体 MCP 設定を開く')}</button>}</li>
+                  <li><small>{tr('Project permission', '프로젝트 허용', 'プロジェクト許可')} · {aiValues.document_mcp_enabled
+                    ? tr('Allowed', '허용됨', '許可') : tr('Off', '꺼짐', '無効')}</small></li>
+                </ul>
+                <small id="mcp-status" role="status">{!ai.settings.mcp_global_enabled
+                  ? tr('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
+                  : !documents || !project.documents_available ? tr('Enable project documents first.', '프로젝트 문서를 먼저 켜세요.', '先にプロジェクト文書を有効にしてください。')
+                  : aiUpdates.document_mcp_enabled !== undefined || documents !== !!project.documents_enabled ? tr('Save feature settings to apply.', '기능 설정을 저장하면 적용됩니다.', '機能設定を保存すると反映されます。')
+                  : ai.settings.mcp_enabled ? tr('Active for authorized tokens and documents.', '토큰과 문서 권한 범위에서 접근할 수 있습니다.', 'トークンと文書の権限の範囲で利用できます。')
+                  : tr('Access is off for this project.', '이 프로젝트에서 접근이 꺼져 있습니다.', 'このプロジェクトでは無効です。')}</small>
+              </div>
+            </section>}
             {project.role === 'admin' && <AIStatus settings={ai.settings} path={path} />}
           </>}
       </form>

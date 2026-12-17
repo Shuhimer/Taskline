@@ -1,5 +1,50 @@
-.account-dialog { display: grid; gap: 1rem; }
-.account-dialog > .view-tabs { margin: 0; }
+dialog[open]:has(> .account-dialog) {
+  display: flex;
+  flex-direction: column;
+  width: min(64rem, calc(100% - 1.6rem));
+  overflow: hidden;
+  padding: clamp(.85rem, 2vw, 1.5rem);
+}
+dialog:has(> .account-dialog) .dialog-heading { flex: none; margin-bottom: .35rem; }
+.account-dialog { min-height: 0; display: flex; flex-direction: column; }
+.account-dialog > .view-tabs { flex: none; margin: 0; }
+.account-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 1rem .25rem .25rem;
+  container-type: inline-size;
+}
+.token-layout, .token-settings { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@container (min-width: 49rem) {
+  .token-layout { grid-template-columns: minmax(0, 45fr) minmax(0, 55fr); }
+}
+.token-layout > *, .token-settings > *, .token-access > *, .token-result label { min-width: 0; }
+.token-settings > section, .account-dialog .agent-connect-guide {
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .7rem;
+  line-height: 1.55;
+  font-size: .925rem;
+}
+.token-layout h3, .token-layout summary { font-size: 1rem; font-weight: 700; margin: 0; }
+.token-layout summary { cursor: pointer; }
+.token-layout .token-rest { background: var(--c-b-f5f7fa); }
+.token-rest p { margin: .55rem 0 0; }
+.token-rest code, .token-layout .agent-connect-guide code { font-size: .875rem; font-weight: 600; }
+.token-layout .agent-connect-guide :is(ol, p, label) { margin: .7rem 0 0; }
+.token-layout .agent-connect-guide li + li { margin-top: .4rem; }
+.token-layout .agent-connect-guide .form { gap: 0; grid-template-columns: minmax(0, 1fr); }
+.token-layout .agent-connect-guide textarea { font: .85rem/1.5 ui-monospace, monospace; min-height: 6rem; }
+.token-layout .agent-connect-guide .button { margin-top: .45rem; }
+.token-access .form-actions { border-top: 1px solid var(--border); padding-top: .8rem; margin-top: 0; }
+.token-access legend { padding-inline: .25rem; font-weight: 650; }
+.token-access input:is([type="radio"], [type="checkbox"]) { width: 1rem; height: 1rem; margin: 0; }
+.token-access .token-result { grid-template-columns: minmax(0, 1fr) auto; }
+.account-dialog .execution-list li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .2rem .75rem; }
+.account-dialog .execution-channel { background: var(--c-b-edf2f8); color: var(--c-t-35445e); padding: .15rem .4rem; border-radius: .3rem; }
+.account-dialog .execution-pagination { flex-wrap: wrap; }
+
 .account-dialog .token-scope { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; border: 1px solid var(--border); border-radius: .55rem; padding: .7rem; }
 .account-dialog .token-scope label, .account-dialog .token-tool-toggle { display: flex; align-items: center; gap: .45rem; }
 .account-dialog .token-scope input, .account-dialog .token-tool-toggle input, .account-dialog .token-tool-list input, .execution-all-users input { width: auto; flex: none; }

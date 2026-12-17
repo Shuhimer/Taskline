@@ -112,6 +112,16 @@ def screens(project, task, archived, document):
         page.locator(".account-trigger").click()
         page.wait_for_selector(".account-menu")
 
+    def token_settings(page):
+        account(page)
+        tab("API token")(page)
+        page.wait_for_selector(".token-scope")
+
+    def features(page):
+        settings(page)
+        tab("Features")(page)
+        page.wait_for_selector(".mcp-readiness")
+
     def system_status(page):
         account(page)
         tab("System status")(page)
@@ -132,6 +142,8 @@ def screens(project, task, archived, document):
         ("project overview", library_path, overview),
         ("new wiki page", library_path, wiki_editor),
         ("account menu", f"/projects/{project}", account),
+        ("API token", "/", token_settings),
+        ("features", f"/projects/{project}", features),
         ("system status", "/", system_status),
         ("archived project", f"/projects/{archived}", None),
     ]
@@ -209,6 +221,11 @@ def exercise(url, backend):
                     except Exception as error:  # a missing control is a failure too, but keep auditing the rest
                         failures.append(f"[{theme}/{viewport_name}] {name}: could not open ({str(error).splitlines()[0]})")
                         continue
+                    if name in ("system status", "API token", "features"):
+                        overflow = page.locator("dialog[open], .system-status, .account-content, .roster-feature").evaluate_all(
+                            "els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.className || e.tagName)")
+                        if overflow:
+                            failures.append(f"[{theme}/{viewport_name}] {name}: horizontal overflow in {overflow}")
                     failures += [f"[{theme}/{viewport_name}] {name}: {v}" for v in audit(page)]
                 failures += [f"[{theme}/{viewport_name}] page error: {e}" for e in errors]
                 context.close()
