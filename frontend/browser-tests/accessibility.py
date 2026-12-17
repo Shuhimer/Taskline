@@ -1,0 +1,194 @@
+"""Accessibility regression check: run axe on the main screens in light and dark themes, desktop and phone.
+
+Serves the built UI with the real API on an isolated PostgreSQL schema, seeds a small project through the API
+and fails on any axe violation. Run from the repository root after `npm run build --prefix frontend`:
+
+    PYTHONPATH=. python frontend/browser-tests/accessibility.py
+"""
+import os
+import socket
+import tempfile
+import threading
+import time
+import uuid
+from datetime import date, timedelta
+from pathlib import Path
+
+import psycopg
+import uvicorn
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[1]
+dist = root / "dist"
+AXE = (root / "node_modules" / "axe-core" / "axe.min.js").read_text()
+PASSWORD = "password-" + uuid.uuid4().hex[:12]
+VIEWPORTS = {"desktop": {"width": 1280, "height": 900}, "phone": {"width": 390, "height": 844}}
+
+
+def seed(request, backend):
+    """An administrator with one active project (tasks in every state, tags, a comment) and one archived project."""
+    for email, name in (("admin@example.test", "Admin"), ("dev@example.test", "Dev")):
+        assert request.post("/api/auth/register", data={"email": email, "name": name, "password": PASSWORD}).ok
+    with backend.connect() as db:
+        db.execute("UPDATE users SET is_admin=true WHERE email='admin@example.test'")
+    assert request.post("/api/auth/login", data={"email": "admin@example.test", "password": PASSWORD}).ok
+    project = request.post("/api/projects", data={"name": "Launch plan", "description": "Accessibility fixture"}).json()["id"]
+    base = f"/api/projects/{project}"
+    assert request.post(base + "/members", data={"email": "dev@example.test", "role": "developer"}).ok
+    tag = request.post(base + "/tags", data={"name": "frontend"}).json()["id"]
+    today = date.today()
+
+    def task(title, days, **extra):
+        body = {"title": title, "planned_start": str(today + timedelta(days=days - 3)),
+                "due_date": str(today + timedelta(days=days)), **extra}
+        response = request.post(base + "/tasks", data=body)
+        assert response.ok, response.text()
+        return response.json()["id"]
+
+    parent = task("Release", 10)
+    task("Write notes", -2, parent_id=parent, tag_ids=[tag], priority="high")  # overdue
+    doing = task("Build page", 4, parent_id=parent)
+    done = task("Pick a date", 1, parent_id=parent)
+    rejected = task("Old idea", 3)
+    for task_id, actions in ((doing, ["claim"]), (done, ["claim", "complete"]), (rejected, ["reject"])):
+        for action in actions:
+            response = request.patch(f"{base}/tasks/{task_id}", data={"action": action})
+            assert response.ok, (action, response.text())
+    assert request.post(f"{base}/tasks/{doing}/comments", data={"body": "Started on the layout."}).ok
+    archived = request.post("/api/projects", data={"name": "Last year", "description": ""}).json()["id"]
+    assert request.put(f"/api/projects/{archived}/archive").ok
+    return project, doing, archived
+
+
+def screens(project, task, archived):
+    """(name, path, action) — action prepares the screen after the page has loaded."""
+    def tab(label):
+        return lambda page: page.get_by_role("button", name=label, exact=True).click()
+
+    def detail(page):
+        page.goto(f"/projects/{project}?task={task}")
+        page.wait_for_selector("dialog[open]")
+
+    def settings(page):
+        button = page.get_by_role("button", name="Project settings", exact=True)
+        if not button.is_visible():  # phones keep secondary header actions under "More"
+            page.get_by_role("button", name="More", exact=True).click()
+        button.click()
+        page.wait_for_selector("dialog[open]")
+
+    def account(page):
+        trigger = page.locator(".account-trigger")
+        if not trigger.is_visible():  # on phones the sidebar opens from the header
+            page.get_by_role("button", name="Open project navigation").click()
+        page.locator(".account-trigger").click()
+        page.wait_for_selector(".account-menu")
+
+    return [
+        ("home", "/", None),
+        ("board", f"/projects/{project}", None),
+        ("overview", f"/projects/{project}", tab("Overview")),
+        ("tree", f"/projects/{project}", tab("Task tree")),
+        ("wbs", f"/projects/{project}", tab("Gantt chart (WBS)")),
+        ("team", f"/projects/{project}", tab("Team workload")),
+        ("all tasks", f"/projects/{project}", tab("All tasks")),
+        ("task detail", f"/projects/{project}", detail),
+        ("project settings", f"/projects/{project}", settings),
+        ("account menu", f"/projects/{project}", account),
+        ("archived project", f"/projects/{archived}", None),
+    ]
+
+
+def audit(page):
+    page.evaluate(AXE)
+    result = page.evaluate("() => axe.run(document, {resultTypes: ['violations']})")
+    return [f"{v['id']} ({v['impact']}): " + "; ".join(" ".join(n["target"]) for n in v["nodes"][:3])
+            for v in result["violations"]]
+
+
+def exercise(url, backend):
+    failures = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
+        setup = browser.new_context(base_url=url)
+        project, task, archived = seed(setup.request, backend)
+        state = setup.storage_state()
+        setup.close()
+        for theme in ("light", "dark"):
+            for viewport_name, viewport in VIEWPORTS.items():
+                context = browser.new_context(base_url=url, viewport=viewport, locale="en-US", storage_state=state,
+                                              color_scheme=theme, reduced_motion="reduce")
+                context.add_init_script(f"localStorage.setItem('taskline.theme', '{theme}')")
+                page = context.new_page()
+                page.set_default_timeout(8000)
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                # Signed-out screen first, in a separate context without the session.
+                signed_out = browser.new_context(base_url=url, viewport=viewport, locale="en-US", color_scheme=theme)
+                signed_out.add_init_script(f"localStorage.setItem('taskline.theme', '{theme}')")
+                sign_in = signed_out.new_page()
+                sign_in.goto("/")
+                sign_in.wait_for_selector("input[name=email]")
+                failures += [f"[{theme}/{viewport_name}] sign-in: {v}" for v in audit(sign_in)]
+                signed_out.close()
+                for name, path, action in screens(project, task, archived):
+                    page.goto(path)
+                    page.wait_for_selector(".main-area, .workspace", timeout=10000)
+                    page.wait_for_load_state("networkidle")
+                    try:
+                        if action:
+                            action(page)
+                            page.wait_for_load_state("networkidle")
+                    except Exception as error:  # a missing control is a failure too, but keep auditing the rest
+                        failures.append(f"[{theme}/{viewport_name}] {name}: could not open ({str(error).splitlines()[0]})")
+                        continue
+                    failures += [f"[{theme}/{viewport_name}] {name}: {v}" for v in audit(page)]
+                failures += [f"[{theme}/{viewport_name}] page error: {e}" for e in errors]
+                context.close()
+        browser.close()
+    assert not failures, "Accessibility violations:\n" + "\n".join(failures)
+
+
+def run():
+    from backend import app as backend
+
+    api = backend.app
+    api.mount("/assets", StaticFiles(directory=dist / "assets"))
+    for name in ("mark.svg", "theme.js"):
+        api.add_api_route("/" + name, lambda name=name: FileResponse(dist / name), include_in_schema=False)
+    api.add_api_route("/", lambda: FileResponse(dist / "index.html"), include_in_schema=False)
+    api.add_api_route("/projects/{project_id}", lambda project_id: FileResponse(dist / "index.html"), include_in_schema=False)
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(api, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            for _ in range(300):
+                if server.started or not thread.is_alive():
+                    break
+                time.sleep(.1)
+            assert server.started, "Test server failed to start"
+            exercise(url, backend)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+
+
+if __name__ == "__main__":
+    schema = "a11y_" + uuid.uuid4().hex
+    database = os.environ["TASKLINE_TEST_DATABASE_URL"]
+    with tempfile.TemporaryDirectory() as storage, psycopg.connect(database, autocommit=True) as db:
+        db.execute(f"CREATE SCHEMA {schema}")
+        try:
+            os.environ.update(DATABASE_URL=database, PGOPTIONS="-c search_path=" + schema,
+                              TASKLINE_DOCUMENT_STORAGE="filesystem", TASKLINE_DOCUMENT_DIR=storage,
+                              TASKLINE_DOCUMENTS_ENABLED="false", OPENAI_MODEL="", OPENAI_API_KEY="")
+            run()
+        finally:
+            db.execute(f"DROP SCHEMA {schema} CASCADE")
+    print("PASS axe: sign-in, home, project views, task detail, settings, account menu, archived project "
+          "in light and dark at desktop and phone sizes")

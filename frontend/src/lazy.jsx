@@ -13,7 +13,7 @@ export const WbsCalendar = React.lazy(() => import('./calendar').then(module => 
 
 export const Documents = React.lazy(() => import('./documents').then(module => ({ default: module.Documents })))
 
-export const TaskDocuments = React.lazy(() => import('./documents').then(module => ({ default: module.TaskDocuments })))
+export const TaskDocuments = React.lazy(() => import('./task-documents').then(module => ({ default: module.TaskDocuments })))
 
 
 // Dialogs and settings screens that are not part of the first screen load on first use.
@@ -24,10 +24,9 @@ function deferred(load, name) {
   return Deferred
 }
 
-const management = () => import('./management')
-export const CreationSettings = deferred(management, 'CreationSettings')
-export const MemberSettings = deferred(management, 'MemberSettings')
-export const ProjectLifecycle = deferred(management, 'ProjectLifecycle')
+export const CreationSettings = deferred(() => import('./admin-settings'), 'CreationSettings')
+export const MemberSettings = deferred(() => import('./member-settings'), 'MemberSettings')
+export const ProjectLifecycle = deferred(() => import('./project-lifecycle'), 'ProjectLifecycle')
 export const RecurringDialog = deferred(() => import('./recurring'), 'RecurringDialog')
 export const BulkDialog = deferred(() => import('./bulk'), 'BulkDialog')
 export const TokenDialog = deferred(() => import('./account'), 'TokenDialog')
