@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { t } from './i18n'
-import { AccessSelect } from './management'
+import { AccessSelect } from './access-select'
 import { ThemePicker } from './theme-picker'
 import { Home, BarChart3, Plus, ChevronRight, ChevronUp, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
 import { NotificationButton } from './notifications'

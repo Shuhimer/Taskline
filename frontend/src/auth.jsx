@@ -5,7 +5,7 @@ import { LanguagePicker } from './language-picker'
 import { GitBranch, LayoutGrid, CheckCircle2 } from 'lucide-react'
 import { Brand } from './ui'
 import { ThemePicker } from './theme-picker'
-import { MfaForm } from './two-step'
+import { MfaForm } from './mfa-form'
 
 export function ResetPassword() {
   const [error, setError] = useState('')

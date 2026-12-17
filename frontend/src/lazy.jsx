@@ -14,3 +14,23 @@ export const WbsCalendar = React.lazy(() => import('./calendar').then(module => 
 export const Documents = React.lazy(() => import('./documents').then(module => ({ default: module.Documents })))
 
 export const TaskDocuments = React.lazy(() => import('./documents').then(module => ({ default: module.TaskDocuments })))
+
+
+// Dialogs and settings screens that are not part of the first screen load on first use.
+function deferred(load, name) {
+  const Lazy = React.lazy(() => load().then(module => ({ default: module[name] })))
+  function Deferred(props) { return <React.Suspense fallback={null}><Lazy {...props} /></React.Suspense> }
+  Deferred.displayName = name
+  return Deferred
+}
+
+const management = () => import('./management')
+export const CreationSettings = deferred(management, 'CreationSettings')
+export const MemberSettings = deferred(management, 'MemberSettings')
+export const ProjectLifecycle = deferred(management, 'ProjectLifecycle')
+export const RecurringDialog = deferred(() => import('./recurring'), 'RecurringDialog')
+export const BulkDialog = deferred(() => import('./bulk'), 'BulkDialog')
+export const TokenDialog = deferred(() => import('./account'), 'TokenDialog')
+export const TwoStepDialog = deferred(() => import('./two-step'), 'TwoStepDialog')
+export const SystemStatusDialog = deferred(() => import('./system-status'), 'SystemStatusDialog')
+export const ExternalNotificationSettings = deferred(() => import('./external-notifications'), 'ExternalNotificationSettings')
