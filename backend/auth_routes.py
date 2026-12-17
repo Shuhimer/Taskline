@@ -153,7 +153,7 @@ def router_for(main):
     def issue_token(data: main.TokenRequest, user: main.SessionUser, response: Response, request: Request):
         allowed_tools = list(dict.fromkeys(data.allowed_tools)) if data.allowed_tools is not None else None
         if allowed_tools is not None:
-            tools = main.mcp_service.external_tools(request.app, user, main.agent.catalog)
+            tools = main.available_tools(request.app, user)
             if any(name not in tools or (data.scope == "read" and tools[name][1] != "GET") for name in allowed_tools):
                 raise HTTPException(422, "Choose available tools that match the token scope.")
         token = "tl_" + secrets.token_urlsafe(32)

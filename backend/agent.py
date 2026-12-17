@@ -144,7 +144,7 @@ def catalog(app, user, project_id, role, permissions=None, document_mode=False):
     components = spec["components"]["schemas"]
     endpoints = {}
     for path, methods in spec["paths"].items():
-        if path == "/api/projects/{project_id}/ai-settings":
+        if path.startswith("/api/projects/{project_id}/ai-settings") or path == "/api/admin/document-mcp":
             continue
         if project_id is not None and not path.startswith("/api/projects/{project_id}"):
             continue

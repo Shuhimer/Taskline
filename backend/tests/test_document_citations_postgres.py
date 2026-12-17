@@ -157,28 +157,31 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
                 'jsonrpc':'2.0','id':1,'method':method,'params':params or {}})
             self.assertEqual(response.status_code,200,response.text)
             return response.json()
-        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'false'}):
-            names={tool['name'] for tool in (await rpc('member-token','tools/list'))['result']['tools']}
-            self.assertNotIn('read_project_wiki',names)
-            self.assertNotIn('get_wiki',names)
-        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'true'}):
-            names={tool['name'] for tool in (await rpc('member-token','tools/list'))['result']['tools']}
-            self.assertIn('read_project_wiki',names)
-            self.assertFalse(names.intersection({'get_wiki','publish_wiki','list_wiki_revisions','read_wiki_revision'}))
-            request = {'name':'read_project_wiki','arguments':{'project_id':self.pid,'page_id':self.pid}}
-            payload=(await rpc('member-token','tools/call',request))['result']
-            output=json.loads(payload['content'][0]['text'])
-            self.assertEqual(output['content'],'Published content')
-            self.assertNotIn('Draft secret',json.dumps(output))
-            self.assertNotIn('Suggestion secret',json.dumps(output))
-            denied=(await rpc('guest-token','tools/call',request))['result']
-            self.assertTrue(denied['isError'])
-            self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
-            with app.connect() as db:
-                db.execute("UPDATE project_wiki SET status='draft' WHERE project_id=%s", (self.pid,))
-            denied=(await rpc('member-token','tools/call',request))['result']
-            self.assertTrue(denied['isError'])
-            self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=false")
+        names={tool['name'] for tool in (await rpc('member-token','tools/list'))['result']['tools']}
+        self.assertNotIn('read_project_wiki',names)
+        self.assertNotIn('get_wiki',names)
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (self.pid,))
+        names={tool['name'] for tool in (await rpc('member-token','tools/list'))['result']['tools']}
+        self.assertIn('read_project_wiki',names)
+        self.assertFalse(names.intersection({'get_wiki','publish_wiki','list_wiki_revisions','read_wiki_revision'}))
+        request = {'name':'read_project_wiki','arguments':{'project_id':self.pid,'page_id':self.pid}}
+        payload=(await rpc('member-token','tools/call',request))['result']
+        output=json.loads(payload['content'][0]['text'])
+        self.assertEqual(output['content'],'Published content')
+        self.assertNotIn('Draft secret',json.dumps(output))
+        self.assertNotIn('Suggestion secret',json.dumps(output))
+        denied=(await rpc('guest-token','tools/call',request))['result']
+        self.assertTrue(denied['isError'])
+        self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
+        with app.connect() as db:
+            db.execute("UPDATE project_wiki SET status='draft' WHERE project_id=%s", (self.pid,))
+        denied=(await rpc('member-token','tools/call',request))['result']
+        self.assertTrue(denied['isError'])
+        self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
 
     async def test_published_wiki_evidence_and_dependent_history_invalidation(self):
         citations = [{'version_id':self.version,'document_id':self.did,'revision':1,'ordinal':0}]
@@ -342,18 +345,20 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
             response=await self.client.post('/api/mcp',headers={'Authorization':'Bearer wiki-guest-token'},json={'jsonrpc':'2.0','id':1,'method':method,'params':params or {}})
             self.assertEqual(response.status_code,200,response.text)
             return response.json()
-        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'true'}):
-            names={x['name'] for x in (await rpc('tools/list'))['result']['tools']}
-            self.assertTrue({'list_published_wiki_pages','read_wiki_page'}.issubset(names))
-            self.assertNotIn('get_wiki_page',names)
-            listed=(await rpc('tools/call',{'name':'list_published_wiki_pages','arguments':{'project_id':self.pid}}))['result']
-            items=json.loads(listed['content'][0]['text'])['items']
-            self.assertEqual([row['id'] for row in items],[public])
-            detail=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':public}}))['result']
-            self.assertEqual(json.loads(detail['content'][0]['text'])['content'],'Visible published')
-            denied=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':private}}))['result']
-            self.assertTrue(denied['isError'])
-            self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (self.pid,))
+        names={x['name'] for x in (await rpc('tools/list'))['result']['tools']}
+        self.assertTrue({'list_published_wiki_pages','read_wiki_page'}.issubset(names))
+        self.assertNotIn('get_wiki_page',names)
+        listed=(await rpc('tools/call',{'name':'list_published_wiki_pages','arguments':{'project_id':self.pid}}))['result']
+        items=json.loads(listed['content'][0]['text'])['items']
+        self.assertEqual([row['id'] for row in items],[public])
+        detail=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':public}}))['result']
+        self.assertEqual(json.loads(detail['content'][0]['text'])['content'],'Visible published')
+        denied=(await rpc('tools/call',{'name':'read_wiki_page','arguments':{'project_id':self.pid,'page_id':private}}))['result']
+        self.assertTrue(denied['isError'])
+        self.assertEqual(json.loads(denied['content'][0]['text'])['status'],404)
 
     async def test_new_wiki_page_sources_revalidate_live_visibility_and_revision(self):
         with app.connect() as db:
@@ -443,20 +448,22 @@ class DocumentCitationsPostgresTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code,200,response.text)
             payload=response.json()['result']
             return payload.get('isError',False),json.loads(payload['content'][0]['text'])
-        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED':'true'}):
-            args={'project_id':self.pid,'document_id':self.did}
-            error, output=await call('read_document_passages',args)
-            self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
-            with app.connect() as db:
-                db.execute("UPDATE project_documents SET access_level='developer',shared_version_id=NULL WHERE id=%s", (self.did,))
-            error, output=await call('read_document_passages',args)
-            self.assertTrue(error);self.assertEqual(output['status'],404)
-            with app.connect() as db:
-                db.execute('UPDATE project_documents SET shared_version_id=current_version_id WHERE id=%s', (self.did,))
-            error, output=await call('read_document_passages',args)
-            self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
-            error, output=await call('read_project_wiki',{'project_id':self.pid,'page_id':self.pid})
-            self.assertTrue(error);self.assertEqual(output['status'],404)
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (self.pid,))
+        args={'project_id':self.pid,'document_id':self.did}
+        error, output=await call('read_document_passages',args)
+        self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
+        with app.connect() as db:
+            db.execute("UPDATE project_documents SET access_level='developer',shared_version_id=NULL WHERE id=%s", (self.did,))
+        error, output=await call('read_document_passages',args)
+        self.assertTrue(error);self.assertEqual(output['status'],404)
+        with app.connect() as db:
+            db.execute('UPDATE project_documents SET shared_version_id=current_version_id WHERE id=%s', (self.did,))
+        error, output=await call('read_document_passages',args)
+        self.assertFalse(error);self.assertEqual(output['passages'][0]['content'],'private evidence')
+        error, output=await call('read_project_wiki',{'project_id':self.pid,'page_id':self.pid})
+        self.assertTrue(error);self.assertEqual(output['status'],404)
 
     async def test_downgrade_after_retrieval_blocks_sending_evidence_to_model(self):
         with app.connect() as db:

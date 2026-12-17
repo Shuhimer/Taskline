@@ -32,7 +32,6 @@ class KnowledgeWritesPostgresTest(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {
             "TASKLINE_DOCUMENTS_ENABLED": "true", "TASKLINE_DOCUMENT_MODEL_ENABLED": "true",
-            "TASKLINE_DOCUMENT_MCP_ENABLED": "false",
             "TASKLINE_DOCUMENT_STORAGE": "filesystem", "TASKLINE_DOCUMENT_DIR": directory,
         }))
         self.client = TestClient(app.app)

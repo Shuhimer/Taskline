@@ -146,9 +146,11 @@ In **Project settings → Features**, system administrators can allow the assist
 
 The document worker indexes uploads. By default, the API can also process overview suggestions from indexed text if the worker has not claimed a new job after 8 seconds. Set `TASKLINE_WIKI_API_FALLBACK=false` on the API to keep generation on dedicated workers only.
 
-Embeddings and document access recommendations still require `TASKLINE_DOCUMENT_MODEL_ENABLED=true` on the server, even when a project overrides the default in either direction. External agents require `TASKLINE_DOCUMENT_MCP_ENABLED=true` for MCP document tools (default `false`).
+Embeddings and document access recommendations still require `TASKLINE_DOCUMENT_MODEL_ENABLED=true` on the server, even when a project overrides the default in either direction.
 
-After changing the MCP flag, restart the API and check `tools/list` with the intended token. The [integration guide](integrations.md) covers 14 read tools and 9 changes requiring approval. MCP reads work without a chat model. Overview generation requires both project AI settings and a model.
+To allow external MCP access to documents, a system administrator enables it in **Home → Global permissions**. A project administrator then enables it in **Project settings → Features** for each participating project. Both switches default to off. Taskline saves them in PostgreSQL and applies changes on the next call without an API restart. After an upgrade, re-enable both switches if you previously enabled document tools through the environment. The old flag is ignored.
+
+Check `tools/list` with the intended token. The [integration guide](integrations.md) covers 14 read tools and 9 changes requiring approval. MCP reads work without a chat model. Overview generation requires both project AI settings and a model.
 
 Keyword search, revision comparison and link traversal use PostgreSQL without pgvector or a separate graph database. The default Compose database image does not include pgvector. Leave the embedding model unset for keyword search, or provision pgvector before enabling semantic search. The embedding provider receives both passages and search queries.
 

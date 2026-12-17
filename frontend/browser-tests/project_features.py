@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 project = dict(id=1, name="Sample", role="admin", owner_id=1, description="",
                roster_enabled=False, documents_enabled=True, documents_available=True)
 user = dict(id=1, name="Alex", email="alex@example.test")
-ai = dict(model_configured=True, worker_last_seen=None, mcp_enabled=False,
+ai = dict(model_configured=True, mcp_global_enabled=True, document_mcp_enabled=False, worker_last_seen=None, mcp_enabled=False,
           index_counts=dict(ready=2, pending=3, failed=4, storage_only=5),
           can_manage_wiki=True, wiki_enabled=False, document_ai_enabled=True)
 published = dict(title="Published", body="Public", revision=1, visibility="members")
@@ -19,6 +19,13 @@ writes = []
 
 def handle(route):
     path = urlparse(route.request.url).path.removeprefix("/api")
+    if path == "/admin/document-mcp":
+        if route.request.method == "PUT":
+            ai["mcp_global_enabled"] = route.request.post_data_json["enabled"]
+        return route.fulfill(json={"enabled": ai["mcp_global_enabled"]})
+    if path == "/projects/1/ai-settings/test":
+        assert route.request.method == "POST"
+        return route.fulfill(json=dict(ok=True, latency_ms=123, reason=None))
     if route.request.method == "PUT":
         writes.append(path)
         if path == "/projects/1/features":
@@ -26,6 +33,7 @@ def handle(route):
             return route.fulfill(status=204)
         assert path == "/projects/1/ai-settings"
         ai.update(route.request.post_data_json)
+        ai["mcp_enabled"] = ai["document_mcp_enabled"] and ai["mcp_global_enabled"]
     if route.request.method == "PATCH":
         assert path == "/projects/1/wiki/pages/5"
         wiki["draft"].update(body=route.request.post_data_json["body"], edit_version=2)
@@ -80,7 +88,11 @@ with sync_playwright() as playwright:
     button("Project settings").click()
     page.get_by_text("Features", exact=True).click()
     expect(page.get_by_text("AI service status")).to_be_visible()
-    expect(page.get_by_text("Model configured · Document MCP disabled")).to_be_visible()
+    expect(page.get_by_text("Model configured")).to_be_visible()
+    expect(page.get_by_text("Access is off for this project.")).to_be_visible()
+    button("Test model connection").click()
+    expect(page.get_by_text("Connection successful · 123 ms")).to_be_visible()
+    page.locator('input[name="document_mcp_enabled"]').check()
     expect(page.get_by_text("No check-in recorded", exact=False)).to_be_visible()
     expect(page.get_by_text("Ready 2 · Pending 3 · Failed 4 · Storage only 5")).to_be_visible()
     roster = page.locator('input[name="roster"]')
@@ -94,6 +106,7 @@ with sync_playwright() as playwright:
     expect(overview).to_be_checked()
     button("Retry").click()
     expect(page.get_by_text("Feature settings saved.")).to_be_visible()
+    expect(page.get_by_text("Active for authorized tokens and documents.")).to_be_visible()
     assert writes == ["/projects/1/features", "/projects/1/ai-settings"]
 
     page.goto("/projects/1?wiki_page=5")
@@ -121,5 +134,17 @@ with sync_playwright() as playwright:
     expect(button("View mode")).to_be_visible()
     expect(button("Edit mode")).to_have_count(0)
     expect(button("Project settings")).to_have_count(0)
+    user["is_admin"] = True
+    project["role"] = "admin"
+    page.goto("/")
+    button("Global permissions").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    button("Block external MCP").click()
+    expect(button("Allow external MCP")).to_be_visible()
+    assert not ai["mcp_global_enabled"]
+    page.goto("/projects/1")
+    button("Project settings").click()
+    page.get_by_text("Features", exact=True).click()
+    expect(page.get_by_text("Blocked globally.", exact=False)).to_be_visible()
     assert not errors, errors
     browser.close()

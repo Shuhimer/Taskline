@@ -1,6 +1,6 @@
 """Stateless, JSON-response Streamable HTTP tools backed by Taskline REST handlers."""
+import asyncio
 import json
-import os
 import re
 from urllib.request import parse_http_list
 
@@ -55,8 +55,8 @@ def rpc_error(request_id, code, message, status=200):
     return JSONResponse({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}, status_code=status)
 
 
-def external_tools(app, user, catalog):
-    tools = {name: entry for name, entry in catalog(app, user, None, None, document_mode=os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true").items()
+def external_tools(app, user, catalog, *, document_mode=False):
+    tools = {name: entry for name, entry in catalog(app, user, None, None, document_mode=document_mode).items()
              if name not in EXCLUDED_TOOLS and (not entry[2].startswith("/api/auth/") or entry[2] == "/api/auth/me")
              and "/attachments" not in entry[2]}
     if "update_project_fields" in tools:
@@ -107,7 +107,7 @@ async def call_tool(request, user, entry, name, arguments):
     return {"content": [{"type": "text", "text": json.dumps(output, ensure_ascii=False)}], "isError": response.is_error}
 
 
-async def handle(request: Request, user, catalog):
+async def handle(request: Request, user, available_tools):
     lang = language(request.headers.get("accept-language"))
 
     def error(request_id, code, message, status=200):
@@ -148,7 +148,11 @@ async def handle(request: Request, user, catalog):
         return reply(rid, {})
     if method not in ("tools/list", "tools/call"):
         return error(rid, -32601, "Method not found.")
-    tools = external_tools(request.app, user, catalog)
+    # Discovery is global. Rebuild the authorized catalog for the exact project on every call.
+    arguments = params.get("arguments", {})
+    project_id = arguments.get("project_id", 0) if isinstance(arguments, dict) else 0
+    tools = await asyncio.to_thread(available_tools, request.app, user,
+                                    None if method == "tools/list" else project_id or 0)
     if method == "tools/list":
         return reply(rid, {"tools": [
             {"name": name, "description": translate(entry[0]["function"]["description"], lang),
@@ -157,7 +161,6 @@ async def handle(request: Request, user, catalog):
     name = params.get("name")
     if not isinstance(name, str) or name not in tools:
         return error(rid, -32602, "Unknown tool.")
-    arguments = params.get("arguments", {})
     if isinstance(arguments, dict) and (
         ("confirm" in arguments or requires_confirmation(name, arguments.get("body"))) and arguments.get("confirm") is not True
     ):

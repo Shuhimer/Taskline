@@ -33,6 +33,10 @@ export function aiChanges(settings, draft) {
   if (settings?.can_manage_wiki && draft.wiki_enabled !== undefined && draft.wiki_enabled !== settings.wiki_enabled) {
     changes.wiki_enabled = draft.wiki_enabled
   }
+  if (typeof settings?.document_mcp_enabled === 'boolean' && typeof draft.document_mcp_enabled === 'boolean' &&
+      draft.document_mcp_enabled !== settings.document_mcp_enabled) {
+    changes.document_mcp_enabled = draft.document_mcp_enabled
+  }
   return changes
 }
 

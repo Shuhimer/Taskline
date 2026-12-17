@@ -39,7 +39,7 @@ def router_for(main):
 
     @router.get("/api/auth/token/tools")
     def token_tools(request: Request, user: main.SessionUser):
-        tools = main.mcp_service.external_tools(request.app, user, main.agent.catalog)
+        tools = main.available_tools(request.app, user)
         lang = main.language(request.headers.get("accept-language"))
         return [{"name": name, "method": entry[1],
                  "description": main.translate(entry[0]["function"]["description"], lang)}

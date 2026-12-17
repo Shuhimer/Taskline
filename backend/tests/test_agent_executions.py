@@ -73,7 +73,7 @@ class ExecutionTest(unittest.IsolatedAsyncioTestCase):
             kwargs.setdefault("transport", httpx.MockTransport(model))
             return client(**kwargs)
         with patch.dict(os.environ, TASKLINE_DOCUMENTS_ENABLED="true", TASKLINE_DOCUMENT_MODEL_ENABLED="true",
-                        TASKLINE_DOCUMENT_MCP_ENABLED="false", OPENAI_MODEL="test"), patch.object(httpx, "AsyncClient", side_effect=factory):
+                        OPENAI_MODEL="test"), patch.object(httpx, "AsyncClient", side_effect=factory):
             response = await self.client.post("/api/agent/chat", headers=owner, json={
                 "message": "Draft a report", "request_key": "draft-123456", "project_id": pid, "apply_changes": True})
             self.assertEqual(response.status_code, 200, response.text)
@@ -94,16 +94,70 @@ class ExecutionTest(unittest.IsolatedAsyncioTestCase):
         pid = (await self.call("owner", "create_project", body={"name": "Review"}))["id"]
         with app.connect() as db:
             db.execute("UPDATE projects SET documents_enabled=true WHERE id=%s", (pid,))
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (pid,))
         headers = {"Authorization": "Bearer " + self.tokens["owner"]}
         args = {"project_id": pid, "body": {"title": "Review", "body": "Private notes"}}
         data = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "create_wiki_draft", "arguments": args}}
-        with patch.dict(os.environ, TASKLINE_DOCUMENTS_ENABLED="true", TASKLINE_DOCUMENT_MCP_ENABLED="true",
+        with patch.dict(os.environ, TASKLINE_DOCUMENTS_ENABLED="true",
                         TASKLINE_DOCUMENT_MODEL_ENABLED="false"):
             denied = await self.client.post("/api/mcp", headers=headers, json=data)
             self.assertIn("confirmation", denied.json()["error"]["message"])
             draft = await self.call("owner", "create_wiki_draft", **args, confirm=True)
             self.assertGreater(draft["id"], 0)
-        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED="false"):
-            denied = await self.client.post("/api/mcp", headers=headers, json=data)
-            self.assertEqual(denied.json()["error"]["message"], "Unknown tool.")
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=false")
+        denied = await self.client.post("/api/mcp", headers=headers, json=data)
+        self.assertEqual(denied.json()["error"]["message"], "Unknown tool.")
+
+    async def test_mcp_requires_both_switches_and_rechecks_each_project(self):
+        self.enterContext(patch.dict(os.environ, TASKLINE_DOCUMENTS_ENABLED="true",
+                                     TASKLINE_DOCUMENT_MODEL_ENABLED="true"))
+        endpoint = "/api/admin/document-mcp"
+        owner, admin = self.session("owner"), self.session("admin")
+        a, b = [(await self.call("owner", "create_project", body={"name": name}))["id"]
+                for name in ("Alpha", "Beta")]
+        for pid in (a, b):
+            await self.call("owner", "set_project_features", project_id=pid, confirm=True,
+                            body={"documents_enabled": True})
+        path = f"/api/projects/{a}/ai-settings"
+        enable = {"document_mcp_enabled": True}
+        self.assertFalse((await self.client.get(endpoint, headers=admin)).json()["enabled"])
+        self.assertEqual((await self.client.put(endpoint, headers=owner, json={"enabled": True})).status_code, 403)
+        self.assertEqual((await self.client.put(path, headers=owner, json=enable)).status_code, 409)
+        self.assertTrue((await self.client.put(endpoint, headers=admin, json={"enabled": True})).json()["enabled"])
+        self.assertEqual((await self.client.put(path, headers=self.session("outsider"), json=enable)).status_code, 404)
+        self.assertTrue((await self.client.put(path, headers=owner, json=enable)).json()["mcp_enabled"])
+        tools = await self.client.get("/api/auth/token/tools", headers=admin)
+        self.assertFalse({"set_document_mcp", "test_project_model", "update_project_ai_settings"} &
+                         {x["name"] for x in tools.json()})
+        await self.call("owner", "list_project_documents", project_id=a)
+        for pid in (b, None, "1"):
+            result = await self.rpc_packet("owner", "list_project_documents", {"project_id": pid})
+            self.assertIn("error", result)
+        self.assertEqual((await self.client.put(path, headers={"Authorization": "Bearer " + self.tokens["owner"]},
+                                                json=enable)).status_code, 401)
+        await self.client.put(endpoint, headers=admin, json={"enabled": False})
+        state = (await self.client.get(path, headers=owner)).json()
+        self.assertTrue(state["document_mcp_enabled"])
+        self.assertFalse(state["mcp_enabled"])
+        self.assertIn("error", await self.rpc_packet("owner", "list_project_documents", {"project_id": a}))
+        self.assertTrue((await self.call("owner", "project_capabilities", project_id=a))["document_ai_enabled"])
+
+    async def test_model_check_is_manual_and_sends_no_project_data(self):
+        pid = (await self.call("owner", "create_project", body={"name": "Confidential"}))["id"]
+        path = f"/api/projects/{pid}/ai-settings/test"
+        with patch.dict(os.environ, OPENAI_MODEL="test"), patch.object(httpx, "post") as post:
+            self.assertEqual((await self.client.post(path, headers=self.session("dev"))).status_code, 404)
+            post.assert_not_called()
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "OK"}}]}
+            result = await self.client.post(path, headers=self.session("owner"))
+            self.assertTrue(result.json()["ok"])
+            self.assertNotIn("Confidential", str(post.call_args))
+            post.return_value.json.return_value = {}
+            self.assertEqual((await self.client.post(path, headers=self.session("owner"))).json()["reason"], "invalid_response")
+            post.side_effect = httpx.ReadTimeout("sensitive details")
+            response = await self.client.post(path, headers=self.session("owner"))
+            self.assertEqual(response.json()["reason"], "timeout")
+            self.assertNotIn("sensitive details", response.text)

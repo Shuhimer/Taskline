@@ -108,9 +108,14 @@ def exercise(url, backend):
         page.locator(".knowledge-hits a").first.click(timeout=5000)
         reader = page.locator(".document-reader")
         reader.locator("select").select_option("1")
-        expect(reader.locator(".document-text")).to_contain_text("Project overview")
+        expect(reader.locator(".description-markdown h4")).to_have_text("Project overview")
+        expect(page.locator(".load-error")).to_have_count(0)
         reader.locator("select").select_option("2")
         expect(reader.locator(".document-text")).to_contain_text("Updated overview")
+        # The file preview has a revision but no passage. Explicitly open the
+        # indexed text before testing the agent's passage-specific context.
+        reader.get_by_role("button", name="추출된 본문 보기").click()
+        expect(reader.locator(".document-cited-passage")).to_contain_text("Updated overview")
         actions = page.locator(".document-actions")
         actions.get_by_role("button", name="버전 비교").click(timeout=5000)
         expect(actions.locator(".knowledge-before")).to_contain_text("Project overview")
@@ -280,6 +285,13 @@ def exercise(url, backend):
                 WHERE version_id=(SELECT current_version_id FROM project_documents WHERE id=%s)""", (doc["id"],))
         expect(manager.locator(".document-row")).to_have_count(1, timeout=10000)
         manager.close()
+        image = client.post(path + "/documents", multipart={
+            "file": {"name": "preview.png", "mimeType": "image/png",
+                     "buffer": page.screenshot(clip={"x": 0, "y": 0, "width": 24, "height": 24})},
+            "request_key": uuid.uuid4().hex})
+        assert image.ok
+        page.goto(f"/projects/{pid}?document={image.json()['id']}")
+        expect(page.locator(".document-image-preview img")).to_have_js_property("naturalWidth", 24)
         assert not errors, errors
         browser.close()
 

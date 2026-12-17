@@ -292,7 +292,8 @@ def current_user(
     allowed_tools = user.get("token_tools")
     if allowed_tools is not None:
         route = getattr(request.scope.get("route"), "path", None)
-        tools = mcp_service.external_tools(request.app, user, agent.catalog)
+        project_id = request.path_params.get("project_id", "")
+        tools = available_tools(request.app, user, int(project_id) if re.fullmatch(r"[0-9]{1,19}", project_id) else 0)
         if not any(name in allowed_tools and method == request.method and path == route
                    for name, (_, method, path) in tools.items()):
             raise HTTPException(403, "This operation is not allowed by the API token.")
@@ -760,9 +761,17 @@ else:
     import mcp_service
 
 
+def available_tools(application, user, project_id=None):
+    document_mode = False
+    if document_storage.enabled():
+        with connect() as db:
+            document_mode = document_ai.mcp_enabled(db, project_id)
+    return mcp_service.external_tools(application, user, agent.catalog, document_mode=document_mode)
+
+
 @app.post("/api/mcp", tags=["MCP"], summary="Taskline MCP · Streamable HTTP")
 async def external_mcp(request: Request, user: Annotated[dict, Depends(api_token_user)]):
-    return await mcp_service.handle(request, user, agent.catalog)
+    return await mcp_service.handle(request, user, available_tools)
 
 
 @app.get("/api/agent/status")

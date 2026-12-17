@@ -93,3 +93,14 @@ test('storage sizes remain legible for small Markdown and large document librari
   assert.equal(storageSize(2048), '2 KiB')
   assert.equal(storageSize(3145728), '3 MiB')
 })
+
+test('version picker can preview an image without fabricating a passage or switching to a newer revision', () => {
+  const doc = { id: 7, versions: [{ revision: 1, filename: 'old.png' }], current_version: { revision: 2 } }
+  const image = selectedDocumentTarget(7, doc, 1)
+  assert.equal(image.document_revision, 1)
+  assert.equal(image.document_status, 'storage_only')
+  assert.equal(image.passage_ordinal, undefined)
+  const removed = selectedDocumentTarget(7, { ...doc, versions: [] }, 1)
+  assert.equal(removed.document_revision, 1)
+  assert.equal(removed.document_status, 'failed')
+})

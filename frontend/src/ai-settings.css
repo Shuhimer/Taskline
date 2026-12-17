@@ -1,0 +1,17 @@
+.ai-setting-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+}
+.ai-setting-row .button { margin-inline-start: auto; }
+.global-mcp {
+  margin-block: 1rem;
+  padding: .8rem;
+  background: var(--c-b-f5f7fa);
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+}
+.global-mcp small { color: var(--muted); line-height: 1.5; }
+.roster-feature .ai-service small { margin-left: 0; }
+.roster-feature .ai-service small.error { color: var(--c-t-a03224); }

@@ -75,7 +75,9 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
                        (self.docs['developer'][1],))
             db.execute("UPDATE document_jobs SET status='failed',error='invalid_document' WHERE version_id=%s",
                        (self.docs['admin'][1],))
-        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED='true', TASKLINE_DOCUMENT_MODEL_ENABLED='false'), patch.dict(ops._beat_written, clear=True):
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (self.project,))
+        with patch.dict(os.environ, TASKLINE_DOCUMENT_MODEL_ENABLED='false'), patch.dict(ops._beat_written, clear=True):
             document_search.worker(once=True)
             state = self.client.get(settings).json()
             self.assertTrue(state['mcp_enabled'])

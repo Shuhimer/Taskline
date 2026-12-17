@@ -2,6 +2,53 @@ import React, { useEffect, useState } from 'react'
 import { api } from './api'
 import { t as tr } from './i18n'
 
+import './ai-settings.css'
+
+function GlobalDocumentMcp() {
+  const endpoint = '/admin/document-mcp'
+  const [enabled, setEnabled] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setError('')
+    api(endpoint, { signal }).then(result => {
+      if (!signal.aborted) setEnabled(result.enabled)
+    }).catch(failure => {
+      if (!signal.aborted) setError(failure.message)
+    })
+    return () => controller.abort()
+  }, [attempt])
+  async function toggle() {
+    const prompt = enabled
+      ? tr('Block external MCP document access for all projects? Project preferences will be kept.', '모든 프로젝트의 외부 MCP 문서 접근을 차단할까요? 프로젝트별 설정은 유지됩니다.', '全プロジェクトの外部 MCP 文書アクセスを停止しますか？個別の設定は保持されます。')
+      : tr('Allow external MCP document access in projects that have opted in?', '프로젝트에서 허용한 경우 외부 MCP 문서 접근을 허용할까요?', '許可済みのプロジェクトで外部 MCP による文書アクセスを有効にしますか？')
+    if (!window.confirm(prompt)) return
+    setSaving(true)
+    setError('')
+    try {
+      const result = await api(endpoint, { method: 'PUT', body: { enabled: !enabled } })
+      setEnabled(result.enabled)
+    } catch (failure) { setError(failure.message) }
+    finally { setSaving(false) }
+  }
+  return <section className="global-mcp" aria-labelledby="global-mcp-title">
+    <div className="ai-setting-row">
+      <h3 id="global-mcp-title">{tr('External MCP document access', '외부 MCP 문서 접근', '外部 MCP の文書アクセス')}</h3>
+      <span role="status" className="muted">{saving ? tr('Saving…') : enabled == null
+        ? (!error && tr('Loading…', '불러오는 중…', '読み込み中…'))
+        : enabled ? tr('Allowed', '허용됨', '許可') : tr('Blocked', '차단됨', 'ブロック中')}</span>
+      {enabled != null && <button type="button" className="button secondary" disabled={saving} onClick={toggle}>
+        {enabled ? tr('Block external MCP', '외부 MCP 문서 접근 차단', '外部 MCP の文書アクセスを停止') : tr('Allow external MCP', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}
+      </button>}
+    </div>
+    <small>{tr('Each project must also allow access under Project settings → Features. Token and document permissions still apply.', '프로젝트 설정 → 기능관리에서도 접근을 허용해야 합니다. 토큰과 문서별 권한은 그대로 적용됩니다.', 'プロジェクト設定 → 機能管理でも許可が必要です。トークンと文書の権限は引き続き適用されます。')}</small>
+    {error && <p role="alert" className="error">{error} {enabled == null && <button type="button" className="date-link" onClick={() => setAttempt(value => value + 1)}>{tr('Retry', '다시 시도', '再試行')}</button>}</p>}
+  </section>
+}
+
 function AuditLog() {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
@@ -107,6 +154,7 @@ export function CreationSettings({ close, user }) {
         <label>{tr("Permission to grant")}<select value={role} onChange={e => setRole(e.target.value)} disabled={busy}><option value="creator">{tr("Create projects")}</option><option value="admin">{tr("System administrator")}</option><option value="viewer">{tr("Integrated viewer","통합 뷰어","統合ビューア")}</option></select></label>
         <button className="button primary" disabled={busy}>{tr("Grant permission")}</button>
       </form>
+      <GlobalDocumentMcp />
       <PasswordResetIssue />
       <TwoStepReset />
       <AuditLog />

@@ -27,3 +27,12 @@ test('generation waits for settings, project documents, both switches and the mo
   }
   assert.equal(generationHint({ ...enabled, can_manage_document_ai: false }, true), '')
 })
+
+test('project managers can change external MCP permissions separately from internal AI', () => {
+  const settings = { ...enabled, can_manage_document_ai: false, document_mcp_enabled: false }
+  const draft = { document_ai_enabled: false, document_mcp_enabled: true }
+  assert.deepEqual(aiChanges(settings, draft), { document_mcp_enabled: true })
+  assert.deepEqual(aiChanges(settings, { document_mcp_enabled: false }), {})
+  assert.deepEqual(aiChanges(null, draft), {})
+  assert.equal(generationHint(settings, true), '')
+})

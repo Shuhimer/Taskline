@@ -264,6 +264,12 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_hue smallint NOT NULL DEFAULT f
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS documents_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS document_ai_enabled boolean;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS wiki_enabled boolean;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS document_mcp_enabled boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS service_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    document_mcp_enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO service_settings (singleton) VALUES (true) ON CONFLICT DO NOTHING;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS roster_enabled boolean NOT NULL DEFAULT false;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS roster_managed boolean;

@@ -117,18 +117,17 @@ class DocumentToolGatingTest(unittest.IsolatedAsyncioTestCase):
     def test_mcp_has_separate_opt_in(self):
         with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MODEL_ENABLED': 'true'}, clear=True):
             self.assertNotIn('search_documents', external_tools(self.app, self.user, catalog))
-        with patch.dict(os.environ, {'TASKLINE_DOCUMENT_MCP_ENABLED': 'true'}, clear=True):
-            tools = external_tools(self.app, self.user, catalog)
-            self.assertIn('search_documents', tools)
-            self.assertIn('document_passages', tools)
-            self.assertIn('read_project_wiki', tools)
-            self.assertIn('read_wiki_page', tools)
-            self.assertIn('list_published_wiki_pages', tools)
-            self.assertNotIn('get_wiki_page', tools)
-            self.assertNotIn('get_wiki', tools)
-            self.assertNotIn('publish_wiki', tools)
-            self.assertNotIn('download_document', tools)
-            self.assertNotIn('upload_document', tools)
+        tools = external_tools(self.app, self.user, catalog, document_mode=True)
+        self.assertIn('search_documents', tools)
+        self.assertIn('document_passages', tools)
+        self.assertIn('read_project_wiki', tools)
+        self.assertIn('read_wiki_page', tools)
+        self.assertIn('list_published_wiki_pages', tools)
+        self.assertNotIn('get_wiki_page', tools)
+        self.assertNotIn('get_wiki', tools)
+        self.assertNotIn('publish_wiki', tools)
+        self.assertNotIn('download_document', tools)
+        self.assertNotIn('upload_document', tools)
 
     def test_real_knowledge_tools_require_consent_confirmation_and_editor_permissions(self):
         from backend.app import app
@@ -145,12 +144,11 @@ class DocumentToolGatingTest(unittest.IsolatedAsyncioTestCase):
             limited = catalog(app, self.user, 1, role, document_mode=True)
             self.assertFalse(KNOWLEDGE_WRITES.intersection(limited))
             self.assertNotIn('overview_status', limited)
-        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED='true'):
-            mcp = external_tools(app, self.user, catalog)
-            self.assertTrue(tools.issubset(mcp))
-            for name in KNOWLEDGE_WRITES:
-                self.assertIn('confirm', mcp[name][0]['function']['parameters']['required'])
-            readonly = external_tools(app, dict(self.user, token_scope='read'), catalog)
-            self.assertFalse(KNOWLEDGE_WRITES.intersection(readonly))
-            restricted = external_tools(app, dict(self.user, token_tools=['search_knowledge']), catalog)
-            self.assertEqual(set(restricted), {'search_knowledge'})
+        mcp = external_tools(app, self.user, catalog, document_mode=True)
+        self.assertTrue(tools.issubset(mcp))
+        for name in KNOWLEDGE_WRITES:
+            self.assertIn('confirm', mcp[name][0]['function']['parameters']['required'])
+        readonly = external_tools(app, dict(self.user, token_scope='read'), catalog, document_mode=True)
+        self.assertFalse(KNOWLEDGE_WRITES.intersection(readonly))
+        restricted = external_tools(app, dict(self.user, token_tools=['search_knowledge']), catalog, document_mode=True)
+        self.assertEqual(set(restricted), {'search_knowledge'})

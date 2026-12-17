@@ -266,6 +266,8 @@ The library distinguishes searchable documents, files still processing, storage-
 
 ### Find and use a document
 
+Select a file in **Documents → Library** to preview the selected version automatically. Taskline renders UTF-8 Markdown (`.md` and `.markdown`, up to 256 KiB) without raw HTML or embedded image requests. Select a PNG, JPEG, GIF or WebP file to preview it, then click the image to open it in a new tab. Preview and text indexing are independent.
+
 **Search documents, wiki and overview** finds accessible passages, published wiki pages and the published project overview. Select a passage to open the matching version. If a section is unavailable, use **Retry**. Search by title or filename in the library. Use the status cards or the **Document status** menu to narrow the results.
 
 - **Version** switches between indexed versions. Select a passage to focus on it. **Compare versions** shows changes in extracted text when at least two indexed versions are available.
@@ -284,7 +286,14 @@ To configure AI for this project, open **Project settings → Features**, change
 - In **Documents → Wiki**, administrators can always open **Project overview** at the top of the page list to create a draft or review an AI suggestion. Members see the entry only when a publication is available to them. Guests cannot access it.
 - Administrators can confirm **Reset overview** to remove the publication, draft, unsaved edits and AI suggestion and discard pending generation results. The entry stays available to administrators. Publication history, source documents and other pages are preserved.
 
-Saved changes override the server defaults for this project. The server controls embeddings, document access recommendations and external MCP tools separately. See [installation](install.md#optional-project-documents). The assistant can also use the **Work schedule** when enabled, independently of the document settings.
+Saved changes override the server defaults for this project. The server controls embeddings and document access recommendations separately. See [installation](install.md#optional-project-documents). The assistant can also use the **Work schedule** when enabled, independently of the document settings.
+
+### External MCP document access
+
+1. As a system administrator, open **Home → Global permissions** and confirm **Allow external MCP**.
+2. In each project with documents enabled, a project administrator opens **Project settings → Features**, selects **Allow external MCP document access** and saves.
+
+Both switches default to off. Taskline saves them in PostgreSQL and applies changes on the next call without an API restart. This is independent of the built-in assistant. External tools use the token owner’s permissions and token scope.
 
 ## Wiki pages
 
@@ -318,7 +327,7 @@ With local sign-in, a system administrator can create a password reset link unde
 
 ## AI agent
 
-After uploading a readable document, check its name, version and indexing status in the assistant header. Wait for **Searchable** before asking for a summary. **Project settings → Features** shows the configured model status, the document MCP setting, the last worker check-in and indexing counts. A configured model does not guarantee the provider is reachable.
+After uploading a readable document, check its name, version and indexing status in the assistant header. Wait for **Searchable** before asking for a summary. **Project settings → Features** shows the configured model status, the document MCP setting, the last worker check-in and indexing counts. **Model configured** means a model name is set. Under **AI service status**, select **Test model connection** to send a short prompt without project data. Check the response time or the failure message.
 
 If the assistant asks a follow-up question and you change screens, it keeps the original target and turns off automatic changes for that reply. Review the proposal before applying it. If delivery is uncertain, **Retry original request** resends the same request with its original target and automatic-apply setting. Check those details before retrying.
 

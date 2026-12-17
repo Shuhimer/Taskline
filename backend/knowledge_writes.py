@@ -1,5 +1,4 @@
 """Bounded JSON entry points for assistant-authored Markdown and linked work."""
-import os
 from io import BytesIO
 from typing import Annotated
 from uuid import uuid4
@@ -65,7 +64,7 @@ class MarkdownVersion(BaseModel):
 
 
 def require_knowledge_writes(main, db, project_id):
-    enabled = (os.getenv("TASKLINE_DOCUMENT_MCP_ENABLED", "").lower() == "true"
+    enabled = (main.document_ai.mcp_enabled(db, project_id)
                or main.document_ai.document_ai_enabled(db, project_id))
     if not enabled or not document_storage.enabled():
         raise HTTPException(404, "Assistant knowledge creation is unavailable.")

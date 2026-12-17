@@ -19,13 +19,16 @@ class KnowledgeMCPTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, TASKLINE_DOCUMENT_STORAGE="filesystem",
                                     TASKLINE_DOCUMENT_DIR=directory, TASKLINE_DOCUMENTS_ENABLED="true",
                                     TASKLINE_DOCUMENT_MODEL_ENABLED="true", TASKLINE_WIKI_ENABLED="true",
-                                    TASKLINE_DOCUMENT_MCP_ENABLED="true", OPENAI_MODEL="fixture",
+                                    OPENAI_MODEL="fixture",
                                     TASKLINE_DOCUMENT_EMBEDDINGS_MODEL=""))
         await fixtures.MCPPostgresTest.asyncSetUp(self)
         self.addAsyncCleanup(fixtures.MCPPostgresTest.asyncTearDown, self)
         self.client.headers["Accept-Language"] = "ko-KR"
         project = await self.call("owner", "create_project", body={"name": "Knowledge", "public_intake": True})
         self.pid = project["id"]
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=true")
+            db.execute("UPDATE projects SET document_mcp_enabled=true WHERE id=%s", (self.pid,))
         self.base = f"/api/projects/{self.pid}"
         await self.call("owner", "assign_member", project_id=self.pid, confirm=True,
                         body={"email": "dev@example.test", "role": "developer"})
@@ -131,6 +134,7 @@ class KnowledgeMCPTest(unittest.IsolatedAsyncioTestCase):
                                 ("link_document_task", dict(target, task_id=task["id"], confirm=True))):
             packet = await self.rpc_packet("dev", name, arguments)
             self.assertEqual(packet["error"]["code"], -32602)
-        with patch.dict(os.environ, TASKLINE_DOCUMENT_MCP_ENABLED="false"):
-            packet = await self.rpc_packet("owner", "document_metadata", target)
-            self.assertEqual(packet["error"]["code"], -32602)
+        with app.connect() as db:
+            db.execute("UPDATE service_settings SET document_mcp_enabled=false")
+        packet = await self.rpc_packet("owner", "document_metadata", target)
+        self.assertEqual(packet["error"]["code"], -32602)

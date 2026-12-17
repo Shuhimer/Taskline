@@ -158,7 +158,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
       await refresh()
     } catch(e) {setNotice({message:e.message,error:true})}
   }
-  useEffect(() => { api(path+'/visit',{method:'POST'}).then(reloadProjects).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
+  useEffect(() => { api(path+'/visit',{method:'POST'}).then(() => reloadProjects()).catch(e=>setLoadError(e.message)) },[path,reloadProjects])
   const requesterRole = data?.project.role === 'requester'
   const guest = requesterRole || data?.project.role === 'viewer'
   const canEditTasks = ['admin', 'developer'].includes(data?.project.role) && !data?.project.archived

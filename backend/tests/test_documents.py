@@ -1,4 +1,5 @@
 """PostgreSQL integration for versioned, project-scoped document storage."""
+import io
 import os
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psycopg
+from PIL import Image
 from fastapi.testclient import TestClient
 
 from backend import app, documents
@@ -197,6 +199,27 @@ class DocumentTest(unittest.TestCase):
         app.transfer_tasks(self.project,app.TaskTransfer(destination_project_id=self.other,task_ids=[self.task]),self.actor)
         with app.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) AS n FROM document_task_links WHERE document_id=%s',(doc['id'],)).fetchone()['n'],0)
+
+    def test_image_preview_validates_bytes_and_respects_version_permissions(self):
+        data = io.BytesIO()
+        Image.new('RGB', (3, 3), 'blue').save(data, format='PNG')
+        raw = data.getvalue()
+        created = self.client.post(self.base, data={'request_key': 'png'},
+                                   files={'file': ('blue.png', raw, 'image/png')}).json()
+        versions = f"{self.base}/{created['id']}/versions"
+        url = f"{versions}/{created['current_version_id']}/download"
+        self.assertIn('attachment', self.client.get(url).headers['content-disposition'])
+        image = self.client.get(url + '?preview=true')
+        self.assertEqual(image.headers['content-type'], 'image/png')
+        self.assertIn('no-store', image.headers['cache-control'])
+        self.assertEqual(image.content, raw)
+        self.actor = {'id': self.guest, 'is_admin': False}
+        self.assertEqual(self.client.get(url + '?preview=true').status_code, 404)
+        self.actor = {'id': self.uid, 'is_admin': False}
+        updated = self.client.post(versions, data={'request_key': 'bad', 'expected_current_version': created['current_version_id']},
+                                   files={'file': ('blue.png', b'<svg onload="alert(1)"/>', 'image/png')}).json()
+        self.assertEqual(self.client.get(f"{versions}/{updated['current_version_id']}/download?preview=true").status_code, 422)
+        self.assertEqual(self.client.get(url + '?preview=true').content, raw)
 
     def test_download_rechecks_permission_after_storage_read(self):
         doc=self.upload().json()

@@ -5,6 +5,7 @@ import { locale, t as tr } from './i18n'
 import { AccessSelect } from './access-select'
 import { ProjectLifecycle } from './project-lifecycle'
 import { SaveForm, roleLabel } from './settings-form'
+import './ai-settings.css'
 
 function DirectoryPicker({ path, refresh }) {
   const [query, setQuery] = useState('')
@@ -101,20 +102,47 @@ function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
   </dialog>
 }
 
-function AIStatus({ settings }) {
-  const { model_configured, worker_last_seen, mcp_enabled, index_counts: counts } = settings
-  if (!counts) return null
-  return <div className="feature-setting">
-    <strong>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</strong>
-    <small>{model_configured ? tr('Model configured', '모델 설정됨', 'モデル設定済み') : tr('Model not configured', '모델 미설정', 'モデル未設定')}
-      {' · '}{mcp_enabled ? tr('Document MCP enabled', '문서 MCP 사용', '文書 MCP 有効') : tr('Document MCP disabled', '문서 MCP 사용 안 함', '文書 MCP 無効')}</small>
+function modelResult(result) {
+  if (result.ok) return tr('Connection successful', '연결 성공', '接続成功') + ' · ' + result.latency_ms + ' ms'
+  switch (result.reason) {
+    case 'unconfigured': return tr('Ask a server administrator to configure the model.', '서버 관리자에게 모델 설정을 요청하세요.', 'サーバー管理者にモデルの設定を依頼してください。')
+    case 'timeout': return tr('The model timed out. Try again.', '모델 응답 시간이 초과되었습니다. 다시 시도하세요.', '応答がタイムアウトしました。もう一度お試しください。')
+    case 'invalid_response': return tr('Unexpected response. Check model compatibility.', '응답 형식이 올바르지 않습니다. 모델 호환성을 확인하세요.', '応答形式が正しくありません。モデルの互換性を確認してください。')
+    default: return tr('Connection failed. Check the service URL and credentials.', '연결 실패. 서비스 주소와 인증 정보를 확인하세요.', '接続に失敗しました。サービス URL と認証情報を確認してください。')
+  }
+}
+
+function AIStatus({ settings, path }) {
+  const { model_configured, worker_last_seen, index_counts: counts } = settings
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState(null)
+  async function testModel() {
+    setTesting(true)
+    setResult(null)
+    try {
+      setResult(await api(path + '/ai-settings/test', { method: 'POST' }))
+    } catch (failure) { setResult({ error: failure.message }) }
+    finally { setTesting(false) }
+  }
+  return <div className="feature-setting ai-service">
+    <div className="ai-setting-row">
+      <strong>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</strong>
+      <small>{model_configured ? tr('Model configured', '모델 설정됨', 'モデル設定済み') : tr('Model not configured', '모델 미설정', 'モデル未設定')}</small>
+      <button type="button" className="button secondary" onClick={testModel} disabled={testing || !model_configured}>
+        {testing ? tr('Testing…', '확인 중…', '確認中…') : tr('Test model connection', '모델 연결 테스트', 'モデル接続テスト')}
+      </button>
+    </div>
+    <small role="status" className={result && !result.ok ? 'error' : undefined}>
+      {result ? result.error || modelResult(result) : !model_configured ? modelResult({ reason: 'unconfigured' })
+        : tr('The test sends a short prompt without project data.', '프로젝트 데이터 없이 짧은 테스트 요청을 보냅니다.', 'プロジェクトデータを含まない短いテスト要求を送信します。')}
+    </small>
     <small>{tr('Last worker check-in', '워커 마지막 연결', 'ワーカーの最終接続')} · {worker_last_seen
       ? <time dateTime={worker_last_seen}>{new Date(worker_last_seen).toLocaleString(locale)}</time>
       : tr('No check-in recorded', '연결 기록 없음', '接続記録なし')}</small>
-    <small>{tr('Document indexing', '문서 색인', '文書のインデックス作成')} · {tr('Ready', '완료', '完了')} {counts.ready}
+    {counts && <small>{tr('Document indexing', '문서 색인', '文書のインデックス作成')} · {tr('Ready', '완료', '完了')} {counts.ready}
       {' · '}{tr('Pending', '대기 중', '待機中')} {counts.pending}
       {' · '}{tr('Failed', '실패', '失敗')} {counts.failed}
-      {' · '}{tr('Storage only', '저장 전용', '保存のみ')} {counts.storage_only}</small>
+      {' · '}{tr('Storage only', '저장 전용', '保存のみ')} {counts.storage_only}</small>}
   </div>
 }
 
@@ -138,6 +166,15 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
   const aiDirty = Object.keys(aiUpdates).length > 0
   const aiValues = { ...ai.settings, ...aiDraft }
   const overviewHint = ai.settings && aiValues.wiki_enabled && generationHint(aiValues, documents && project.documents_available)
+  function toggleDocuments(event) {
+    const checked = event.target.checked
+    setDocuments(checked === !!project.documents_enabled ? null : checked)
+    // Never submit a new opt-in if the user subsequently turned documents off.
+    if (!checked && aiUpdates.document_mcp_enabled === true) {
+      setAiDraft({ ...aiDraft, document_mcp_enabled: false })
+    }
+    setNotice(null)
+  }
   function toggleAI(event) {
     setAiDraft({ ...aiDraft, [event.target.name]: event.target.checked })
     setNotice(null)
@@ -234,6 +271,8 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
       if (aiDirty) {
         await ai.save(aiUpdates)
         setAiDraft({})
+      } else if (featuresSaved && documents !== !!project.documents_enabled) {
+        ai.retry()
       }
       setNotice({text:tr('Feature settings saved.', '기능 설정을 저장했습니다.', '機能設定を保存しました。')})
       return true
@@ -300,13 +339,13 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     </section>
     <section hidden={section !== 'features'} className="roster-feature">
       <h3>{tr("Project features")}</h3>
-      <form className="form settings-form" onSubmit={saveFeatures}>
+      <form id="project-feature-settings" className="form settings-form" onSubmit={saveFeatures}>
         <div className="feature-setting">
           <label><input type="checkbox" name="roster" checked={roster} disabled={saving || needsRefresh} onChange={event => { setRoster(event.target.checked === !!project.roster_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable roster")}</label>
           <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
         </div>
         <div className="feature-setting">
-          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={event => { setDocuments(event.target.checked === !!project.documents_enabled ? null : event.target.checked); setNotice(null) }}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
+          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={toggleDocuments}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
           <small id="documents-feature-help">{project.documents_available === false
             ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
             : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
@@ -324,14 +363,26 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
               <small id="overview-ai-help">{tr('Project administrators can generate a suggestion in Documents → Wiki → Project overview and review it before publishing.', '프로젝트 관리자는 문서 → 위키 → 프로젝트 개요에서 제안을 생성하고 게시 전에 검토할 수 있습니다.', 'プロジェクト管理者は文書 → Wiki → プロジェクト概要で提案を生成し、公開前にレビューできます。')}</small>
               {overviewHint && <small role="status">{overviewHint}</small>}
             </div>
-            {project.role === 'admin' && <AIStatus settings={ai.settings} />}
+            {typeof ai.settings.document_mcp_enabled === 'boolean' && <div className="feature-setting">
+              <label><input name="document_mcp_enabled" type="checkbox" checked={aiValues.document_mcp_enabled}
+                aria-describedby="mcp-help" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
+                {tr('Allow external MCP document access', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}</label>
+              <small id="mcp-help">{tr('This controls external clients only. Taskline’s assistant uses the AI access setting above.', '외부 클라이언트에만 적용됩니다. Taskline 내부 에이전트는 위의 AI 문서 접근 설정을 따릅니다.', '外部クライアント専用です。Taskline のアシスタントには上の AI 文書アクセス設定が適用されます。')}</small>
+              <small role="status">{!ai.settings.mcp_global_enabled
+                ? tr('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
+                : !documents || !project.documents_available ? tr('Enable project documents first.', '프로젝트 문서를 먼저 켜세요.', '先にプロジェクト文書を有効にしてください。')
+                : aiUpdates.document_mcp_enabled !== undefined || documents !== !!project.documents_enabled ? tr('Save feature settings to apply.', '기능 설정을 저장하면 적용됩니다.', '機能設定を保存すると反映されます。')
+                : ai.settings.mcp_enabled ? tr('Active for authorized tokens and documents.', '토큰과 문서 권한 범위에서 접근할 수 있습니다.', 'トークンと文書の権限の範囲で利用できます。')
+                : tr('Access is off for this project.', '이 프로젝트에서 접근이 꺼져 있습니다.', 'このプロジェクトでは無効です。')}</small>
+            </div>}
+            {project.role === 'admin' && <AIStatus settings={ai.settings} path={path} />}
           </>}
-        <button className="button secondary" disabled={!featureDirty || saving}>{needsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save feature settings")}</button>
       </form>
       {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}
     </section>
     <footer className="project-settings-footer">
       {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
+      {section === 'features' && <button type="submit" form="project-feature-settings" className="button primary" disabled={!featureDirty || saving}>{needsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save feature settings")}</button>}
       {section === 'general' && <>
         <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? tr("Saving…") : tr("Save")}</button>
       </>}

@@ -111,7 +111,9 @@ When project documents are enabled and the deployment has `TASKLINE_DOCUMENT_MOD
 
 ### Check document tools
 
-To enable external document tools, first enable documents globally, configure shared storage and the worker, and enable documents in the project as described in [installation](install.md#optional-project-documents). Set `TASKLINE_DOCUMENT_MCP_ENABLED=true` in the API environment and restart the API. This flag does not grant access: the token owner still needs access to the project and document.
+To enable external document tools, first enable documents globally, configure shared storage and the worker, and enable documents in the project as described in [installation](install.md#optional-project-documents).
+
+To allow external MCP access to documents, a system administrator enables it in **Home → Global permissions**. A project administrator then enables it in **Project settings → Features** for each participating project. Both switches default to off. Taskline saves them in PostgreSQL and applies changes on the next call without an API restart. Every call checks the target project, token scope and the permissions of the token owner. Seeing a tool in `tools/list` does not guarantee access to any particular document.
 
 Check from the agent host with a personal token (keep it secret):
 
@@ -124,7 +126,7 @@ curl -sS https://taskline.example.com/api/mcp \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
-Inspect the JSON-RPC result for document tools, then call an appropriate read tool against an accessible project. If tools are absent, check the MCP flag and token restrictions; if a call is denied or returns no document, check project membership, document audience, and project document settings. Browser Origin headers are rejected; use a server-side client.
+Inspect the JSON-RPC result for document tools, then call an appropriate read tool against an accessible project. If tools are absent, check global MCP access and token restrictions. If a call is denied or returns no document, check the project’s external MCP and document settings, membership and document audience. Browser Origin headers are rejected; use a server-side client.
 
 ### Test read access
 
@@ -155,7 +157,7 @@ Use a read token and check `tools/list` against its `allowed_tools`. Send this r
 
 Check `project.view_roster` before requesting a month. MCP and the assistant default to `effective=true`. Each managed member’s `working_days` contains day numbers after applying overrides to the Monday–Friday schedule. Pass `"effective":false` for overrides alone. REST `GET /api/projects/{project_id}/roster` still defaults to overrides alone.
 
-Check `project.view_documents` and the audience of each document or publication. MCP exposes document and wiki tools through `TASKLINE_DOCUMENT_MCP_ENABLED`. The built-in assistant instead checks the project's `document_ai_enabled`, which defaults to `TASKLINE_DOCUMENT_MODEL_ENABLED` until an administrator changes it. Neither setting grants access. Check both JSON-RPC `error` and `result.isError` before using a response.
+Check `project.view_documents` and the audience of each document or publication. External MCP document and wiki calls require both global and project approval. The built-in assistant checks the project's `document_ai_enabled`, which defaults to `TASKLINE_DOCUMENT_MODEL_ENABLED` until an administrator changes it. Neither setting grants access. Check both JSON-RPC `error` and `result.isError` before using a response.
 
 ### Knowledge workflows
 

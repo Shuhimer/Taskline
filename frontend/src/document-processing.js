@@ -54,6 +54,12 @@ export function selectedDocumentTarget(id, doc, revision, passage) {
   const target = documentTarget(doc)
   target.document_id = id
   if (revision == null && passage == null) return target
+  // The version picker selects a retained file without claiming a passage citation.
+  if (passage === undefined && Number.isInteger(revision) && revision > 0) {
+    const file = documentTarget(doc, revision)
+    return { ...file, document_id: id, document_revision: revision,
+      document_status: file.document_revision == null ? 'failed' : file.document_status }
+  }
   const valid = /^\d+$/.test(String(revision)) && Number.isSafeInteger(Number(revision)) && Number(revision) > 0 && Number(revision) <= 2147483647
     && /^\d+$/.test(String(passage)) && Number.isSafeInteger(Number(passage)) && Number(passage) >= 0 && Number(passage) <= 2147483647
   if (!valid) return { ...target, document_revision: null, document_status: 'failed' }

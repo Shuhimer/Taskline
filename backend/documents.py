@@ -480,7 +480,7 @@ def install_documents(app, connect, User):
             db.execute('UPDATE project_documents SET archived_at=now(),updated_at=now() WHERE id=%s', (document_id,))
 
     @app.get('/api/projects/{project_id}/documents/{document_id}/versions/{version_id}/download')
-    def download_document(project_id: int, document_id: int, version_id: int, user: User):
+    def download_document(project_id: int, document_id: int, version_id: int, user: User, preview: bool = False):
         with connect() as db:
             project = document_access_module().read_project(db,project_id,user)
             doc = document_row(db,project_id,document_id,role=project['role'])
@@ -498,6 +498,15 @@ def install_documents(app, connect, User):
                 raise HTTPException(404, 'Document version not found.')
             if not db.execute('SELECT 1 FROM document_versions WHERE document_id=%s AND id=%s', (document_id,version_id)).fetchone():
                 raise HTTPException(404, 'Document version not found.')
+        if preview:
+            if __package__:
+                from .wiki_images import validate_image
+            else:
+                from wiki_images import validate_image
+            return Response(data, media_type=validate_image(data), headers={
+                'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': "default-src 'none'; sandbox",
+            })
         return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(version['filename'],safe=''), 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff'})
 
     @app.put('/api/projects/{project_id}/documents/{document_id}/tasks/{task_id}', status_code=204)
