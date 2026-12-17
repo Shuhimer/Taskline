@@ -48,6 +48,7 @@ export function Dialog({ title, children, close, headerAction, agentAccessible =
     if (dialog.open) dialog.close()
     if (agentAccessible) dialog.show()
     else dialog.showModal()
+    dialog.querySelector('[data-initial-focus]')?.focus({ preventScroll: true })
   }, [agentAccessible])
   return (
     <dialog ref={ref} aria-labelledby={titleId} className={agentAccessible ? 'task-dialog-with-agent' : undefined}

@@ -144,6 +144,34 @@ def audit(page):
             for v in result["violations"]]
 
 
+def check_workspace_layout(page, project):
+    page.goto(f"/projects/{project}")
+    page.wait_for_selector(".doing .task-card")
+    for width, columns in ((1920, 4), (1180, 2)):
+        page.set_viewport_size({"width": width, "height": 757})
+        assert page.locator(".doing .column-items").evaluate(
+            "e => getComputedStyle(e).gridTemplateColumns.split(' ').length") == columns
+        todo = page.locator(".todo .task-card").first.bounding_box()
+        doing = page.locator(".doing .task-card").first.bounding_box()
+        assert abs(todo["width"] - doing["width"]) < 2
+    page.get_by_role("button", name="New task", exact=True).click()
+    page.wait_for_selector('.task-entry-form input[name=title]:focus')
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="All tasks", exact=True).click()
+    for status in ("Done", "Rejected"):
+        page.locator(".task-filters").get_by_role("button", name=status, exact=True).click()
+        action = page.locator(".task-list-table button.date-link")
+        assert action.evaluate("""button => {
+            const cell = button.closest('td')
+            const box = button.getBoundingClientRect()
+            const bounds = cell.getBoundingClientRect()
+            return cell.cellIndex === 5 && box.left >= bounds.left && box.right <= bounds.right
+        }""")
+    page.get_by_role("button", name="Overview", exact=True).click()
+    page.wait_for_selector(".trend > div:nth-child(13)")
+    assert page.locator(".trend").evaluate("e => e.scrollWidth <= e.clientWidth")
+
+
 def exercise(url, backend):
     failures = []
     with sync_playwright() as pw:
@@ -151,6 +179,7 @@ def exercise(url, backend):
         setup = browser.new_context(base_url=url)
         project, task, archived, document = seed(setup.request, backend)
         state = setup.storage_state()
+        check_workspace_layout(setup.new_page(), project)
         setup.close()
         for theme in ("light", "dark"):
             for viewport_name, viewport in VIEWPORTS.items():

@@ -18,7 +18,8 @@ export function DocumentReader({ path, doc, revision, passage, setCitation }) {
   const version = versions.find(v => v?.revision === selected)
   const readable = version?.processing_status === 'ready'
   const offset = Math.floor((ordinal ?? 0) / limit) * limit
-  const active = ordinal != null
+  const [preview, setPreview] = useState(true)
+  const active = ordinal != null || (preview && selected != null && readable)
   const visible = active && readable && content?.revision === selected && content.offset === offset ? content : null
   useEffect(() => {
     setContent(null); setError('')
@@ -31,7 +32,7 @@ export function DocumentReader({ path, doc, revision, passage, setCitation }) {
     return () => controller.abort()
   }, [path, doc.id, selected, offset, active, readable, attempt])
   useEffect(() => {
-    if (visible) document.getElementById('document-passage-' + ordinal)?.scrollIntoView({ block: 'center' })
+    if (visible && ordinal != null) document.getElementById('document-passage-' + ordinal)?.scrollIntoView({ block: 'center' })
   }, [visible, ordinal])
 
   function read(revision, passage = 0) { setCitation({ revision, passage }) }
@@ -44,16 +45,16 @@ export function DocumentReader({ path, doc, revision, passage, setCitation }) {
         </option>)}
       </select></label>}
       {active && selected !== current && <strong className="document-audience-badge">{t('Previous version', '이전 버전', '過去の版')} · v{selected}</strong>}
-      <button type="button" className="button secondary" disabled={doc.current_version?.processing_status !== 'ready'} onClick={() => read(current)}>
+      {(!active || selected !== current) && <button type="button" className="button secondary" disabled={doc.current_version?.processing_status !== 'ready'} onClick={() => read(current)}>
         {active && selected !== current ? t('Read current version', '현재 버전 보기', '現在の版を表示') : t('Read extracted text', '추출된 본문 보기', '抽出された本文を表示')}
-      </button>
-      {active && <button type="button" className="date-link" onClick={() => setCitation({})}>{t('Close text', '본문 닫기', '本文を閉じる')}</button>}
+      </button>}
+      {active && <button type="button" className="date-link" onClick={() => { setPreview(false); setCitation({}) }}>{t('Close text', '본문 닫기', '本文を閉じる')}</button>}
     </div>
     {selected == null && <p role="alert" className="error">{t('Invalid citation.', '올바르지 않은 인용입니다.', '無効な引用です。')}</p>}
     {active && !readable && <p role="alert" className="error">{t('This version is unavailable or not indexed.', '해당 버전을 사용할 수 없거나 색인이 완료되지 않았습니다.', 'この版は利用できないか、索引が作成されていません。')}</p>}
     {active && readable && error && <p role="alert" className="error">{error} <button type="button" className="date-link" onClick={() => setAttempt(a => a + 1)}>{t('Retry', '다시 시도', '再試行')}</button></p>}
     {active && readable && !error && !visible && <p role="status">{t('Loading text…', '본문을 불러오는 중입니다…', '本文を読み込み中…')}</p>}
-    {visible && !visible.passages.some(p => p.ordinal === ordinal) && <p role="alert" className="error">{t('Passage unavailable.', '본문 구간을 사용할 수 없습니다.', '該当箇所は利用できません。')}</p>}
+    {visible && ordinal != null && !visible.passages.some(p => p.ordinal === ordinal) && <p role="alert" className="error">{t('Passage unavailable.', '본문 구간을 사용할 수 없습니다.', '該当箇所は利用できません。')}</p>}
     {visible && <div className="document-text">
       <p>{t('Version', '버전', 'バージョン')} {selected}</p>
       <ul>{visible.passages.map(p => <li key={p.ordinal} id={'document-passage-' + p.ordinal} className={ordinal === p.ordinal ? 'document-cited-passage' : undefined}>

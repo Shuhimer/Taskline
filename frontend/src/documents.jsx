@@ -203,13 +203,15 @@ export function Documents({ path, documentsEnabled, settingsOpen, tasks, initial
     finally { setBusy(false) }
   }
   return <section className="documents-view">
-    <div className="view-heading"><h2>{msg('Documents', '문서', '文書')}</h2></div>
-    <KnowledgeSearch key={searchKey} path={path} isGuest={isGuest}
-      onPassage={(hit, clear) => openHit('library', hit, clear)}
-      onWiki={(hit, clear) => openHit('wiki', hit, clear)}
-      onOverview={(hit, clear) => openHit('overview', hit, clear)} />
-    <nav className="view-tabs" aria-label={msg('Documents views', '문서 보기', '文書の表示')}><button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => changeView('library')}>{msg('Library', '문서함', '文書ライブラリ')}</button><button type="button" aria-current={view === 'wiki' ? 'page' : undefined} onClick={() => changeView('wiki')}>{msg('Wiki', '위키', 'Wiki')}</button>
-    </nav>
+    <header className="document-header">
+      <div className="view-heading"><h2>{msg('Documents', '문서', '文書')}</h2></div>
+      <nav className="view-tabs" aria-label={msg('Documents views', '문서 보기', '文書の表示')}><button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => changeView('library')}>{msg('Library', '문서함', '文書ライブラリ')}</button><button type="button" aria-current={view === 'wiki' ? 'page' : undefined} onClick={() => changeView('wiki')}>{msg('Wiki', '위키', 'Wiki')}</button>
+      </nav>
+      <KnowledgeSearch key={searchKey} path={path} isGuest={isGuest}
+        onPassage={(hit, clear) => openHit('library', hit, clear)}
+        onWiki={(hit, clear) => openHit('wiki', hit, clear)}
+        onOverview={(hit, clear) => openHit('overview', hit, clear)} />
+    </header>
     {view === 'library' && error && <p className="error" role="alert">{error}</p>}{view === 'library' && notice && <p role="status">{notice}</p>}
     {view === 'wiki' && <WikiPages path={path} hasOverviewCitation={citedWikiRevision != null}
       clearOverviewCitation={() => setCitedWikiRevision(null)}

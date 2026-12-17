@@ -201,7 +201,19 @@ export function ProjectInsight({path,data,openTask}) {
       </section>
       <section><h3>{tr("Completions over the past 13 months")}</h3>{error && <LoadError error={error} retry={retry} />}{loading && <p role="status">{tr("Loading completion trend.")}</p>}
         {rows.length>1 && <div className="trend-summary"><strong>{tr("This month")} {rows.at(-1).completed}{tr("","건","件")}</strong><span>{tr("Last month")} {rows.at(-2).completed}{tr("","건","件")}</span></div>}
-        <div className="trend" role="group" tabIndex={0} aria-label={tr("Tasks completed per month")}>{rows.map(r=><div key={r.month} title={r.month+tr(" · completed ")+r.completed+tr("","건","件")}><span>{r.completed}</span><i style={{height:(r.completed/max*58)+'px'}}/><small>{r.month.slice(2)}</small></div>)}</div>
+        {rows.length > 0 && <div className="completion-chart">
+          <div className="trend" role="group" aria-label={tr("Tasks completed per month")}>
+            {rows.map(({month, completed}) => {
+              const label = month + tr(" · completed ") + completed + tr("", "건", "件")
+              return <div key={month} role="img" aria-label={label} title={label}>
+                <span data-long={completed >= 100}>{completed}</span>
+                <i style={{height: (completed / max * 58) + 'px'}}/>
+                <small>{month.slice(5)}</small>
+              </div>
+            })}
+          </div>
+          <div className="trend-range" aria-hidden="true"><span>{rows[0].month}</span><span>{rows.at(-1).month}</span></div>
+        </div>}
       </section>
       <DeadlinePanel title={tr("Overdue tasks","마감 지연 작업","期限超過タスク")} tasks={overdue} openTask={openTask} empty={tr("No overdue tasks.")}/>
       <section><h3>{tr("Top-level group progress")}<small>{groups.length}{tr("","개","件")}</small></h3>

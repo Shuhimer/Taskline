@@ -91,7 +91,7 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
           <label>{t("CSV or JSON file")}<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
           {preview && <p role="status" className="import-preview">{t("Importing ")}{preview.tasks.length}{t(" tasks · root tasks in file: ")}{preview.tasks.filter(t => !t.parent_key && !t.depth).length}{t(" · subtasks: ")}{preview.tasks.filter(t => t.parent_key || t.depth).length}{t(" tasks", "건", "件")}</p>}
         </> : <>
-          <label>{t("Task title", "태스크 제목", "タスクのタイトル")}<input name="title" required maxLength="120" placeholder={t("e.g. Implement sign-in screen")} autoFocus /></label>
+          <label>{t("Task title", "태스크 제목", "タスクのタイトル")}<input name="title" required maxLength="120" placeholder={t("e.g. Implement sign-in screen")} data-initial-focus /></label>
           <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" rows="3" maxLength="2000" /></label>
           <ScheduleFields />
           <label>{t("Priority")}<span className="select-wrap"><select name="priority" defaultValue="normal">
@@ -241,7 +241,7 @@ export function Comments({ user, thread }) {
     </section>
 }
 
-export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionError, agentOpen, openAgent }) {
+export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, close, newTask, onAction, onTransfer, busy, path, actionNotice, agentOpen, openAgent }) {
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const saveRegistry = useRef(new Set())
   const closing = useRef(false)
@@ -289,6 +289,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         {copyStatus === 'copied' && <small role="status">{t("Copied.")}</small>}
         {copyStatus === 'manual' && <input aria-label={t("Task sharing link")} readOnly value={shareUrl} autoFocus onFocus={e => e.target.select()} />}
         <span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
+        {actionNotice && !actionNotice.error && <small role="status">{actionNotice.message}</small>}
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
       </div>
       <div className="task-overview">
@@ -340,7 +341,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
           {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => { void afterSaves(() => newTask(task.id)) }}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />
         </div>
-        {actionError && <p className="error" role="alert">{actionError}</p>}
+        {actionNotice?.error && <p className="error" role="alert">{actionNotice.message}</p>}
     </Dialog></TaskSaveProvider>
   )
 }

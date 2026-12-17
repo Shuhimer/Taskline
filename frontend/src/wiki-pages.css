@@ -1,8 +1,10 @@
-.wiki-pages { display: grid; gap: 1rem; }
+.wiki-pages { display: grid; gap: .7rem; min-width: 0; }
 .wiki-pages-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .wiki-pages-publish label, .wiki-pages-editor details label { display: grid; gap: .3rem; }
-.wiki-pages-search { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
-.wiki-pages-search label { display: grid; gap: .3rem; flex: 0 1 32rem; }
+.wiki-filter-bar, .wiki-pages-search, .wiki-pages-search label { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; min-width: 0; }
+.wiki-pages-search { flex: 1 1 24rem; }
+.wiki-pages-search label { flex: 1 1 16rem; }
+.wiki-pages-search label input { flex: 1 1 9rem; min-width: 0; }
 .wiki-pages-search button { width: auto; flex: 0 0 auto; }
 .wiki-pages-search input, .wiki-pages-publish select, .wiki-pages-editor details select { width: 100%; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--c-b-ffffff); color: inherit; font: inherit; }
 .wiki-pages-archived { display: flex; align-items: center; gap: .4rem; }
@@ -13,7 +15,7 @@
 .wiki-pages-layout > nav li { margin: .15rem 0; }
 .wiki-pages-layout > nav li button { display: block; width: 100%; padding: .5rem .6rem; border-radius: .4rem; text-align: left; overflow-wrap: anywhere; }
 .wiki-pages-layout > nav .wiki-pages-overview { position: sticky; top: 0; background: var(--c-b-ffffff); }
-.wiki-pages-layout > nav .wiki-pages-overview button { display: grid; gap: .25rem; background: var(--c-b-fff8e8); text-decoration: none; }
+.wiki-pages-layout > nav .wiki-pages-overview button { display: grid; gap: .25rem; background: var(--c-b-edf2f8); text-decoration: none; }
 .wiki-pages-overview button:hover strong { text-decoration: underline; }
 .wiki-pages-content:empty { display: none; }
 .wiki-pages-layout > nav:has(.wiki-pages-overview:only-child):has(+ .wiki-pages-content:empty) { grid-column: 1 / -1; }

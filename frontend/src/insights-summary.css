@@ -11,3 +11,74 @@
 .summary-expand {
   margin-top: .5rem;
 }
+
+/* Let the final row share the available space when the agent pane is open. */
+.dashboard-overview .dashboard-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+.dashboard-overview .dashboard-metric {
+  flex: 1 1 9.5rem;
+  min-width: 0;
+  grid-template-rows: 1fr auto 1fr;
+  align-items: center;
+  padding: .8rem;
+  overflow-wrap: anywhere;
+}
+.dashboard-overview .dashboard-metric > div {
+  font-size: .9rem;
+  gap: .35rem;
+}
+.dashboard-overview .dashboard-metric svg {
+  flex-shrink: 0;
+}
+
+/* Keep all thirteen bars visible, including the current month at the right edge. */
+.completion-chart {
+  container-type: inline-size;
+}
+.insight .completion-chart .trend {
+  overflow: visible;
+  gap: 0;
+  padding-bottom: .25rem;
+}
+.insight .completion-chart .trend > div {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  font-size: .75rem;
+}
+.completion-chart .trend i {
+  width: min(70%, 2rem);
+}
+.completion-chart small {
+  font-size: .7rem;
+  color: var(--muted);
+}
+.completion-chart .trend > div:last-child {
+  font-weight: 700;
+}
+.trend-range {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: .35rem;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.completion-chart [data-long=true] {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+}
+@container (max-width: 14rem) {
+  .completion-chart .trend span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    white-space: nowrap;
+  }
+  .completion-chart .trend > div:nth-child(even) small {
+    visibility: hidden;
+  }
+}

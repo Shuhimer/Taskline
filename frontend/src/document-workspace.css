@@ -79,7 +79,7 @@
 .document-text p { white-space: pre-wrap; }
 .document-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: .6rem;
 }
 .document-stats button {
@@ -87,7 +87,7 @@
   color: inherit;
   border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between; gap: .4rem;
-  padding: .6rem .8rem; font-size: .88rem;
+  padding: .45rem .55rem; font-size: .83rem; overflow-wrap: anywhere;
   border-radius: .7rem;
   text-align: start;
 }
@@ -111,3 +111,41 @@
 .library-search input { min-width: 0; flex: 1; font: inherit; padding: .5rem; border-radius: .45rem; border: 1px solid var(--border); }
 .document-placeholder { display: grid; place-items: center; min-height: 13rem; color: var(--muted); }
 @media (max-width: 700px) { .document-placeholder { display: none; } }
+
+.document-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1.4rem;
+  border-bottom: 1px solid var(--border);
+  padding-block: .35rem;
+}
+.documents-view .document-header .view-heading { margin: 0; }
+.document-header .view-tabs { border: 0; }
+.document-header .knowledge-search { flex: 1 1 26rem; min-width: 0; }
+.document-header .knowledge-search:has(.document-search-results) { flex-basis: 100%; }
+.document-header .knowledge-search .document-search {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  gap: .5rem;
+}
+.document-header .document-search label { flex: 1 1 18rem; min-width: 0; }
+.document-header .document-search input { min-width: 0; flex-basis: 10rem; }
+.document-text p { line-height: 1.6; }
+.documents-view .document-text ul { list-style: none; padding: 0; }
+.documents-view .document-detail > .button { justify-self: start; }
+.documents-view .my-document-access:not([open]) { padding: .5rem .75rem; font-size: .9rem; }
+.documents-view .document-wiki > .button { justify-self: start; }
+.documents-view .wiki-pages-publish > .button { justify-self: start; }
+.documents-view { container-type: inline-size; }
+@container (min-width: 49rem) {
+  .document-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container (max-width: 40rem) {
+  .document-layout, .wiki-pages-layout { grid-template-columns: minmax(0, 1fr); }
+  .document-placeholder { display: none; }
+}
+@container (max-width: 28rem) {
+  .document-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

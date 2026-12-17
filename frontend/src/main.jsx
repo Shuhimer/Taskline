@@ -140,6 +140,14 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
     })
   }
   const tab = (selectedTab === 'roster' && !data?.project.roster_enabled) || (selectedTab === 'documents' && data && !data.project.documents_enabled && !data.project.shared_documents_available) ? 'board' : selectedTab
+  useEffect(() => {
+    setNotice(previous => previous?.error ? previous : null)
+  }, [tab])
+  useEffect(() => {
+    if (!notice || notice.error) return
+    const timer = setTimeout(() => setNotice(null), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const byId = new Map(data?.tasks.map((task) => [task.id, task]))
   const selectedTags = tagIds.filter(id => data?.tags.some(tag => tag.id === id))
   const matches = tagMatches(data?.tasks ?? [],selectedTags)
@@ -222,7 +230,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'recurring' && <RecurringDialog path={path} tasks={data.tasks} close={closeDialog} onChanged={refresh} />}
           {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
-          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionError={notice?.error ? notice.message : null} user={actor} onAction={onAction} busy={busyId === current.id}
+          {current && <TaskDetails data={data} key={current.id} tasks={data.tasks} info={info} openTask={openTask} refresh={refresh} task={current} path={path} actionNotice={notice} user={actor} onAction={onAction} busy={busyId === current.id}
             close={closeDialog} newTask={newTask} onTransfer={guest ? null : setTransferIds} agentOpen={agentOpen} openAgent={openAgent} />}
           {helpOpen && <ShortcutHelp close={() => setHelpOpen(false)} />}
           {bulkIds && <BulkDialog path={path} taskIds={bulkIds} tasksById={byId} members={data.members} tags={data.tags} isManager={data.project.role === 'admin'} close={() => setBulkIds(null)}
@@ -301,7 +309,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {taskDialogs}
         </>}
       </div>
-      {notice && <div className={'toast' + (notice.error ? ' toast-error' : '')} role={notice.error ? 'alert' : 'status'}>
+      {notice && !current && <div className={'toast' + (notice.error ? ' toast-error' : '')} role={notice.error ? 'alert' : 'status'}>
         {notice.error ? <CircleHelp size={19} /> : <CheckCircle2 size={19} />}<span>{notice.message}</span>
         <button className="icon-button" onClick={() => setNotice(null)} aria-label={t("Close notification")}><X size={17} /></button>
       </div>}
@@ -378,6 +386,12 @@ function SignedIn({ user, onExpired }) {
   }, [])
   const projectLoad = useRef(0)
   const [transferMessage, setTransferMessage] = useState('')
+
+  useEffect(() => {
+    if (!transferMessage) return
+    const timer = setTimeout(() => setTransferMessage(''), 4000)
+    return () => clearTimeout(timer)
+  }, [transferMessage])
 
   const load = useCallback(async ({ throwOnError } = {}) => {
     const request = ++projectLoad.current

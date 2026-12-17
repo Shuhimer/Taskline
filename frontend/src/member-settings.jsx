@@ -270,16 +270,18 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     </section>
       </div>
     </section>
-    <section hidden={section !== 'members'}>
-    <h3>{tr("Add member")}</h3>
+    <section hidden={section !== 'members'} className="member-settings" aria-label={tr("Project members")} tabIndex={0}>
+    <details>
+    <summary>{tr("Add member")}</summary>
     <button type="button" className="button secondary" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen(value => !value)}>{directoryOpen ? tr('Close directory', '디렉터리 닫기', 'ディレクトリを閉じる') : tr('Choose from directory', '디렉터리에서 선택', 'ディレクトリから選択')}</button>
     {directoryOpen && <DirectoryPicker path={path} refresh={refresh} />}
     <div className="member-invite"><SaveForm button={tr("Add member")} submit={v => request('/members', 'POST', v)}>
       <label>{tr("Registered account email")}<input type="email" name="email" required /></label>
       <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
     </SaveForm></div>
+    </details>
     <h3>{tr("Project members")} <small>{members.length}{tr("","명","人")}</small></h3>
-    <div className="project-members-scroll" role="region" aria-label={tr("Project members")} tabIndex={0}><table className="settings-members project-members-table">
+    <div className="project-members-scroll"><table className="settings-members project-members-table">
       <thead><tr><th scope="col">{tr("Name")}</th><th scope="col">{tr("Current permissions")}</th><th scope="col">{tr("Manage")}</th></tr></thead>
       <tbody>{members.map(m => <tr key={m.id}>
         <th scope="row" title={m.name}>{m.name}{m.id === user.id && <small>{tr(" (me)"," (나)","（自分）")}</small>}</th>

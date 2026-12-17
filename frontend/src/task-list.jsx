@@ -65,6 +65,7 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
   useTaskScreenDetails(onScreenDetails, { view: 'tasks', search: search.slice(0, 500) }, matches,
     { selectedIds: selected.filter(id => byId.has(id)) })
 
+  const showActions = onAction && matches.some(task => task.is_leaf && isClosed(task))
   const visibleIds = new Set(matches.map(task => task.id))
   const hiddenSelection = selected.filter(id => !visibleIds.has(id)).length
 
@@ -91,21 +92,22 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
     </div>
     {matches.length ? <div className="table-card task-list-card" role="region" aria-label={t("All tasks")} tabIndex={0}>
       <table className="task-list-table">
-        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Tags")}</th></tr></thead>
+        <thead><tr><th scope="col">{t("Task")}</th><th scope="col">{t("Status")}</th><th scope="col">{t("Assignee")}</th><th scope="col">{t("Parent task")}</th><th scope="col">{t("Tags")}</th>{showActions && <th scope="col">{t("Manage", "관리", "管理")}</th>}</tr></thead>
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
               <button className="card-title" title={task.title} ref={node => { if (node) taskButtons.current.set(task.id,node); else taskButtons.current.delete(task.id) }} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
-            <td><TaskStatus status={task.status} /> {onAction && task.is_leaf && isClosed(task) && <button className="date-link" ref={node => { if (node) reopenButtons.current.set(task.id,node); else reopenButtons.current.delete(task.id) }} disabled={busyId !== null} onClick={event => {
+            <td><TaskStatus status={task.status} /></td>
+            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
+            <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
+            <td><TaskListTags task={task} tagNames={tagNames} selectedTags={selectedTags} setTagIds={setTagIds} /></td>
+            {showActions && <td>{task.is_leaf && isClosed(task) && <button className="date-link" aria-label={t("Return to queue") + ' · ' + task.title} ref={node => { if (node) reopenButtons.current.set(task.id,node); else reopenButtons.current.delete(task.id) }} disabled={busyId !== null} onClick={event => {
               const candidates = matches.filter(row => row.is_leaf && isClosed(row))
               const index = candidates.findIndex(row => row.id === task.id)
               reopenControl.current = {button:event.currentTarget, hadFocus:document.activeElement === event.currentTarget, taskId:task.id,
                 nextIds:[...candidates.slice(index + 1), ...candidates.slice(0,index).reverse()].map(row => row.id)}
               onAction(task.id, 'reopen')
-            }}>{t("Return to queue")}</button>}</td>
-            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
-            <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
-            <td><TaskListTags task={task} tagNames={tagNames} selectedTags={selectedTags} setTagIds={setTagIds} /></td>
+            }}>{t("Return to queue")}</button>}</td>}
           </tr>
         ))}</tbody>
       </table>

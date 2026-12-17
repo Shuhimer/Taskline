@@ -59,7 +59,8 @@ class CapabilityTests(unittest.TestCase):
         self.assertTrue(result['task']['actions']['reopen'])
         self.assertFalse(result['task']['actions']['complete'])
 
-    def test_roster_requires_enabled_project_member_and_managed_status(self):
+    @patch.object(module.document_ai, "settings", return_value={"documents_enabled": False})
+    def test_roster_requires_enabled_project_member_and_managed_status(self, _document_settings):
         with patch.object(module, 'get_project', return_value=self.project('admin')):
             self.db.execute.return_value.fetchone.return_value = None
             result = self.client.get('/api/projects/1/capabilities?roster_target_id=7').json()
