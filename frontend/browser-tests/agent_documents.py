@@ -46,6 +46,13 @@ def exercise(url, backend):
         assert document_search.process_one()
         assert client.put(base + "/ai-settings", data={"document_ai_enabled": True, "wiki_enabled": True}).ok
         page.goto(f"/projects/{solo}")
+        page.get_by_role("button", name="프로젝트 설정", exact=True).click(timeout=5000)
+        page.get_by_role("button", name="기능관리", exact=True).click(timeout=5000)
+        page.get_by_role("button", name="모델 연결 테스트", exact=True).click(timeout=5000)
+        expect(page.get_by_text(re.compile(r"^연결 성공 · \d+ ms$"))).to_be_visible()
+        page.get_by_role("button", name="도구 호출 테스트", exact=True).click(timeout=5000)
+        expect(page.get_by_text(re.compile(r"^도구 호출 성공 · \d+ ms$"))).to_be_visible()
+        page.get_by_role("dialog", name="프로젝트 설정").press("Escape")
         page.get_by_role("button", name="문서", exact=True).click()
         tabs = page.get_by_role("navigation", name="문서 보기")
         expect(tabs.locator("button")).to_have_text(["문서함", "위키"])
@@ -320,6 +327,18 @@ def run():
     async def model(request: Request):
         data = await request.json()
         messages = data["messages"]
+        if messages == [{"role": "user", "content": "Reply only with OK."}]:
+            assert "tools" not in data
+            return {"choices": [{"message": {"content": "OK"}}]}
+        if messages == [{"role": "user", "content": "Call the taskline_probe function with value ready."}]:
+            tool, = data["tools"]
+            assert tool["function"]["name"] == "taskline_probe"
+            assert "tool_choice" not in data
+            return {"choices": [{"message": {"tool_calls": [{
+                "id": "diagnostic", "type": "function", "function": {
+                    "name": "taskline_probe", "arguments": json.dumps({"value": "ready"}),
+                },
+            }]}}]}
         if "tools" not in data:
             prompt = messages[0]["content"]
             language = next(lang for lang in ("Korean", "English", "Japanese") if f"in {lang}" in prompt)
@@ -382,4 +401,4 @@ if __name__ == "__main__":
             run()
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE")
-    print("PASS unified search, management, revision comparison, task/wiki creation, impact, agent approval and retry, MCP roster")
+    print("PASS unified search, management, revision comparison, task/wiki creation, impact, agent approval and retry, MCP roster, model and tool diagnostics")

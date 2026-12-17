@@ -102,40 +102,58 @@ function UnsavedSettingsDialog({ onSave, onContinue, onDiscard, saving }) {
   </dialog>
 }
 
-function modelResult(result) {
-  if (result.ok) return tr('Connection successful', '연결 성공', '接続成功') + ' · ' + result.latency_ms + ' ms'
+function modelResult(result, mode) {
+  if (result.ok) return (mode === 'tools'
+    ? tr('Tool call succeeded', '도구 호출 성공', 'ツール呼び出し成功')
+    : tr('Connection successful', '연결 성공', '接続成功')) + ' · ' + result.latency_ms + ' ms'
   switch (result.reason) {
     case 'unconfigured': return tr('Ask a server administrator to configure the model.', '서버 관리자에게 모델 설정을 요청하세요.', 'サーバー管理者にモデルの設定を依頼してください。')
     case 'timeout': return tr('The model timed out. Try again.', '모델 응답 시간이 초과되었습니다. 다시 시도하세요.', '応答がタイムアウトしました。もう一度お試しください。')
     case 'invalid_response': return tr('Unexpected response. Check model compatibility.', '응답 형식이 올바르지 않습니다. 모델 호환성을 확인하세요.', '応答形式が正しくありません。モデルの互換性を確認してください。')
-    default: return tr('Connection failed. Check the service URL and credentials.', '연결 실패. 서비스 주소와 인증 정보를 확인하세요.', '接続に失敗しました。サービス URL と認証情報を確認してください。')
+    case 'authentication_failed': return tr('Authentication failed. Check the API key.', '인증에 실패했습니다. API 키를 확인하세요.', '認証に失敗しました。API キーを確認してください。')
+    case 'permission_denied': return tr('Access denied. Check permissions for this model.', '접근이 거부됐습니다. 모델 사용 권한을 확인하세요.', 'アクセスが拒否されました。モデルの使用権限を確認してください。')
+    case 'model_or_endpoint_not_found': return tr('Model or endpoint not found. Check the model name and URL.', '모델 또는 엔드포인트가 없습니다. 모델 이름과 주소를 확인하세요.', 'モデルまたはエンドポイントが見つかりません。名前と URL を確認してください。')
+    case 'rate_limited': return tr('Rate limit reached. Check the quota or try again later.', '요청 한도를 초과했습니다. 사용량 한도를 확인하거나 잠시 후 다시 시도하세요.', 'レート制限に達しました。上限を確認するか、時間をおいて再試行してください。')
+    case 'provider_error': return tr('The model service returned a server error. Try again later.', '모델 서비스에서 서버 오류가 발생했습니다. 잠시 후 다시 시도하세요.', 'モデルサービスでサーバーエラーが発生しました。時間をおいて再試行してください。')
+    case 'request_rejected': return tr('The model service rejected the request. Check model and tool settings.', '모델 서비스가 요청을 거부했습니다. 모델 및 도구 호출 설정을 확인하세요.', 'モデルサービスが要求を拒否しました。モデルとツールの設定を確認してください。')
+    case 'tool_call_missing': return tr('The model replied without calling the test tool. Check automatic tool calling.', '모델이 테스트 도구를 호출하지 않았습니다. 자동 도구 호출 설정을 확인하세요.', 'モデルがテストツールを呼び出しませんでした。自動ツール呼び出しの設定を確認してください。')
+    default: return tr('Connection failed. Check the model service URL and network.', '연결에 실패했습니다. 모델 서비스 주소와 네트워크를 확인하세요.', '接続に失敗しました。モデルサービスの URL とネットワークを確認してください。')
   }
 }
 
 function AIStatus({ settings, path }) {
   const { model_configured, worker_last_seen, index_counts: counts } = settings
-  const [testing, setTesting] = useState(false)
-  const [result, setResult] = useState(null)
-  async function testModel() {
-    setTesting(true)
-    setResult(null)
+  const [testing, setTesting] = useState(null)
+  const [results, setResults] = useState({})
+  const modes = [
+    ['connection', tr('Test model connection', '모델 연결 테스트', 'モデル接続テスト')],
+    ['tools', tr('Test tool calling', '도구 호출 테스트', 'ツール呼び出しテスト')],
+  ]
+  async function testModel(mode) {
+    setTesting(mode)
+    setResults(values => ({ ...values, [mode]: null }))
     try {
-      setResult(await api(path + '/ai-settings/test', { method: 'POST' }))
-    } catch (failure) { setResult({ error: failure.message }) }
-    finally { setTesting(false) }
+      const result = await api(path + '/ai-settings/test?mode=' + mode, { method: 'POST' })
+      setResults(values => ({ ...values, [mode]: result }))
+    } catch (failure) { setResults(values => ({ ...values, [mode]: { error: failure.message } })) }
+    finally { setTesting(null) }
   }
   return <div className="feature-setting ai-service">
     <div className="ai-setting-row">
       <strong>{tr('AI service status', 'AI 서비스 상태', 'AI サービスの状態')}</strong>
       <small>{model_configured ? tr('Model configured', '모델 설정됨', 'モデル設定済み') : tr('Model not configured', '모델 미설정', 'モデル未設定')}</small>
-      <button type="button" className="button secondary" onClick={testModel} disabled={testing || !model_configured}>
-        {testing ? tr('Testing…', '확인 중…', '確認中…') : tr('Test model connection', '모델 연결 테스트', 'モデル接続テスト')}
-      </button>
     </div>
-    <small role="status" className={result && !result.ok ? 'error' : undefined}>
-      {result ? result.error || modelResult(result) : !model_configured ? modelResult({ reason: 'unconfigured' })
-        : tr('The test sends a short prompt without project data.', '프로젝트 데이터 없이 짧은 테스트 요청을 보냅니다.', 'プロジェクトデータを含まない短いテスト要求を送信します。')}
-    </small>
+    <small>{!model_configured ? modelResult({ reason: 'unconfigured' })
+      : tr('Tests send no project data and do not execute any tool.', '테스트는 프로젝트 데이터를 보내거나 도구를 실행하지 않습니다.', 'テストはプロジェクトデータを送信せず、ツールも実行しません。')}</small>
+    {modes.map(([mode, label]) => {
+      const result = results[mode]
+      return <div className="model-probe" key={mode}>
+        <button type="button" className="button secondary" onClick={() => testModel(mode)} disabled={!!testing || !model_configured}>{label}</button>
+        <small role="status" className={result && !result.ok ? 'error' : undefined}>
+          {testing === mode ? tr('Testing…', '확인 중…', '確認中…') : result ? result.error || modelResult(result, mode) : ''}
+        </small>
+      </div>
+    })}
     <small>{tr('Last worker check-in', '워커 마지막 연결', 'ワーカーの最終接続')} · {worker_last_seen
       ? <time dateTime={worker_last_seen}>{new Date(worker_last_seen).toLocaleString(locale)}</time>
       : tr('No check-in recorded', '연결 기록 없음', '接続記録なし')}</small>
@@ -146,14 +164,15 @@ function AIStatus({ settings, path }) {
   </div>
 }
 
-export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh }) {
-  const [section, setSection] = useState('general')
+export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh, openGlobalMcp, initialSection = 'general' }) {
+  const [section, setSection] = useState(initialSection)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const [directoryOpen, setDirectoryOpen] = useState(false)
   const [pending, setPending] = useState(null)
   const generalForm = useRef(null)
+  const documentsInput = useRef(null)
   const [accessKey, setAccessKey] = useState(0)
   const [needsRefresh, setNeedsRefresh] = useState(false)
   const [rosterOverride, setRoster] = useState(null)
@@ -180,11 +199,15 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     setNotice(null)
   }
   const featureDirty = needsRefresh || aiDirty || roster !== !!project.roster_enabled || (project.documents_available && documents !== !!project.documents_enabled)
+  function navigateTo(target) {
+    if (target === 'close') close()
+    else if (target === 'global-mcp') openGlobalMcp?.()
+    else setSection(target)
+  }
   function navigate(target) {
     if (saving || target === section) return
     if (dirty || featureDirty) setPending(target)
-    else if (target === 'close') close()
-    else setSection(target)
+    else navigateTo(target)
   }
   useEffect(() => {
     if (!closeGuardRef) return
@@ -201,8 +224,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     setAiDraft({})
     const target = pending
     setPending(null)
-    if (target === 'close') close()
-    else setSection(target)
+    navigateTo(target)
   }
   async function saveAndContinue() {
     if (saving) return
@@ -210,8 +232,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     if (!ok) { setPending(null); return }
     const target = pending
     setPending(null)
-    if (target === 'close') close()
-    else setSection(target)
+    navigateTo(target)
   }
   function updateDirty(event) {
     const values = new FormData(event.currentTarget)
@@ -288,7 +309,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
   return <div className="project-settings">
     <nav aria-label={tr("Project settings sections")} className="settings-navigation">
       {[['general',tr("General")],['members',tr("Members and permissions")],['features',tr("Features")]].map(([id,label]) =>
-        <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
+        <button key={id} type="button" data-initial-focus={id === initialSection ? '' : undefined} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
       <div className="general-settings-grid">
@@ -345,7 +366,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
           <small>{tr("View and edit monthly member schedules in the last project tab.")}</small>
         </div>
         <div className="feature-setting">
-          <label><input type="checkbox" name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={toggleDocuments}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
+          <label><input type="checkbox" ref={documentsInput} name="documents" checked={documents} disabled={saving || needsRefresh || project.documents_available !== true} aria-describedby="documents-feature-help" onChange={toggleDocuments}/> {tr("Enable project documents", "프로젝트 문서 사용", "プロジェクト文書を有効にする")}</label>
           <small id="documents-feature-help">{project.documents_available === false
             ? tr('Documents are disabled on this server. Ask the server administrator to enable document storage.', '이 서버에서 문서 기능이 꺼져 있습니다. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', 'このサーバーでは文書機能が無効です。サーバー管理者に文書ストレージの有効化を依頼してください。')
             : tr('Upload, search, and link project documents and use wiki pages.', '프로젝트 문서를 업로드·검색하고 연결하며 위키 페이지를 사용할 수 있습니다.', 'プロジェクト文書のアップロード・検索・関連付けと Wiki ページを利用できます。')}</small>
@@ -365,10 +386,23 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
             </div>
             {typeof ai.settings.document_mcp_enabled === 'boolean' && <div className="feature-setting">
               <label><input name="document_mcp_enabled" type="checkbox" checked={aiValues.document_mcp_enabled}
-                aria-describedby="mcp-help" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
+                aria-describedby="mcp-help mcp-status" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
                 {tr('Allow external MCP document access', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}</label>
               <small id="mcp-help">{tr('This controls external clients only. Taskline’s assistant uses the AI access setting above.', '외부 클라이언트에만 적용됩니다. Taskline 내부 에이전트는 위의 AI 문서 접근 설정을 따릅니다.', '外部クライアント専用です。Taskline のアシスタントには上の AI 文書アクセス設定が適用されます。')}</small>
-              <small role="status">{!ai.settings.mcp_global_enabled
+              <ul className="mcp-readiness" aria-label={tr('External MCP prerequisites', '외부 MCP 동작 조건', '外部 MCP の前提条件')}>
+                <li><small>{tr('Server document storage', '서버 문서 저장소', 'サーバー文書ストレージ')} · {project.documents_available
+                  ? tr('Enabled on server', '서버에서 켜짐', 'サーバーで有効')
+                  : tr('Off. Ask a server administrator to enable document storage.', '꺼짐. 서버 관리자에게 문서 저장소 활성화를 요청하세요.', '無効です。サーバー管理者に有効化を依頼してください。')}</small></li>
+                <li><small>{tr('Project documents', '프로젝트 문서', 'プロジェクト文書')} · {project.documents_enabled
+                  ? tr('On', '켜짐', '有効') : tr('Off', '꺼짐', '無効')}</small>
+                  {!documents && project.documents_available && <button type="button" className="date-link" disabled={saving || needsRefresh} onClick={() => documentsInput.current?.focus()}>{tr('Go to document setting', '문서 설정으로 이동', '文書設定へ移動')}</button>}</li>
+                <li><small>{tr('Global permission', '전역 허용', '全体許可')} · {ai.settings.mcp_global_enabled
+                  ? tr('Allowed', '허용됨', '許可') : tr('Blocked', '차단됨', 'ブロック中')}</small>
+                  {!ai.settings.mcp_global_enabled && openGlobalMcp && <button type="button" className="date-link" disabled={saving} onClick={() => navigate('global-mcp')}>{tr('Open global MCP settings', '전역 MCP 설정 열기', '全体 MCP 設定を開く')}</button>}</li>
+                <li><small>{tr('Project permission', '프로젝트 허용', 'プロジェクト許可')} · {ai.settings.document_mcp_enabled
+                  ? tr('Allowed', '허용됨', '許可') : tr('Off', '꺼짐', '無効')}</small></li>
+              </ul>
+              <small id="mcp-status" role="status">{!ai.settings.mcp_global_enabled
                 ? tr('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
                 : !documents || !project.documents_available ? tr('Enable project documents first.', '프로젝트 문서를 먼저 켜세요.', '先にプロジェクト文書を有効にしてください。')
                 : aiUpdates.document_mcp_enabled !== undefined || documents !== !!project.documents_enabled ? tr('Save feature settings to apply.', '기능 설정을 저장하면 적용됩니다.', '機能設定を保存すると反映されます。')

@@ -148,7 +148,7 @@ The document worker indexes uploads. By default, the API can also process overvi
 
 Embeddings and document access recommendations still require `TASKLINE_DOCUMENT_MODEL_ENABLED=true` on the server, even when a project overrides the default in either direction.
 
-To allow external MCP access to documents, a system administrator enables it in **Home → Global permissions**. A project administrator then enables it in **Project settings → Features** for each participating project. Both switches default to off. Taskline saves them in PostgreSQL and applies changes on the next call without an API restart. After an upgrade, re-enable both switches if you previously enabled document tools through the environment. The old flag is ignored.
+To allow external MCP access to documents, a system administrator enables it in **Home → Global permissions**. A project administrator then enables it in **Project settings → Features** for each participating project. Both switches default to off. Taskline saves them in PostgreSQL and applies changes on the next call without an API restart. After an upgrade, re-enable both switches if you previously enabled document tools through the environment. The old flag is ignored. In **Project settings → Features**, the external MCP checklist shows which storage, document, or permission setting is off. A system administrator can open the global switch directly from that checklist.
 
 Check `tools/list` with the intended token. The [integration guide](integrations.md) covers 14 read tools and 9 changes requiring approval. MCP reads work without a chat model. Overview generation requires both project AI settings and a model.
 
@@ -212,3 +212,9 @@ Users in local-account mode can protect their sign-in with an authenticator app 
 - Wrong codes are limited per sign-in attempt (5) and per account (10 in 15 minutes). A code cannot be used twice.
 - A password reset does not remove two-step verification. SSO modes leave this to the identity provider.
 - If `TASKLINE_SECRET_KEY` is removed while accounts still use two-step verification, those sign-ins fail with a service error rather than skipping the check.
+
+## Pre-deployment checks
+
+Deploy only a commit whose GitHub Actions `release-ready` job passed. It requires successful backend, frontend, Chromium, and pgvector checks. To block merging without it, configure `release-ready` as a required status check in the repository rules. The job does not deploy the application.
+
+In Project settings → Features, **Test model connection** checks for a basic reply, and **Test tool calling** checks automatic tool selection. Neither sends project data or executes a returned tool call. Verify the full document search and task approval flow against the configured model in staging.

@@ -1,7 +1,7 @@
 """Run against Vite. All API responses are local fixtures."""
 import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -15,17 +15,24 @@ published = dict(title="Published", body="Public", revision=1, visibility="membe
 wiki = dict(id=5, author_id=1, draft=dict(title="Title", body="Draft", edit_version=1),
             published=published)
 writes = []
+model_checks = []
+tool_check_responses = iter([dict(ok=False, latency_ms=75, reason="rate_limited"),
+                             dict(ok=True, latency_ms=98, reason=None)])
 
 
 def handle(route):
-    path = urlparse(route.request.url).path.removeprefix("/api")
+    url = urlparse(route.request.url)
+    path = url.path.removeprefix("/api")
     if path == "/admin/document-mcp":
         if route.request.method == "PUT":
             ai["mcp_global_enabled"] = route.request.post_data_json["enabled"]
         return route.fulfill(json={"enabled": ai["mcp_global_enabled"]})
     if path == "/projects/1/ai-settings/test":
         assert route.request.method == "POST"
-        return route.fulfill(json=dict(ok=True, latency_ms=123, reason=None))
+        mode = parse_qs(url.query)["mode"][0]
+        model_checks.append(mode)
+        return route.fulfill(json=(next(tool_check_responses) if mode == "tools"
+                                  else dict(ok=True, latency_ms=123, reason=None)))
     if route.request.method == "PUT":
         writes.append(path)
         if path == "/projects/1/features":
@@ -92,6 +99,12 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Access is off for this project.")).to_be_visible()
     button("Test model connection").click()
     expect(page.get_by_text("Connection successful · 123 ms")).to_be_visible()
+    button("Test tool calling").click()
+    expect(page.get_by_text("Rate limit reached.", exact=False)).to_be_visible()
+    expect(page.get_by_text("Connection successful · 123 ms")).to_be_visible()
+    button("Test tool calling").click()
+    expect(page.get_by_text("Tool call succeeded · 98 ms")).to_be_visible()
+    assert model_checks == ["connection", "tools", "tools"]
     page.locator('input[name="document_mcp_enabled"]').check()
     expect(page.get_by_text("No check-in recorded", exact=False)).to_be_visible()
     expect(page.get_by_text("Ready 2 · Pending 3 · Failed 4 · Storage only 5")).to_be_visible()
@@ -146,5 +159,31 @@ with sync_playwright() as playwright:
     button("Project settings").click()
     page.get_by_text("Features", exact=True).click()
     expect(page.get_by_text("Blocked globally.", exact=False)).to_be_visible()
+    prerequisites = page.get_by_role("list", name="External MCP prerequisites")
+    expect(prerequisites).to_contain_text("Server document storage")
+    expect(prerequisites).to_contain_text("Global permission · Blocked")
+    expect(prerequisites).to_contain_text("Project permission · Allowed")
+    page.locator('input[name="roster"]').uncheck()
+    button("Open global MCP settings").click()
+    expect(page.get_by_role("dialog", name="Unsaved settings")).to_be_visible()
+    button("Continue editing").click()
+    expect(page.locator('input[name="roster"]')).not_to_be_checked()
+    button("Open global MCP settings").click()
+    button("Discard changes").click()
+    expect(page.get_by_role("dialog", name="Global permissions")).to_be_visible()
+    expect(button("Allow external MCP")).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    button("Allow external MCP").click()
+    expect(button("Block external MCP")).to_be_visible()
+    button("Close").click()
+    expect(page.get_by_role("dialog", name="Project settings")).to_be_visible()
+    expect(prerequisites).to_contain_text("Global permission · Allowed")
+    expect(page.locator('input[name="roster"]')).to_be_checked()
+    project["documents_enabled"] = False
+    page.reload()
+    button("Project settings").click()
+    page.get_by_text("Features", exact=True).click()
+    button("Go to document setting").click()
+    expect(page.locator('input[name="documents"]')).to_be_focused()
     assert not errors, errors
     browser.close()

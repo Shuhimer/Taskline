@@ -107,7 +107,12 @@ function TwoStepReset() {
   </section>
 }
 
-export function CreationSettings({ close, user }) {
+export function CreationSettings(props) {
+  if (props.documentMcpOnly) return <div className="project-settings"><GlobalDocumentMcp /></div>
+  return <FullCreationSettings {...props} />
+}
+
+function FullCreationSettings({ close, user }) {
   const endpoint = '/admin/project-creation'
   const [accounts, setAccounts] = useState(null)
   const [email, setEmail] = useState('')

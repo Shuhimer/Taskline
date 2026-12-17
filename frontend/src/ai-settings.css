@@ -15,3 +15,8 @@
 .global-mcp small { color: var(--muted); line-height: 1.5; }
 .roster-feature .ai-service small { margin-left: 0; }
 .roster-feature .ai-service small.error { color: var(--c-t-a03224); }
+
+.model-probe { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .65rem; }
+.mcp-readiness { margin: .25rem 0; padding-inline-start: 1.5rem; }
+.roster-feature .mcp-readiness small { margin: 0; }
+.mcp-readiness button { margin-inline-start: .5rem; }

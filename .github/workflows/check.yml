@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Playwright 1.56 does not ship Chromium for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17
@@ -82,6 +83,21 @@ jobs:
         env:
           TASKLINE_TEST_VECTOR_DATABASE_URL: postgresql://taskline:taskline-test@localhost:5432/taskline_test
         run: python -m unittest -v backend.tests.test_document_semantic
+
+  release-ready:
+    runs-on: ubuntu-24.04
+    needs: [check, vector-integration]
+    if: ${{ always() }}
+    steps:
+      - name: Require core, browser and pgvector checks
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          VECTOR_RESULT: ${{ needs.vector-integration.result }}
+        run: |
+          if [ "$CHECK_RESULT" != success ] || [ "$VECTOR_RESULT" != success ]; then
+            echo "::error::Core/browser checks: $CHECK_RESULT; pgvector checks: $VECTOR_RESULT"
+            exit 1
+          fi
 
   audit:
     runs-on: ubuntu-latest

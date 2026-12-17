@@ -1,6 +1,8 @@
 """Per-project consent for assistant retrieval and overview suggestions."""
+import json
 import os
 import time
+from typing import Literal
 
 import httpx
 
@@ -35,25 +37,51 @@ def mcp_enabled(db, project_id):
         (project_id,)).fetchone())
 
 
-def check_model():
-    """Send only a fixed probe. Do not return the response, credentials or upstream errors."""
+def check_model(mode="connection"):
+    """Send a fixed probe without user data. Never execute a returned tool call."""
     model = os.getenv("OPENAI_MODEL", "").strip()
     if not model:
         return {"ok": False, "latency_ms": 0, "reason": "unconfigured"}
     url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
     key = os.getenv("OPENAI_API_KEY", "")
+    payload = {"model": model, "messages": [{"role": "user", "content": "Reply only with OK."}]}
+    if mode == "tools":
+        payload["messages"][0]["content"] = "Call the taskline_probe function with value ready."
+        # Use the same automatic tool-selection request shape as the assistant.
+        payload["tools"] = [{"type": "function", "function": {
+            "name": "taskline_probe", "description": "Report readiness without performing any operation.",
+            "parameters": {"type": "object", "properties": {"value": {"type": "string", "enum": ["ready"]}},
+                           "required": ["value"], "additionalProperties": False},
+        }}]
     started = time.monotonic()
     reason = None
     try:
         response = httpx.post(url, timeout=10, follow_redirects=False,
-                              headers={"Authorization": f"Bearer {key}"} if key else {},
-                              json={"model": model, "messages": [{"role": "user", "content": "Reply only with OK."}]})
+                              headers={"Authorization": f"Bearer {key}"} if key else {}, json=payload)
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        if not isinstance(content, str) or not content.strip():
+        message = response.json()["choices"][0]["message"]
+        if not isinstance(message, dict):
+            reason = "invalid_response"
+        elif mode == "tools":
+            calls = message.get("tool_calls")
+            if not calls:
+                reason = "tool_call_missing"
+            else:
+                call, = calls
+                function = call["function"]
+                if (call["type"] != "function" or not isinstance(call.get("id"), str)
+                        or not call["id"] or function["name"] != "taskline_probe"
+                        or json.loads(function["arguments"]) != {"value": "ready"}):
+                    reason = "invalid_response"
+        elif not isinstance(message.get("content"), str) or not message["content"].strip():
             reason = "invalid_response"
     except httpx.TimeoutException:
         reason = "timeout"
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        reason = {400: "request_rejected", 401: "authentication_failed", 403: "permission_denied",
+                  404: "model_or_endpoint_not_found", 422: "request_rejected",
+                  429: "rate_limited"}.get(status, "provider_error" if 500 <= status < 600 else "unavailable")
     except (httpx.HTTPError, httpx.InvalidURL):
         reason = "unavailable"
     except (TypeError, KeyError, IndexError, ValueError):
@@ -123,10 +151,11 @@ def router_for(main):
             return {"enabled": data.enabled}
 
     @router.post(path + "/test")
-    def test_project_model(project_id: main.TaskId, user: main.SessionUser):
+    def test_project_model(project_id: main.TaskId, user: main.SessionUser,
+                           mode: Literal["connection", "tools"] = "connection"):
         with main.connect() as db:
             main.require_manager(db, project_id, user, lock=False)
-        return check_model()
+        return check_model(mode)
 
     def response(db, project_id, user):
         row = settings(db, project_id)

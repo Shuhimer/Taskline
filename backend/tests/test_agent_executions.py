@@ -161,3 +161,48 @@ class ExecutionTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post(path, headers=self.session("owner"))
             self.assertEqual(response.json()["reason"], "timeout")
             self.assertNotIn("sensitive details", response.text)
+
+    async def test_tool_probe_uses_fixed_parameters_and_checks_actual_tool_calls(self):
+        pid = (await self.call("owner", "create_project", body={"name": "Private project"}))["id"]
+        path = f"/api/projects/{pid}/ai-settings/test?mode=tools"
+        with patch.dict(os.environ, OPENAI_MODEL="test"), patch.object(httpx, "post") as post:
+            self.assertEqual((await self.client.post(path, headers=self.session("dev"))).status_code, 404)
+            post.assert_not_called()
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "OK"}}]}
+            response = await self.client.post(path, headers=self.session("owner"))
+            self.assertEqual(response.json()["reason"], "tool_call_missing")
+            payload = post.call_args.kwargs["json"]
+            self.assertEqual(payload["tools"][0]["function"]["name"], "taskline_probe")
+            self.assertNotIn("Private project", json.dumps(payload))
+            self.assertNotIn("tool_choice", payload)
+            message = {"tool_calls": [{"type": "function", "id": "probe1", "function": {
+                "name": "taskline_probe", "arguments": '{"value":"ready"}',
+            }}]}
+            post.return_value.json.return_value = {"choices": [{"message": message}]}
+            response = await self.client.post(path, headers=self.session("owner"))
+            self.assertTrue(response.json()["ok"])
+            for arguments in ("not JSON", '{"value":"wrong"}', '{"value":"ready","extra":true}'):
+                message["tool_calls"][0]["function"]["arguments"] = arguments
+                response = await self.client.post(path, headers=self.session("owner"))
+                self.assertEqual(response.json()["reason"], "invalid_response")
+            response = await self.client.post(path.replace("tools", "other"), headers=self.session("owner"))
+            self.assertEqual(response.status_code, 422)
+
+
+class ModelProbeErrorsTest(unittest.TestCase):
+    def test_provider_errors_have_distinct_safe_codes(self):
+        from backend.document_ai import check_model
+
+        request = httpx.Request("POST", "https://model.example/v1/chat/completions")
+        failures = {400: "request_rejected", 401: "authentication_failed", 403: "permission_denied",
+                    404: "model_or_endpoint_not_found", 422: "request_rejected",
+                    429: "rate_limited", 503: "provider_error"}
+        with patch.dict(os.environ, OPENAI_MODEL="test"):
+            for status, reason in failures.items():
+                with self.subTest(status=status), patch.object(httpx, "post", return_value=httpx.Response(
+                    status, request=request, json={"message": "sensitive upstream details"},
+                )):
+                    result = check_model()
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["reason"], reason)
+                    self.assertNotIn("sensitive", str(result))
