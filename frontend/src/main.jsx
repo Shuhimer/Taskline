@@ -262,7 +262,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         </div>
       </header>
       {data?.project.archived && <div className="archive-banner" role="status"><strong>{t('This project is archived and read-only.', '이 프로젝트는 보관되어 읽기 전용입니다.', 'このプロジェクトはアーカイブ済みで読み取り専用です。')}</strong>
-        {data.project.can_manage_lifecycle && <ProjectLifecycle project={data.project} path={path} done={async () => { await refresh(); await reloadProjects() }} goHome={() => { reloadProjects(); openHome() }} />}</div>}
+        {data.project.can_manage_lifecycle && <ProjectLifecycle headingLevel={2} project={data.project} path={path} done={async () => { await refresh(); await reloadProjects() }} goHome={() => { reloadProjects(); openHome() }} />}</div>}
       <div className="workspace project-workspace">
         {loadError && <div className="load-error"><p role="alert">{loadError}</p><button className="button secondary" onClick={refresh}>{t("Try again")}</button></div>}
         {!data && !loadError && <p role="status" className="muted">{t("Loading projects.")}</p>}

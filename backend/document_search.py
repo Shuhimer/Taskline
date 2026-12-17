@@ -168,12 +168,19 @@ def process_one():
     return True
 
 
+def retry_delay(failures):
+    """Seconds to wait after consecutive failures: 2, 4, 8 ... capped at one minute."""
+    return min(60, 2 ** min(failures, 6))
+
+
 def worker(once=False):
     if __package__:
         from .app import heartbeat
     else:
         from app import heartbeat
     last_cleanup = 0
+    failures = 0
+    enabled = os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true'
     while True:
         if time.monotonic() - last_cleanup >= 60:
             try:
@@ -188,9 +195,21 @@ def worker(once=False):
             except Exception:
                 log.exception('Document storage cleanup failed')
             last_cleanup = time.monotonic()
-        if os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true':
+        try:
+            processed = process_one()
+        except Exception:
+            # Usually the database is briefly unreachable. Keep the worker alive, back off and report it.
+            failures += 1
+            log.exception('Document job processing failed (attempt %s); retrying', failures)
+            if enabled:
+                heartbeat("document_worker", 60, "document job processing failed")
+            if once:
+                return
+            time.sleep(retry_delay(failures))
+            continue
+        failures = 0
+        if enabled:
             heartbeat("document_worker", 60)
-        processed = process_one()
         if not processed:
             try:
                 if __package__:
