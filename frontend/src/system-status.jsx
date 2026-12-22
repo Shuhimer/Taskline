@@ -8,7 +8,7 @@ import { Dialog } from './ui'
 const JOB_LABELS = {
   cleanup: t('Housekeeping', '정리 작업', '定期クリーンアップ'), deadline_reminders: t('Deadline reminders', '마감 알림', '期限リマインダー'),
   notification_delivery: t('External notification delivery', '외부 알림 전달', '外部通知の配信'), recurring_scheduler: t('Recurring tasks', '반복 작업', '繰り返しタスク'),
-  document_worker: t('Document processing worker', '문서 처리 작업자', 'ドキュメント処理ワーカー'), overview_generation: t('Project overview generation', '프로젝트 개요 생성', 'プロジェクト概要の生成'),
+  backup: t('Daily backup', '매일 백업', '毎日のバックアップ'), document_worker: t('Document processing worker', '문서 처리 작업자', 'ドキュメント処理ワーカー'), overview_generation: t('Project overview generation', '프로젝트 개요 생성', 'プロジェクト概要の生成'),
 }
 
 function age(seconds) {

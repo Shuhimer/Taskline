@@ -53,6 +53,8 @@ def optional_jobs():
         jobs["document_worker"] = 60
     if documents and _flag("TASKLINE_WIKI_API_FALLBACK", "true") and os.getenv("OPENAI_MODEL", "").strip():
         jobs["overview_generation"] = 60
+    if _flag("TASKLINE_BACKUP_ENABLED"):
+        jobs["backup"] = 43200  # daily, written by scripts/backup-job; late after 36 hours
     return jobs
 
 

@@ -27,6 +27,7 @@ services:
       TASKLINE_AUTO_MIGRATE: ${TASKLINE_AUTO_MIGRATE:-true}
       TASKLINE_DB_POOL_SIZE: ${TASKLINE_DB_POOL_SIZE:-10}
       TASKLINE_TRUST_PROXY: ${TASKLINE_TRUST_PROXY:-true}
+      TASKLINE_BACKUP_ENABLED: ${TASKLINE_BACKUP_ENABLED:-true}
       SIGNUP_CODE: ${SIGNUP_CODE:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
@@ -63,6 +64,8 @@ services:
     volumes:
       - taskline-documents:${TASKLINE_DOCUMENT_DIR:-/var/lib/taskline/documents}
     command: ["python", "document_search.py", "worker"]
+    # Without an init process, a stop signal that arrives while Python is still starting would be lost.
+    init: true
     # On shutdown the worker finishes its current document or overview first.
     stop_grace_period: 90s
     healthcheck:
@@ -73,6 +76,36 @@ services:
       retries: 3
     depends_on:
       api:
+        condition: service_healthy
+  backup:
+    restart: unless-stopped
+    image: postgres:16-alpine   # the same version as db
+    env_file:
+      - path: ${TASKLINE_ENV_FILE:-.env}
+        required: false
+    environment:
+      DATABASE_URL: ""
+      PGHOST: db
+      PGDATABASE: taskline
+      PGUSER: taskline
+      PGPASSWORD: ${POSTGRES_PASSWORD:-taskline_dev}
+      TASKLINE_BACKUP_ENABLED: ${TASKLINE_BACKUP_ENABLED:-true}
+      TASKLINE_BACKUP_TIME: ${TASKLINE_BACKUP_TIME:-18:00}
+      TASKLINE_BACKUP_KEEP: ${TASKLINE_BACKUP_KEEP:-14}
+    volumes:
+      - ./scripts/backup-job:/usr/local/bin/backup-job:ro
+      # Keep this on another disk or copy it off this machine: a backup on the same disk does not survive its loss.
+      - ${TASKLINE_BACKUP_DIR:-./backups}:/backups
+      - taskline-documents:/documents
+    command: ["sh", "/usr/local/bin/backup-job", "loop"]
+    healthcheck:
+      test: ["CMD", "sh", "/usr/local/bin/backup-job", "health"]
+      interval: 5m
+      timeout: 10s
+      start_period: 30m
+      retries: 1
+    depends_on:
+      db:
         condition: service_healthy
   web:
     restart: unless-stopped

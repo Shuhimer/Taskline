@@ -178,16 +178,37 @@ API를 재시작하면 이전 정상 응답이 오래된 내부 작업에 90초�
 
 감사 로그는 기본 730일(최소 30일, `TASKLINE_AUDIT_RETENTION_DAYS`), 앱 내 알림은 기본 90일(최소 1일, `TASKLINE_NOTIFICATION_RETENTION_DAYS`) 보관합니다.
 
-PostgreSQL 데이터베이스와, 문서·외부 첨부를 켠 경우 객체 저장소(`TASKLINE_DOCUMENT_STORAGE`, `TASKLINE_ATTACHMENTS_EXTERNAL`)를 **함께** 백업하세요. 복구도 같은 시점의 두 백업으로 해야 첨부와 문서가 누락되거나 고아가 되지 않습니다.
+### 자동 백업
 
-번들 Compose 데이터베이스는 다음 명령을 사용합니다.
+`compose.yaml`의 `backup` 서비스가 매일 18:00 UTC(한국 시간 새벽 3시)에 DB와 로컬에 저장된 문서 파일을 `./backups`에 저장하고 최근 14개를 보관합니다. 따로 켤 필요가 없습니다. 저장한 백업을 끝까지 읽어 본 뒤에만 완료로 처리하며, 바뀌지 않은 문서는 하드 링크로 저장해 공간을 더 쓰지 않습니다.
+
+**같은 디스크에 있는 백업은 디스크가 고장 나면 함께 사라집니다.** `TASKLINE_BACKUP_DIR`을 다른 디스크나 마운트한 네트워크 저장소로 지정하거나, 백업 폴더를 정기적으로 다른 서버에 복사하세요.
+
+| 변수(셸 또는 Compose `.env`) | 기본값 | 용도 |
+|---|---|---|
+| `TASKLINE_BACKUP_DIR` | `./backups` | 백업을 저장할 호스트 폴더 |
+| `TASKLINE_BACKUP_TIME` | `18:00` | 매일 시작 시각(UTC) |
+| `TASKLINE_BACKUP_KEEP` | `14` | 보관할 백업 개수 |
+| `TASKLINE_BACKUP_ENABLED` | `true`(외부 DB 구성은 `false`) | `false`이면 예약 백업을 끔 |
+
+백업에 실패하면 15분마다 다시 시도하며 이전 백업은 지우지 않습니다. **시스템 상태**에서 마지막 성공 시각을 볼 수 있고, 36시간이 지나면 지연으로 표시됩니다. 모니터링을 쓴다면 `taskline_job_ok{job="backup"} == 0`에 경보를 설정하세요.
 
 ```sh
-scripts/backup                 # taskline-YYYYMMDD-HHMMSS.dump 생성
-scripts/restore taskline-20260101-020000.dump
+scripts/backup                              # 지금 백업(예: 업그레이드 전)
+scripts/restore                             # 백업 목록 보기
+scripts/restore taskline-20260101-180000Z   # 선택한 백업으로 복구(.dump 파일도 가능)
 ```
 
-`scripts/restore`는 확인을 받은 뒤 API를 멈추고 데이터베이스 내용을 교체한 다음 API를 다시 시작합니다. 시작 시 스키마 마이그레이션은 `TASKLINE_AUTO_MIGRATE`가 켜져 있을 때만 적용됩니다. 스크립트는 문서 워커나 다른 API·워커 인스턴스를 멈추지 않으므로 복구 전에 직접 중지하고, 복구와 필요한 마이그레이션이 끝난 뒤 워커를 다시 시작하세요. 외부 데이터베이스는 제공자의 스냅샷이나 `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`를 사용하고, 복구하는 동안 모든 API와 워커 인스턴스를 멈춘 뒤 마이그레이션 명령을 실행하세요. 복구 테스트는 별도 DB에서 주기적으로 하세요. 세션, API 토큰, 웹훅 주소도 DB에 들어 있으므로 덤프 파일은 데이터베이스와 같은 수준으로 보호해야 합니다.
+`scripts/restore`는 백업을 검사하고 확인을 받은 뒤 API, 문서 워커, 백업 서비스를 멈추고, 끝나면 실행 중이던 서비스를 다시 시작합니다. 새 DB에 먼저 복원하고 성공했을 때만 교체하므로 복구에 실패해도 현재 데이터는 그대로입니다. 이전 DB는 다음 복구 때까지 `taskline_before_restore`로 남습니다. 필요 없어지면 `docker compose exec db dropdb -U taskline taskline_before_restore`로 삭제하세요. 문서 파일은 없는 것만 채우고 기존 파일은 바꾸지 않습니다. 시작 시 스키마 마이그레이션은 `TASKLINE_AUTO_MIGRATE`가 켜져 있을 때만 적용됩니다.
+
+다음은 백업에 포함되지 않으므로 따로 보관하세요.
+
+- **S3에 저장한 문서와 첨부파일.** 버킷의 버전 관리나 복제를 켜세요.
+- **환경 파일.** 특히 `TASKLINE_SECRET_KEY`가 없으면 복구한 뒤 2단계 인증 사용자가 로그인할 수 없습니다.
+
+`compose.external.yaml`에서는 `TASKLINE_BACKUP_ENABLED=true`를 설정하고 `--profile backup`을 추가하세요. `TASKLINE_BACKUP_IMAGE`(기본 `postgres:17-alpine`)의 버전은 DB 서버보다 낮으면 안 됩니다. `scripts/restore`는 외부 DB를 지원하지 않습니다. 제공자의 스냅샷이나 `database.dump`에 `pg_restore --clean --if-exists --no-owner`를 사용하고, 복구하는 동안 모든 API와 워커를 멈춘 뒤 마이그레이션 명령을 실행하세요.
+
+백업에는 세션, API 토큰, 웹훅 주소와 문서가 들어 있으며 암호화되지 않습니다. DB와 같은 수준으로 보호하고, 다른 서버에서 정기적으로 복구를 시험하세요.
 
 ## 2단계 인증
 

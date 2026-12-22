@@ -193,16 +193,35 @@ Messages contain only the task title and a link, never descriptions or comment t
 
 ## Backup and restore
 
-Back up two things together: the PostgreSQL database and, if you enabled them, the object storage that holds documents and external attachments (`TASKLINE_DOCUMENT_STORAGE`, `TASKLINE_ATTACHMENTS_EXTERNAL`). Restore both from the same moment, or attachments and documents may be missing or orphaned.
+`compose.yaml` starts a `backup` service that saves the database and locally stored documents every day at 18:00 UTC and keeps the newest 14 backups in `./backups`. Nothing needs to be turned on. A backup only counts after it was read back completely; unchanged documents are hard links and take no extra space.
 
-With the bundled Compose database:
+**Backups on the same disk are lost with it.** Point `TASKLINE_BACKUP_DIR` to another disk or a mounted network share, or copy the directory off the machine regularly.
+
+| Variable (shell or Compose `.env`) | Default | Purpose |
+|---|---|---|
+| `TASKLINE_BACKUP_DIR` | `./backups` | Host directory for the backups |
+| `TASKLINE_BACKUP_TIME` | `18:00` | Daily start time in UTC |
+| `TASKLINE_BACKUP_KEEP` | `14` | Number of backups to keep |
+| `TASKLINE_BACKUP_ENABLED` | `true` (external: `false`) | `false` turns the schedule off |
+
+A failed backup is retried every 15 minutes and never removes earlier ones. **System status** shows the last successful backup and marks it late after 36 hours; with metrics enabled, alert on `taskline_job_ok{job="backup"} == 0`.
 
 ```sh
-scripts/backup                 # writes taskline-YYYYMMDD-HHMMSS.dump
-scripts/restore taskline-20260101-020000.dump
+scripts/backup                              # back up now, for example before an upgrade
+scripts/restore                             # list the backups
+scripts/restore taskline-20260101-180000Z   # restore one (a single .dump file also works)
 ```
 
-`scripts/restore` asks for confirmation, stops the API, replaces the database contents, and starts the API again. Startup applies the schema migration only when `TASKLINE_AUTO_MIGRATE` is enabled. Stop the document worker and any other API or worker instances before restoring; the script does not stop them. Restart the worker after the restore and any required migration. For an external database use your provider's snapshots or `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner`, stop all API and worker instances while restoring, and run the migration command afterwards. Test a restore into a scratch database regularly; an untested backup is not a backup. Sessions, API tokens and webhook addresses are part of the database, so protect the dump files like the database itself.
+`scripts/restore` checks the backup and asks for confirmation, stops the API, document worker and backup service, and starts those that were running again afterwards. It loads the backup into a new database and swaps the two only when that succeeded, so a failed restore leaves the current data in place. The previous database is kept as `taskline_before_restore` until the next restore; remove it with `docker compose exec db dropdb -U taskline taskline_before_restore` once you no longer need it. Missing document files are added and existing ones are not changed. Startup applies the schema migration only when `TASKLINE_AUTO_MIGRATE` is enabled.
+
+Not included, so save these separately:
+
+- **Documents and attachments in S3.** Turn on versioning or replication for the bucket.
+- **Your environment file**, above all `TASKLINE_SECRET_KEY`. Without it, accounts with two-step verification cannot sign in after a restore.
+
+With `compose.external.yaml`, set `TASKLINE_BACKUP_ENABLED=true` and add `--profile backup`. `TASKLINE_BACKUP_IMAGE` (default `postgres:17-alpine`) must not be older than the database server. `scripts/restore` does not support external databases: use your provider's snapshots or `pg_restore --clean --if-exists --no-owner` with `database.dump`, stop all API and worker instances while restoring, and run the migration command afterwards.
+
+Backups contain sessions, API tokens, webhook addresses and documents, and are not encrypted. Protect them like the database itself, and test a restore on another machine regularly.
 
 ## Two-step verification
 

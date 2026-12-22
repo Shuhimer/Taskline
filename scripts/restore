@@ -1,13 +1,36 @@
 #!/usr/bin/env bash
-# Restore a dump made by scripts/backup into the bundled Compose database. This REPLACES existing data.
-# Usage: scripts/restore <file>
+# Restore a backup into the bundled Compose deployment. This REPLACES existing data.
+# Usage: scripts/restore <name>     a backup made by the backup service or scripts/backup
+#        scripts/restore <file>     a single database dump
+#        scripts/restore            list the available backups
 set -euo pipefail
 cd "$(dirname "$0")/.."
-file="${1:?usage: scripts/restore <file>}"
-[[ -r "$file" ]] || { echo "Cannot read $file" >&2; exit 1; }
-read -r -p "This replaces the current Taskline database with $file. Type 'restore' to continue: " answer
+job() { docker compose run --rm -T "${mount[@]}" backup sh /usr/local/bin/backup-job "$@" < /dev/null; }
+mount=()
+name="${1:-}"
+if [[ -z "$name" ]]; then
+  echo "Available backups:"
+  job list
+  exit 0
+fi
+if [[ -f "$name" ]]; then
+  mount=(-v "$(realpath "$name"):/restore/restore.dump:ro" -e TASKLINE_BACKUP_ROOT=/restore)
+  name=restore.dump
+else
+  name="$(basename "$name")"
+fi
+job verify "$name"   # before anything is stopped
+read -r -p "This replaces the current Taskline database with ${1}. Type 'restore' to continue: " answer
 [[ "$answer" == "restore" ]] || { echo "Cancelled."; exit 1; }
-docker compose stop api
-docker compose exec -T db pg_restore -U taskline -d taskline --clean --if-exists --no-owner < "$file"
-docker compose up -d api   # applies the schema migration on start
-echo "Restored from $file"
+
+# Restart only what was running, whether or not the restore succeeds.
+running="$(docker compose ps --services --status running | grep -E '^(api|document-worker|backup)$' || true)"
+# shellcheck disable=SC2086
+if [[ -n "$running" ]]; then docker compose stop $running; fi
+status=0
+job restore "$name" || status=$?
+# shellcheck disable=SC2086
+if [[ -n "$running" ]]; then docker compose --profile documents up -d --no-deps $running; fi   # the API applies the schema migration on start
+# nginx looks up the API's address only when it starts, and the address can change when several containers restart.
+if [[ -n "$(docker compose ps --services --status running | grep -x web || true)" ]]; then docker compose restart web; fi
+exit "$status"

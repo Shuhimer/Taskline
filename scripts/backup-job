@@ -1,0 +1,203 @@
+#!/bin/sh
+# Scheduled backups. Runs inside the `backup` Compose service (PostgreSQL client tools and a POSIX shell only).
+#   backup-job loop             back up every day at TASKLINE_BACKUP_TIME (UTC), and at start when one is overdue
+#   backup-job once             back up now
+#   backup-job list             completed backups, oldest first
+#   backup-job verify <name>    check that a backup can be read completely
+#   backup-job restore <name>   load a backup next to the current database, then swap them
+#   backup-job health           exit 0 while the newest backup is recent
+#
+# A backup is a directory: database.dump (pg_dump custom format), documents/ and SHA256SUMS. It appears under its
+# final name only after it was verified. Stored documents never change, so unchanged files are hard links to the
+# previous backup and need no extra space.
+set -eu
+umask 077
+
+root="${TASKLINE_BACKUP_ROOT:-/backups}"
+documents="${TASKLINE_BACKUP_DOCUMENTS:-/documents}"
+keep="${TASKLINE_BACKUP_KEEP:-14}"
+at="${TASKLINE_BACKUP_TIME:-18:00}"
+retry="${TASKLINE_BACKUP_RETRY_SECONDS:-900}"
+late=129600   # 36 hours, the same limit the status panel uses
+
+say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+fail() { say "ERROR: $*" >&2; exit 1; }
+
+case "$keep" in ''|*[!0-9]*|0*) fail "TASKLINE_BACKUP_KEEP must be a whole number of at least 1." ;; esac
+case "$at" in [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;; *) fail "TASKLINE_BACKUP_TIME must look like 18:00 (UTC)." ;; esac
+
+# libpq reads PG* variables by itself; a DATABASE_URL takes precedence, as in the API.
+sql() { if [ -n "${DATABASE_URL:-}" ]; then psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" "$@"; else psql -X -q -v ON_ERROR_STOP=1 "$@"; fi; }
+dump() { if [ -n "${DATABASE_URL:-}" ]; then pg_dump -Fc -d "$DATABASE_URL" -f "$1"; else pg_dump -Fc -f "$1"; fi; }
+
+completed() { (cd "$root" && for d in taskline-[0-9]*Z; do if [ -f "$d/SHA256SUMS" ]; then echo "$d"; fi; done); }
+
+newest_age() {
+  newest=$(completed | tail -n 1)
+  if [ -z "$newest" ]; then echo 999999999; return; fi
+  echo $(( $(date +%s) - $(stat -c %Y "$root/$newest/SHA256SUMS") ))
+}
+
+# Tell the API how the last run went. The panel must never be the reason a backup fails.
+report() {
+  if [ -z "${1:-}" ]; then
+    sql -c "INSERT INTO job_heartbeats(name,interval_seconds,last_success_at) VALUES('backup',86400,now())
+      ON CONFLICT (name) DO UPDATE SET last_success_at=now(), last_error=NULL, last_error_at=NULL, updated_at=now()"
+  else
+    sql -c "INSERT INTO job_heartbeats(name,interval_seconds,last_error,last_error_at) VALUES('backup',86400,'$1',now())
+      ON CONFLICT (name) DO UPDATE SET last_error=EXCLUDED.last_error, last_error_at=now(), updated_at=now()"
+  fi >/dev/null 2>&1 || say "Could not record the result in the database."
+}
+
+size() { stat -c %s "$1" 2>/dev/null || echo missing; }
+
+# Copy documents that the target does not have yet, linking to the previous backup where possible.
+copy_documents() {
+  target="$1"; previous="$2"
+  if [ ! -d "$documents" ]; then return 0; fi
+  (cd "$documents" && find . -type f) > "$target/.files"
+  while IFS= read -r file; do
+    wanted=$(size "$documents/$file")
+    # Removed since the listing, or already copied by the first pass.
+    if [ "$wanted" = missing ] || [ "$(size "$target/documents/$file")" = "$wanted" ]; then continue; fi
+    mkdir -p "$target/documents/$(dirname "$file")"
+    rm -f "$target/documents/$file"
+    if [ -n "$previous" ] && [ "$(size "$previous/$file")" = "$wanted" ] && ln "$previous/$file" "$target/documents/$file" 2>/dev/null; then continue; fi
+    if ! cp -p "$documents/$file" "$target/documents/$file"; then
+      if [ -e "$documents/$file" ]; then return 1; fi
+      rm -f "$target/documents/$file"
+    fi
+  done < "$target/.files"
+  rm -f "$target/.files"
+}
+
+# A backup directory, or a single dump file made by `scripts/backup <file>`.
+verify() {
+  if [ -f "$1" ]; then pg_restore -f /dev/null "$1"; return; fi
+  (cd "$1" && sha256sum -c SHA256SUMS >/dev/null) || return 1
+  # Reads and decompresses every table, not only the table of contents.
+  pg_restore -f /dev/null "$1/database.dump"
+}
+
+# False for a new or emptied database. Backing that up would push out good backups one by one.
+has_schema() { sql -c "SELECT 1 FROM users, projects, tasks LIMIT 0" >/dev/null 2>&1; }
+
+make_backup() {
+  has_schema || { say "The database cannot be reached or has no Taskline tables."; return 1; }
+  name="taskline-$(date -u +%Y%m%d-%H%M%SZ)"
+  work="$root/.partial-$name"
+  last=$(completed | tail -n 1)
+  if [ -n "$last" ]; then last="$root/$last/documents"; fi
+  rm -rf "$root"/.partial-*
+  mkdir -p "$work/documents"
+  # Files before and after the dump: every document the dump refers to is then included, even one uploaded or
+  # deleted while the backup runs. A few extra files are harmless.
+  copy_documents "$work" "$last" || return 1
+  dump "$work/database.dump" || return 1
+  copy_documents "$work" "$last" || return 1
+  (cd "$work" && sha256sum database.dump > SHA256SUMS) || return 1
+  verify "$work" || return 1
+  # Hand the files to whoever owns the backup directory, so they can be copied elsewhere without root.
+  chown -R "$(stat -c %u:%g "$root")" "$work" 2>/dev/null || true
+  mv "$work" "$root/$name" || return 1
+  sync
+  say "Backup $name complete: database $(size "$root/$name/database.dump") bytes, $(find "$root/$name/documents" -type f | wc -l) document files."
+}
+
+prune() {
+  extra=$(( $(completed | wc -l) - keep ))
+  if [ "$extra" -le 0 ]; then return 0; fi
+  completed | head -n "$extra" | while IFS= read -r old; do rm -rf "${root:?}/$old"; say "Removed old backup $old."; done
+}
+
+once() {
+  mkdir -p "$root" || return 1
+  (
+    flock -n 9 || { say "Another backup is running."; exit 3; }
+    if ! make_backup; then
+      rm -rf "$root"/.partial-*
+      say "ERROR: the backup failed; existing backups were kept." >&2
+      report "backup failed"
+      exit 1
+    fi
+    prune
+    report
+  ) 9> "$root/.lock"
+}
+
+nap() { sleep "$1" & wait $! || true; }
+
+loop() {
+  trap 'exit 0' TERM INT
+  if [ "${TASKLINE_BACKUP_ENABLED:-true}" != true ]; then
+    say "Scheduled backups are turned off (TASKLINE_BACKUP_ENABLED)."
+    while :; do nap 86400; done
+  fi
+  case "${TASKLINE_DOCUMENT_STORAGE:-s3}${TASKLINE_DOCUMENTS_ENABLED:-}${TASKLINE_ATTACHMENTS_EXTERNAL:-}" in
+    s3*true*) say "WARNING: documents are stored in S3 and are NOT part of these backups. Enable versioning or replication on the bucket." ;;
+  esac
+  say "Backing up every day at $at UTC into $root, keeping $keep."
+  hour=${at%:*}; minute=${at#*:}
+  offset=$(( ${hour#0} * 3600 + ${minute#0} * 60 ))
+  # On a first start the API may still be creating the tables.
+  tries=0
+  until has_schema || [ "$tries" -ge 12 ]; do tries=$(( tries + 1 )); nap 10; done
+  while :; do
+    if [ "$(newest_age)" -ge 86400 ]; then
+      if once; then :; else nap "$retry"; continue; fi
+    fi
+    now=$(date +%s)
+    next=$(( now / 86400 * 86400 + offset ))
+    if [ "$next" -le "$now" ]; then next=$(( next + 86400 )); fi
+    nap $(( next - now ))
+    until once; do nap "$retry"; done
+  done
+}
+
+restore() {
+  name="${1:-}"
+  case "$name" in ''|*/*|.*) fail "Give the name of a backup in $root." ;; esac
+  if [ -n "${DATABASE_URL:-}" ]; then fail "restore only supports the bundled database; see the installation guide for external ones."; fi
+  source="$root/$name"
+  if [ ! -e "$source" ]; then fail "$name was not found in $root."; fi
+  verify "$source" || fail "$name is damaged. Nothing was changed."
+  if [ -d "$source" ]; then file="$source/database.dump"; else file="$source"; fi
+  db="${PGDATABASE:?}"; new="${db}_restoring"; old="${db}_before_restore"
+  admin() { PGDATABASE=postgres psql -X -q -v ON_ERROR_STOP=1 -v db="$db" -v new="$new" -v old="$old"; }
+  echo 'DROP DATABASE IF EXISTS :"new"; CREATE DATABASE :"new";' | admin || fail "Could not create a database for the restore. Nothing was changed."
+  if ! pg_restore --no-owner --exit-on-error -d "$new" "$file"; then
+    echo 'DROP DATABASE IF EXISTS :"new";' | admin || true
+    fail "The restore failed. The current database was not changed."
+  fi
+  # Add missing files first: extra files are harmless, missing ones are not. Existing files are never replaced.
+  if [ -d "$source/documents" ] && [ -d "$documents" ]; then
+    owner=$(stat -c %u:%g "$documents")
+    (cd "$source/documents" && find . -type f) | while IFS= read -r path; do
+      if [ -e "$documents/$path" ]; then continue; fi
+      mkdir -p "$documents/$(dirname "$path")"
+      cp -p "$source/documents/$path" "$documents/$path"
+    done || fail "Could not restore the document files. The current database was not changed."
+    chown -R "$owner" "$documents"
+  fi
+  # Renaming needs every other connection closed and happens in one transaction: either both names change or none.
+  admin <<'SQL' || fail "Could not switch databases; is something still connected? The current database was not changed."
+DROP DATABASE IF EXISTS :"old";
+BEGIN;
+ALTER DATABASE :"db" RENAME TO :"old";
+ALTER DATABASE :"new" RENAME TO :"db";
+COMMIT;
+SQL
+  say "Restored $name. The previous database is kept as $old until the next restore."
+}
+
+case "${1:-}" in
+  loop) loop ;;
+  once) once ;;
+  list) completed ;;
+  verify) case "${2:-}" in ''|*/*|.*) fail "Give the name of a backup." ;; esac
+    if [ ! -e "$root/$2" ]; then fail "$2 was not found in $root."; fi
+    verify "$root/$2" || fail "$2 is damaged."; say "$2 can be read completely." ;;
+  restore) restore "${2:-}" ;;
+  health) if [ "${TASKLINE_BACKUP_ENABLED:-true}" = true ]; then [ "$(newest_age)" -le "$late" ]; fi ;;
+  *) fail "usage: backup-job loop|once|list|verify <name>|restore <name>|health" ;;
+esac

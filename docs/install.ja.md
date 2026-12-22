@@ -175,16 +175,37 @@ API の再起動時、前回の正常応答が古い内部ジョブには 90 秒
 
 監査ログは既定で 730 日（最小 30 日、`TASKLINE_AUDIT_RETENTION_DAYS`）、アプリ内通知は既定で 90 日（最小 1 日、`TASKLINE_NOTIFICATION_RETENTION_DAYS`）保存します。
 
-PostgreSQL データベースと、文書や外部添付を有効にしている場合はオブジェクトストレージ（`TASKLINE_DOCUMENT_STORAGE`、`TASKLINE_ATTACHMENTS_EXTERNAL`）を**一緒に**バックアップしてください。復元も同じ時点の両方で行わないと、添付や文書が欠けたり孤立したりします。
+### 自動バックアップ
 
-同梱の Compose データベースでは次のコマンドを使います。
+`compose.yaml` の `backup` サービスが、毎日 18:00 UTC（日本時間 午前3時）に DB とローカル保存の文書ファイルを `./backups` に保存し、最新の14件を保持します。有効化の操作は不要です。保存したバックアップを最後まで読み取れた場合だけ完了とし、変更のない文書はハードリンクで保存するため容量は増えません。
+
+**同じディスク上のバックアップは、ディスクの故障で一緒に失われます。** `TASKLINE_BACKUP_DIR` に別のディスクやマウント済みのネットワークストレージを指定するか、定期的に別のサーバーへコピーしてください。
+
+| 変数（シェルまたは Compose の `.env`） | 既定値 | 用途 |
+|---|---|---|
+| `TASKLINE_BACKUP_DIR` | `./backups` | 保存先のホストディレクトリ |
+| `TASKLINE_BACKUP_TIME` | `18:00` | 毎日の開始時刻（UTC） |
+| `TASKLINE_BACKUP_KEEP` | `14` | 保持する件数 |
+| `TASKLINE_BACKUP_ENABLED` | `true`（外部 DB 構成は `false`） | `false` で定期実行を停止 |
+
+失敗した場合は15分ごとに再試行し、以前のバックアップは削除しません。**システム状態** で最後に成功した時刻を確認でき、36時間を過ぎると遅延と表示されます。監視を使う場合は `taskline_job_ok{job="backup"} == 0` にアラートを設定してください。
 
 ```sh
-scripts/backup                 # taskline-YYYYMMDD-HHMMSS.dump を作成
-scripts/restore taskline-20260101-020000.dump
+scripts/backup                              # 今すぐバックアップ（アップグレード前など）
+scripts/restore                             # 一覧を表示
+scripts/restore taskline-20260101-180000Z   # 復元（.dump ファイルも指定可能）
 ```
 
-`scripts/restore` は確認の後、API を停止してデータベースの内容を置き換え、API を再起動します。このときスキーマのマイグレーションが適用されます。外部データベースでは、プロバイダーのスナップショットまたは `pg_dump -Fc` / `pg_restore --clean --if-exists --no-owner` を使い、復元中はすべての API とワーカーを停止して、その後にマイグレーションコマンドを実行してください。復元テストは別の DB で定期的に行ってください。セッション、API トークン、Webhook アドレスも DB に含まれるため、ダンプファイルは DB と同じレベルで保護してください。
+`scripts/restore` はバックアップを検査し、確認の後で API、文書ワーカー、バックアップサービスを停止し、終了後に動作していたサービスを再起動します。新しい DB に復元し、成功した場合だけ入れ替えるため、失敗しても現在のデータは残ります。以前の DB は次の復元まで `taskline_before_restore` として残ります。不要になったら `docker compose exec db dropdb -U taskline taskline_before_restore` で削除してください。文書ファイルは不足分だけを追加し、既存のファイルは変更しません。起動時のスキーマ移行は `TASKLINE_AUTO_MIGRATE` が有効な場合だけ実行されます。
+
+次のものは含まれないため、別途保管してください。
+
+- **S3 に保存した文書と添付ファイル。** バケットのバージョニングまたはレプリケーションを有効にしてください。
+- **環境ファイル。** 特に `TASKLINE_SECRET_KEY` がないと、復元後に2段階認証の利用者がサインインできません。
+
+`compose.external.yaml` では `TASKLINE_BACKUP_ENABLED=true` を設定し、`--profile backup` を追加します。`TASKLINE_BACKUP_IMAGE`（既定 `postgres:17-alpine`）は DB サーバーより古いバージョンにできません。`scripts/restore` は外部 DB に対応していません。プロバイダーのスナップショット、または `database.dump` に対する `pg_restore --clean --if-exists --no-owner` を使い、復元中はすべての API とワーカーを停止し、その後にマイグレーションコマンドを実行してください。
+
+バックアップにはセッション、API トークン、Webhook アドレス、文書が含まれ、暗号化されません。DB と同じレベルで保護し、別のサーバーで定期的に復元を試してください。
 
 ## 2段階認証
 

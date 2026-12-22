@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Back up the bundled Compose database to a compressed dump: scripts/backup [file]
-# Object storage (documents, external attachments) is NOT included; back it up at the same time.
+# Back up the bundled Compose deployment now: scripts/backup
+# Writes database and document files to the backup directory, like the daily `backup` service.
+# scripts/backup <file> writes only a database dump to that file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-file="${1:-taskline-$(date +%Y%m%d-%H%M%S).dump}"
+if [[ $# -eq 0 ]]; then
+  exec docker compose run --rm -T backup sh /usr/local/bin/backup-job once
+fi
+file="$1"
 docker compose exec -T db pg_dump -U taskline -d taskline -Fc > "$file"
 echo "Wrote $file ($(wc -c < "$file") bytes)"
