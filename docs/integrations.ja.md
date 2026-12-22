@@ -19,6 +19,7 @@ Taskline 左下の API トークンからトークンを発行し、外部ツー
 | メソッドとパス | 機能 |
 | --- | --- |
 | `GET /api/projects` | プロジェクト一覧と ID を取得 |
+| `GET /api/projects?include_metrics=true` | プロジェクトごとの進捗率と遅延件数を取得します。`parent_ids` には閲覧可能な直接の親だけが含まれます。 |
 | `PUT /api/admin/project-creation` | 全体管理者がメールアドレスと `allowed` で作成権限を変更 |
 | `PUT /api/projects/{project_id}/access` | プロジェクト管理者が `public_intake` で公開受付を変更 |
 | `POST /api/projects/{project_id}/members` | `email` と `role`（`admin` または `developer`）でメンバーを割り当て、または役割を変更 |

@@ -78,6 +78,74 @@ def exercise(url, backend):
         page.goto(f"/projects/{root}")
         expect(button("Kanban board")).to_be_visible()
         expect(switch).to_have_count(0)
+        # Two parents share one child, which has a child of its own.
+        second = request.post("/api/projects", data={"name": "Security"}).json()["id"]
+        leaf = request.post("/api/projects", data={"name": "Sign in"}).json()["id"]
+        for parent, target in [(root, child), (second, child), (child, leaf)]:
+            assert request.put(f"/api/projects/{parent}/children/{target}").ok
+        page.goto("/")
+        button("Hierarchy").click()
+        button("Collapse Launch plan").click()
+        expect(page.get_by_title("Open Sign in")).to_be_visible()
+        search = page.locator(".home-toolbar input[type=search]")
+        search.fill("Sign in")
+        page.get_by_label("Show parent paths").check()
+        expect(page.locator(".project-hierarchy-list li")).to_have_count(5)
+        search.fill("")
+        expect(button("Expand Launch plan")).to_be_visible()
+        button("Collapse all").click()
+        expect(page.locator(".project-hierarchy-list li")).to_have_count(3)  # includes archived project
+        button("Expand all").click()
+        errors.extend(accessibility.audit(page))
+        button("Graph").click()
+        expect(page.locator(".map-card")).to_have_count(4)
+        # Layout paths begin at the parent. Both normal and highlighted arrows point back to it.
+        expect(page.locator('.map-edge[marker-start="url(#map-normal)"]:not([marker-end])')).to_have_count(3)
+        expect(page.locator('.map-scene marker[orient="auto-start-reverse"]')).to_have_count(2)
+        search.fill("Sign in")
+        expect(page.locator(".map-card")).to_have_count(0)
+        page.get_by_label("Show parent paths").check()
+        expect(page.locator('.map-card[data-context="true"]')).to_have_count(3)
+        with page.expect_download() as export:
+            button("SVG").click()
+        assert export.value.path().read_bytes().count(b"stroke-dasharray") == 3
+        search.fill("")
+        shared = page.locator(".map-select").filter(has_text="Mobile release")
+        shared.click()
+        expect(page.locator('.map-edge[marker-start="url(#map-active)"]')).to_have_count(3)
+        expect(page.locator(".map-card[data-state=direct]")).to_have_count(3)
+        for name in ("SVG", "PNG"):
+            with page.expect_download() as result:
+                button(name).click()
+            content = result.value.path().read_bytes()
+            if name == "SVG":
+                assert b"Mobile release" in content and content.count(b'marker-start="url(#arrow-active)"') == 3
+                assert b"<script" not in content and b"<foreignObject" not in content
+            else:
+                assert content.startswith(b"\x89PNG") and int.from_bytes(content[16:20], "big") > 500
+        button("Zoom in").click()
+        button("Center selection").click()
+        button("Fit all").click()
+        errors.extend(accessibility.audit(page))
+        page.keyboard.press("Escape")
+        expect(page.locator(".map-card[data-state=selected]")).to_have_count(0)
+        shared.dblclick()
+        expect(page).to_have_url(f"{url}/projects/{child}")
+        page.go_back()
+        expect(page.locator(".map-card[data-state=selected]")).to_have_count(1)
+        expect(button("SVG")).to_be_enabled()
+        page.wait_for_load_state("networkidle")
+        downloads = []
+        page.on("download", lambda file: downloads.append(file))
+        def unlink_before_validation(route):
+            assert request.delete(f"/api/projects/{second}/children/{child}").ok
+            route.continue_()
+
+        page.route("**/api/projects?include_metrics=true", unlink_before_validation, times=1)
+        button("SVG").click()
+        expect(page.locator(".map-error")).to_contain_text("Project data or access changed")
+        expect(page.locator(".map-card")).to_have_count(3)
+        assert not downloads
         browser.close()
         assert not errors, errors
 

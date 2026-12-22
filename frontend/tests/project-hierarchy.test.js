@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { inheritedAdministrators, linkCandidates, projectHierarchyRows, scopedDashboardProjects } from '../src/project-hierarchy.js'
+import { withAncestors, inheritedAdministrators, linkCandidates, projectHierarchyRows, scopedDashboardProjects } from '../src/project-hierarchy.js'
 
 const root = { id: 1, direct_admin: true }
 const left = { id: 2, parent_ids: [1], direct_admin: true }
@@ -18,7 +18,23 @@ test('hierarchy keeps both incoming relationships but expands the shared branch 
 
 test('a filtered or inaccessible parent does not hide a visible matching project', () => {
   assert.deepEqual(projectHierarchyRows([right, shared]).map(row => [row.project.id, row.parentId]), [[3, null], [4, 3]])
-  assert.deepEqual(projectHierarchyRows([shared]).map(row => [row.project.id, row.parentId]), [[4, null]])
+  assert.deepEqual(projectHierarchyRows([shared]).map(row => [row.project.id, row.parentId, row.shared]), [[4, null, true]])
+})
+
+test('closing the first parent moves the shared subtree to the open parent', () => {
+  const projects = [root, left, right, shared, bottom]
+  const rows = projectHierarchyRows(projects, new Set([left.id]))
+  assert.deepEqual(rows.map(row => [row.project.id, row.parentId, row.hasChildren, row.open, row.shared]), [
+    [1, null, true, true, false], [2, 1, true, false, false], [3, 1, true, true, false],
+    [4, 3, true, true, true], [5, 4, false, false, false],
+  ])
+  assert.deepEqual(projectHierarchyRows(projects, new Set([root.id, left.id, right.id, shared.id]))
+    .map(row => row.project.id), [root.id])
+})
+
+test('branch guides continue through the descendants of a row with a following sibling', () => {
+  const rows = projectHierarchyRows([root, left, right, shared, bottom])
+  assert.deepEqual(rows.map(row => row.guides), [[], [true], [true, false], [true, false, false], [false], [false, false]])
 })
 
 test('dashboard includes each visible project once even with repeated descendant IDs', () => {
@@ -49,4 +65,10 @@ test('inherited access lists one person with each visible or private source', ()
     { id: 1, name: 'Alex', sources: ['Planning', 'Operations', null] },
     { id: 2, name: 'Lee', sources: ['Operations'] },
   ])
+})
+
+test('parent paths stop at hidden intermediates and deduplicate shared ancestors', () => {
+  const visible = [root, left, right, shared, bottom]
+  assert.deepEqual(withAncestors(visible, [bottom]), visible)
+  assert.deepEqual(withAncestors([root, left, bottom], [bottom]), [bottom])
 })

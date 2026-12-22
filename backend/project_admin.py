@@ -80,33 +80,65 @@ def router_for(main):
 
 
     @router.get("/api/projects")
-    def projects(user: main.User):
+    def projects(user: main.User, include_metrics: bool = False):
+        # As in the dashboard, open leaves propagate through visible ancestors only.
+        open_nodes = """, open_nodes(project_id, id, parent_id) AS (
+            SELECT project_id, id, parent_id FROM scoped WHERE is_leaf AND status IN ('todo','doing')
+            UNION
+            SELECT p.project_id, p.id, p.parent_id FROM scoped p
+            JOIN open_nodes c ON c.project_id=p.project_id AND c.parent_id=p.id
+        )""" if include_metrics else ""
+        metric_counts = """,
+            round(avg(CASE WHEN t.status='done' THEN 100 WHEN t.status='doing'
+                THEN t.manual_progress ELSE 0 END)
+                FILTER (WHERE t.is_leaf AND t.status<>'rejected'),1) AS progress,
+            count(*) FILTER (WHERE o.id IS NOT NULL AND t.due_date<current_date) AS overdue
+        """ if include_metrics else ""
+        open_join = "LEFT JOIN open_nodes o ON o.project_id=t.project_id AND o.id=t.id" if include_metrics else ""
+        metric_columns = ", counts.progress, coalesce(counts.overdue,0) AS overdue" if include_metrics else ""
+        # Keep the list role while using the task read role for archived projects.
         with main.connect() as db:
-            return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
+            return db.execute(f"""
+                WITH RECURSIVE visible AS (
+                    SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
+                        p.roster_enabled, p.documents_enabled, r.role, v.visited_at,
+                        CASE WHEN p.archived_at IS NULL THEN r.role
+                            ELSE taskline_project_read_role(p.id,%(actor)s) END AS read_role
+                    FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%(actor)s
+                    CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%(actor)s) AS role) r
+                    WHERE r.role IS NOT NULL
+                ), scoped AS (
+                    SELECT t.project_id, t.id, t.parent_id, t.status, t.manual_progress, t.due_date,
+                        NOT EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id) AS is_leaf
+                    FROM tasks t JOIN visible p ON p.id=t.project_id
+                    WHERE p.read_role<>'requester' OR (t.project_id,t.id) IN (
+                        SELECT project_id,id FROM taskline_own_tasks(%(actor)s)
+                    )
+                ){open_nodes}, counts AS (
+                    SELECT t.project_id, count(*) FILTER (WHERE t.is_leaf) AS leaf_count,
+                        count(*) FILTER (WHERE t.is_leaf AND t.status='todo') AS todo,
+                        count(*) FILTER (WHERE t.is_leaf AND t.status='doing') AS doing
+                        {metric_counts}
+                    FROM scoped t {open_join}
+                    GROUP BY t.project_id
+                )
+                SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
                 p.roster_enabled, p.documents_enabled,
-                r.role, coalesce(taskline_direct_project_role(p.id,%(actor)s)='admin', false) AS direct_admin,
+                p.role, coalesce(taskline_direct_project_role(p.id,%(actor)s)='admin', false) AS direct_admin,
                 ARRAY(SELECT parent.id FROM project_relations rel
                     JOIN projects parent ON parent.id=rel.parent_project_id
                     WHERE rel.child_project_id=p.id AND parent.archived_at IS NULL
-                    AND p.archived_at IS NULL AND r.role IN ('admin','developer','viewer')
+                    AND p.archived_at IS NULL AND p.role IN ('admin','developer','viewer')
                     AND taskline_project_role(parent.id,%(actor)s) IN ('admin','developer','viewer')
                     ORDER BY parent.id) AS parent_ids,
-                counts.leaf_count, counts.todo, counts.doing, labels.labels
-                FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%(actor)s
-                CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%(actor)s) AS role) r
-                CROSS JOIN LATERAL (
-                    SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
-                        count(*) FILTER (WHERE t.status='doing') AS doing
-                    FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
-                        (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
-                        AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%(actor)s))
-                ) counts
+                coalesce(counts.leaf_count,0) AS leaf_count, coalesce(counts.todo,0) AS todo,
+                coalesce(counts.doing,0) AS doing, labels.labels{metric_columns}
+                FROM visible p LEFT JOIN counts ON counts.project_id=p.id
                 CROSS JOIN LATERAL (
                     SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name) ORDER BY lower(l.name),l.id),'[]') AS labels
                     FROM project_label_links x JOIN project_labels l ON l.id=x.label_id WHERE x.project_id=p.id
                 ) labels
-                WHERE r.role IS NOT NULL
-                ORDER BY v.visited_at DESC NULLS LAST,p.id""", {"actor": user["id"]}).fetchall()
+                ORDER BY p.visited_at DESC NULLS LAST,p.id""", {"actor": user["id"]}).fetchall()
 
 
     @router.put("/api/projects/{project_id}/settings", status_code=204)

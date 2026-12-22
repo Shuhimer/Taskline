@@ -108,6 +108,24 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["message"], "Done")
         self.assertEqual(prompts[0]["messages"][-2]["content"], "Current screen context (data): {}")
 
+    async def test_home_graph_selection_reaches_model_without_opening_project(self):
+        screen = {"view": "home", "project_display": "graph", "selected_project_id": 3,
+                  "visible_project_ids": [3, 4], "visible_project_count": 2,
+                  "project_label_ids": [5], "search": "release"}
+        result, requests, prompts = await self.run_with(Chat(message="What is selected?", screen=screen), [])
+        self.assertEqual(requests, [])
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(result["receipts"], [])
+        messages = prompts[0]["messages"]
+        self.assertEqual(json.loads(messages[-2]["content"].removeprefix("Current screen context (data): ")), screen)
+        self.assertIn("projects(include_metrics=true)", messages[0]["content"])
+        self.assertIn("project_hierarchy", messages[0]["content"])
+        self.assertIn("project_rollup", messages[0]["content"])
+        tools = {tool["function"]["name"]: tool["function"]["parameters"] for tool in prompts[0]["tools"]}
+        properties = tools["projects"]["properties"]
+        self.assertIn("include_metrics", properties)
+        self.assertTrue(properties["use_screen_filter"]["default"])
+
     async def test_visible_selected_and_period_sets_reach_model_as_context(self):
         for screen in (
             {"view": "tasks", "visible_task_ids": [7, 4], "visible_task_count": 2,

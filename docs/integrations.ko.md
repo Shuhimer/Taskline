@@ -19,6 +19,7 @@ Taskline 왼쪽 아래 **계정 메뉴 → API 토큰**에서 토큰을 발급�
 | 메서드와 경로 | 기능 |
 | --- | --- |
 | `GET /api/projects` | 프로젝트 목록과 ID 조회 |
+| `GET /api/projects?include_metrics=true` | 프로젝트별 진행률과 지연 건수를 포함합니다. `parent_ids`에는 조회 가능한 직속 상위 프로젝트만 표시합니다. |
 | `PUT /api/admin/project-creation` | 전체 관리자가 계정 이메일과 allowed 값으로 전역 생성 권한 변경 |
 | `PUT /api/projects/{project_id}/access` | 프로젝트 관리자가 public_intake 값으로 공개 접수 변경 |
 | `POST /api/projects/{project_id}/members` | email과 role(admin 또는 developer)로 배정 또는 역할 변경 |

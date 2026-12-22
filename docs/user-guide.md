@@ -172,6 +172,20 @@ Shortcuts work when you are not typing in a field or in a dialog: `/` searches t
 
 ![Project settings showing three linked children](images/user-guide/en/relationships.webp)
 
+### Explore project relationships
+
+In **Hierarchy**, collapse one branch without hiding shared projects under other parents. Search or filter by project labels, then turn on **Show parent paths** to see accessible ancestors.
+
+![Expandable branches with a shared project](images/user-guide/en/hierarchy.webp)
+
+In **Graph**, each connected project appears once. Arrows point from child to parent. Select a card to highlight its paths, press Esc to clear, or double-click to open the project. Drag the background to pan. Projects without visible links and archived projects are listed separately.
+
+![Identity services and its two parents and two children](images/user-guide/en/graph.webp)
+
+Each card shows its own project. Progress averages non-rejected leaf tasks. A dash means there are none. Overdue counts include open parent tasks. The assistant uses search and label matches, including your selection when it matches. Extra parent paths are for visual context.
+
+**SVG** and **PNG** save all connected cards, including those outside the viewport, highlighted paths and any dashed parents you chose to show. If access or data changes, review the refreshed graph before saving again. Use SVG for large graphs.
+
 Inside a project, **Include subprojects** opens a read-only combined view. Compare progress in Overview, browse tasks by project on the board, tree, Gantt chart and task list, or review workload, documents and work schedules. Open a task to work in its original project. Project-level actions such as creating a task and CSV export still target the current project.
 
 ![Current and combined progress with a per-project breakdown](images/user-guide/en/rollup.webp)

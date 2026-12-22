@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { taskScreenDetails, screenRows } from '../src/task-screen.js'
+import { projectScreenDetails, taskScreenDetails, screenRows } from '../src/task-screen.js'
 import { dayPosition, monthPosition, taskBarBounds } from '../src/wbs-period.js'
 
 test('screen snapshots retain row order and selected tasks outside the visible filters', () => {
@@ -48,4 +48,24 @@ test('project and library context distinguish empty results from omitted and tru
   assert.deepEqual(screenRows('document', rows), {
     visible_document_ids: rows.slice(0, 500).map(row => row.id), visible_document_count: 503,
   })
+})
+
+test('Home graph context reports the filters and the selected project within them', () => {
+  const projects = [{ id: 7 }, { id: 4 }]
+  assert.deepEqual(projectScreenDetails('home', projects, [3], 'release', 'graph', 4), {
+    view: 'home', project_label_ids: [3], search: 'release', visible_project_ids: [7, 4],
+    visible_project_count: 2, project_display: 'graph', selected_project_id: 4,
+  })
+  assert.equal(projectScreenDetails('home', projects, [], '', 'graph', 5).selected_project_id, null)
+  assert.equal(projectScreenDetails('home', projects, [], '', 'cards', 4).selected_project_id, undefined)
+  assert.equal(projectScreenDetails('home', projects, [], '', 'hierarchy').project_display, 'hierarchy')
+  assert.equal(projectScreenDetails('dashboard_projects', projects, [], '', 'graph', 4).project_display, undefined)
+})
+
+test('a selected graph node outside the first 500 rows remains in the bounded snapshot', () => {
+  const projects = Array.from({ length: 501 }, (_, index) => ({ id: index + 1 }))
+  const snapshot = projectScreenDetails('home', projects, [], '', 'graph', 501)
+  assert.deepEqual(snapshot.visible_project_ids, [...projects.slice(0, 499).map(({ id }) => id), 501])
+  assert.equal(snapshot.visible_project_count, 501)
+  assert.equal(snapshot.selected_project_id, 501)
 })

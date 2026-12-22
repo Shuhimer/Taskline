@@ -8,7 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from backend import app
-from backend.agent import Screen
+from backend.agent import Chat, Screen
 from backend.tests import test_mcp_postgres as fixtures
 
 
@@ -21,6 +21,18 @@ class ScreenFieldsTest(unittest.TestCase):
             for invalid in ([1, True], [0], list(range(1, 502))):
                 with self.subTest(field=field), self.assertRaises(ValidationError):
                     Screen(**{field: invalid})
+
+    def test_home_graph_selection_must_be_a_visible_project(self):
+        screen = {"view": "home", "project_display": "graph", "selected_project_id": 3,
+                  "visible_project_ids": [3, 4], "visible_project_count": 2}
+        self.assertEqual(Screen(**screen).model_dump(exclude_unset=True), screen)
+        for invalid in ({"view": "dashboard_projects"}, {"project_display": "cards"},
+                        {"project_display": "unknown"}, {"visible_project_ids": []},
+                        {"selected_project_id": 0}, {"selected_project_id": True}, {"selected_project_id": "3"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
+                Screen(**{**screen, **invalid})
+        with self.assertRaises(ValidationError):
+            Chat(message="Review", project_id=3, screen=screen)
 
 
 @unittest.skipUnless(os.getenv("TASKLINE_TEST_DATABASE_URL"), "requires PostgreSQL test database")

@@ -200,6 +200,16 @@ function receiptText(receipts) {
 }
 
 function contextLabel(screen) {
+  if (screen.view === 'home' && screen.project_display) {
+    const display = {
+      cards: tr('Cards', '카드', 'カード'),
+      hierarchy: tr('Hierarchy', '계층', '階層'),
+      graph: tr('Graph', '관계도', '関係図'),
+    }[screen.project_display]
+    const selected = screen.project_display === 'graph' && screen.selected_project_id &&
+      tr('Selected project', '선택한 프로젝트', '選択中のプロジェクト') + ' #' + screen.selected_project_id
+    return [display, selected].filter(Boolean).join(' · ')
+  }
   const revision = screen.document_revision || screen.wiki_page_revision
   const version = revision && tr('Version', '버전', 'バージョン') + ' ' + revision
   if (screen.document_id) {
@@ -218,6 +228,11 @@ function contextLabel(screen) {
 }
 
 function starterPrompts(screen, project, documentAccess) {
+  if (screen.view === 'home' && screen.project_display === 'graph') {
+    return screen.selected_project_id
+      ? [tr('How is the selected project connected in this graph?', '선택한 프로젝트가 관계도에서 어떻게 연결되어 있어?', '選択中のプロジェクトはこの関係図でどのようにつながっていますか？')]
+      : [tr('Summarize the projects shown in this graph.', '관계도에 표시된 프로젝트를 요약해 줘.', 'この関係図に表示されているプロジェクトを要約してください。')]
+  }
   if (screen.view === 'documents' && !documentAccess) return []
   if (screen.task_id) return [tr('Summarize this task.', '이 태스크를 요약해 줘.', 'このタスクを要約して。')]
   if (screen.view === 'wbs') return [tr('Which tasks are at risk in this period?', '이 기간에 일정 지연 위험이 있는 태스크를 알려줘.', 'この期間に遅延リスクがあるタスクを教えて。')]

@@ -57,6 +57,8 @@ class Screen(BaseModel):
     visible_project_ids: ScreenIds | None = None
     visible_project_count: int | None = Field(default=None, ge=0)
     project_label_ids: ScreenIds | None = None
+    project_display: Literal["cards", "hierarchy", "graph"] | None = None
+    selected_project_id: int | None = Field(default=None, gt=0, strict=True)
     visible_document_ids: ScreenIds | None = None
     visible_document_count: int | None = Field(default=None, ge=0)
     document_status_filter: Literal["pending", "ready", "failed", "storage_only", "recommendations"] | None = None
@@ -89,6 +91,16 @@ class Screen(BaseModel):
     period_task_ids: ScreenIds | None = None
     period_task_count: int | None = Field(default=None, ge=0)
 
+    @model_validator(mode="after")
+    def valid_project_display(self):
+        if self.project_display is not None and self.view != "home":
+            raise ValueError("Project display requires the Home screen.")
+        if self.selected_project_id is not None and (
+            self.project_display != "graph" or self.selected_project_id not in (self.visible_project_ids or ())
+        ):
+            raise ValueError("Select a visible project in the Home graph.")
+        return self
+
 
 class WbsViewAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -117,6 +129,12 @@ class Chat(BaseModel):
     answer_to: int | None = Field(default=None, gt=0, strict=True)
     screen: Screen | None = None
     request_key: str | None = Field(None, min_length=8, max_length=64, pattern=r'^[A-Za-z0-9_-]+$')
+
+    @model_validator(mode="after")
+    def valid_home_context(self):
+        if self.project_id is not None and self.screen and self.screen.project_display is not None:
+            raise ValueError("Project display requires a Home conversation.")
+        return self
 
 
 def status():
@@ -315,6 +333,14 @@ async def run_chat(request: Request, data: Chat, user):
         "On home use projects, on dashboard_projects use dashboard and on dashboard_developers use developer_dashboard. "
         "These tools default to visible_project_ids after search and project_label_ids filters. An empty list means no matches. "
         "Set use_screen_filter=false only when explicitly asked to go beyond the displayed projects. "
+        "On the Home graph, selected_project_id refers to the selected visible node and grants no permissions or intent to change anything. "
+        "Verify graph nodes and their direct links with projects(include_metrics=true), considering only links whose endpoints are in the displayed scope. "
+        "Use project_hierarchy for a selected node's relationships and limit answers about the graph to displayed projects. "
+        "Graph progress is the mean progress of non-rejected leaf tasks in each project. A null progress means there are no qualifying leaves. "
+        "Graph overdue counts include overdue open parent tasks. "
+        "For an explicitly requested combined view of a project and its accessible descendants, use project_rollup and identify that scope, "
+        "which can extend beyond the graph filters and counts overdue leaves. "
+        "If visible_project_count exceeds the number of visible_project_ids, treat graph results as incomplete. "
         "Board visible_task_ids are open leaf cards. The done_count and rejected_count archive badges reflect tags but ignore card search and mine_only. "
         "Tree and WBS visible_task_ids follow the rendered rows, including collapse and leaf-only filters. Verify screen IDs with search_tasks(task_ids=...), including closed tasks when shown. "
         "For roster questions use monthly_roster with effective=true for each requested month. For the displayed schedule use roster_months, appending -01 to each YYYY-MM. Each managed member has working_days as calendar day numbers including weekday defaults and overrides. "

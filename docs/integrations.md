@@ -19,6 +19,7 @@ Issue a token from **Account menu → API token** at the lower left of Taskline 
 | Method and path | Function |
 | --- | --- |
 | `GET /api/projects` | List projects and IDs |
+| `GET /api/projects?include_metrics=true` | Include per-project progress and overdue counts. Only visible direct parents appear in `parent_ids`. |
 | `PUT /api/admin/project-creation` | Global administrator changes creation permission using account email and `allowed` |
 | `PUT /api/projects/{project_id}/access` | Project administrator changes public intake using `public_intake` |
 | `POST /api/projects/{project_id}/members` | Assign a member or change their role using `email` and `role` (`admin` or `developer`) |

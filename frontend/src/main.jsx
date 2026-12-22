@@ -351,13 +351,19 @@ function Workspace({ openLink, selectProject, wikiNavigation, screenCommand, rep
   )
 }
 
-function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
+const ProjectGraph = React.lazy(() => import('./project-graph'))
+
+function ProjectHome({ load, homeView, setHomeView, graphState, reportProjects, admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
   const [search, setSearch] = useState('')
-  const [hierarchy, setHierarchy] = useState(false)
+  const filterKey = search.trim() || selected.length ? JSON.stringify([search, selected]) : ""
   const matchesText = textMatcher(search)
   const matchingIds = filterIds(labels, selected)
-  const matches = projects?.filter(project => matchesLabels(project, matchingIds) && matchesText(project.name, project.description))
-  useProjectScreen(reportProjects, 'home', matches, matchingIds, search)
+  const matches = useMemo(() => projects?.filter(project => matchesLabels(project, matchingIds) &&
+    matchesText(project.name, project.description)), [projects, labels, filterKey])
+  const [graphSelection, setGraphSelection] = useState(null)
+  const refreshGraph = useCallback(() => load({ metrics: true, fresh: true }), [load])
+  useProjectScreen(reportProjects, 'home', homeView === 'graph' && error ? [] : matches,
+    matchingIds, search, homeView, graphSelection)
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
@@ -366,14 +372,18 @@ function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissi
     </header>
     <div className="workspace home-workspace">
       {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label={t("Search projects")} placeholder={t("Search name or description")} value={search} onChange={e => setSearch(e.target.value)} /></label>
-        <ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={matches.length} total={projects.length} /><ProjectHierarchySwitch hierarchy={hierarchy} setHierarchy={setHierarchy} /></div>}
+        <ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={matches.length} total={projects.length} /><ProjectHierarchySwitch view={homeView} setView={setHomeView} /></div>}
       {!!projects?.length && !matches.length && <Empty icon={Search} title={t("No projects match.")} action={<div className="label-filter">
         {search && <button className="button secondary" onClick={() => setSearch('')}>{t("Clear search")}</button>}
         {selected.length > 0 && <button className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>}</div>} />}
       {missingProject && <p className="error home-error" role="alert">{t("Project not found. Choose one below.")}</p>}
       {projects?.length === 0 && <Empty icon={FolderOpen} title={t("No projects yet.")} text={openProject ? t("Create a project to get started.") : t("Ask a project administrator to add you.")} />}
       {!projects && !error && <p role="status" className="muted">{t("Loading projects.")}</p>}
-      {!!matches?.length && (hierarchy ? <HomeHierarchy projects={matches} selectProject={selectProject} /> : <div className="home-projects">
+      {homeView === 'hierarchy' && matches && <HomeHierarchy projects={matches} allProjects={projects} selectProject={selectProject} filterKey={filterKey} />}
+      {homeView === 'graph' && matches && <React.Suspense fallback={<p role="status">{t('Loading projects.')}</p>}>
+        <ProjectGraph allProjects={projects} filtered={!!filterKey} onSelection={setGraphSelection} refresh={refreshGraph} failed={!!error} projects={matches} selectProject={selectProject} memory={graphState} />
+      </React.Suspense>}
+      {!!matches?.length && homeView === 'cards' && <div className="home-projects">
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
@@ -382,7 +392,7 @@ function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissi
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
-      </div>)}
+      </div>}
     </div>
   </main>
 }
@@ -394,6 +404,8 @@ function projectFromLocation() {
 }
 
 function SignedIn({ user, onExpired }) {
+  const [homeView, setHomeView] = useState('cards')
+  const graphState = useRef({})
   const wikiNavigation = useWikiNavigation()
   const { requestLeave, saveDraft } = wikiNavigation
   const historyIndex = useRef(history.state?.tasklineIndex ?? 0)
@@ -444,16 +456,17 @@ function SignedIn({ user, onExpired }) {
     return () => clearTimeout(timer)
   }, [transferMessage])
 
-  const load = useCallback(async ({ fresh, throwOnError } = {}) => {
+  const load = useCallback(async ({ fresh, throwOnError, metrics = false } = {}) => {
     const request = ++projectLoad.current
     try {
-      const rows = await api('/projects', { fresh })
+      const rows = await api(metrics ? '/projects?include_metrics=true' : '/projects', { fresh })
       if (request !== projectLoad.current) {
         if (throwOnError) throw new Error(t('Refresh interrupted. Try again.', '새로고침이 중단되었습니다. 다시 시도하세요.', '更新が中断されました。もう一度お試しください。'))
         return
       }
       setProjects(rows)
       setError('')
+      return rows
     } catch (failure) {
       if (request !== projectLoad.current) {
         if (throwOnError) throw failure
@@ -604,7 +617,7 @@ function SignedIn({ user, onExpired }) {
           <div className="workspace"><Dashboard reportProjects={reportProjects} projects={projects} retryProjects={() => load({ fresh: true })} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace wikiNavigation={wikiNavigation} reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
-        <ProjectHome reportProjects={reportProjects} labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
+        <ProjectHome load={load} homeView={homeView} setHomeView={setHomeView} graphState={graphState} reportProjects={reportProjects} labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject suggestions={labels.map(label => label.name)} close={() => setCreating(false)} onCreate={onCreate} />}

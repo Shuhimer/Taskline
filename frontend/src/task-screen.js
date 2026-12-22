@@ -16,11 +16,25 @@ function useScreenSnapshot(report, details) {
   useLayoutEffect(() => () => report?.(null), [report])
 }
 
-export function useProjectScreen(report, view, projects, labels, search) {
-  useScreenSnapshot(report, {
-    view, project_label_ids: labels.slice(0, SCREEN_LIMIT), search: search?.slice(0, 500),
-    ...(projects && screenRows('project', projects)),
-  })
+export function projectScreenDetails(view, projects, labels, search, display, selectedId) {
+  const rows = projects && screenRows('project', projects)
+  const snapshot = { view, project_label_ids: labels.slice(0, SCREEN_LIMIT), search: search?.slice(0, 500), ...rows }
+  if (view !== 'home' || display === undefined) return snapshot
+
+  snapshot.project_display = display
+  if (display === 'graph') {
+    const selected = Number.isSafeInteger(selectedId) && selectedId > 0 && projects?.some(project => project.id === selectedId)
+    snapshot.selected_project_id = selected ? selectedId : null
+    // Keep the selected node available to filtered tools even when the snapshot is truncated.
+    if (selected && !rows.visible_project_ids.includes(selectedId)) {
+      snapshot.visible_project_ids = [...rows.visible_project_ids.slice(0, -1), selectedId]
+    }
+  }
+  return snapshot
+}
+
+export function useProjectScreen(report, view, projects, labels, search, display, selectedId) {
+  useScreenSnapshot(report, projectScreenDetails(view, projects, labels, search, display, selectedId))
 }
 
 export function taskScreenDetails(details, visibleTasks, { selectedIds, periodTasks } = {}) {
