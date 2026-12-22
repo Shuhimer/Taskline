@@ -2,7 +2,8 @@
 
 Stored role values: ``admin`` (owner level), ``developer``, ``viewer`` and ``requester``.
 A non-member reaching a public-intake project is a requester; an integrated viewer
-(``users.is_viewer``) is a read-only viewer everywhere.
+(``users.is_viewer``) is a read-only viewer everywhere. Direct administrators of an
+active ancestor have the effective ``admin`` role in active descendants.
 """
 EDITOR_ROLES = ("admin", "developer")
 MEMBER_ROLES = ("admin", "developer", "viewer", "requester")

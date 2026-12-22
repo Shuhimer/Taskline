@@ -9,7 +9,7 @@ KNOWLEDGE_WRITES = frozenset({
     "create_task_from_document", "link_document_task", "unlink_document_task", "regenerate_wiki", "retry_document_index",
 })
 CONFIRMATION_TOOLS = frozenset({
-    *KNOWLEDGE_WRITES,
+    *KNOWLEDGE_WRITES, "link_project", "unlink_project",
     "administrator_permission", "creation_permission", "viewer_permission", "project_access",
     "assign_member", "member_role", "remove_member", "transfer_owner", "delete_project",
 })

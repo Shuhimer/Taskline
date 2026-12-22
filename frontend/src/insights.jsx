@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun, X } from 'lucide-react'
 import { api } from './api'
 import './insights-summary.css'
+import './project-hierarchy.css'
+import { scopedDashboardProjects } from './project-hierarchy'
 import { t as tr, locale } from './i18n'
 import { useProjectScreen } from './task-screen'
 import { filterIds, filterPeople, matchesLabels } from './project-labels'
@@ -16,6 +18,7 @@ function useRows(path, revision=0) {
   const [state,setState] = useState(null)
   const [attempt,setAttempt] = useState(0)
   useEffect(() => {
+    if (!path) return
     let current=true
     api(path).then(rows => { if(current) setState({path,rows,error:''}) })
       .catch(e => { if(current) setState({path,rows:[],error:e.message}) })
@@ -264,20 +267,41 @@ function DeveloperWork({projectIds, openDeadline, revision}) {
 }
 
 export function Dashboard({ reportProjects, view, setView, projects, projectsFailed, retryProjects, labels, selected, setSelected, ...props }) {
+  const [rootId, setRootId] = useState('')
+  const [includeDescendants, setIncludeDescendants] = useState(false)
   const scope = (projects ?? []).filter(project => !project.archived_at && (view === 'projects' || project.role !== 'requester'))
+  const root = scope.find(project => String(project.id) === rootId)
+  const canExpand = Boolean(root && root.role !== 'requester')
+  const expanded = canExpand && includeDescendants
+  const hierarchy = useRows(expanded ? '/projects/' + root.id + '/hierarchy' : null, props.revision)
+  const scoped = scopedDashboardProjects(scope, root, expanded ? hierarchy.rows.descendants : [])
   const matchingIds = filterIds(labels, selected)
-  const shown = scope.filter(project => matchesLabels(project, matchingIds))
+  const shown = scoped.filter(project => matchesLabels(project, matchingIds))
   useProjectScreen(reportProjects, 'dashboard_' + view, projects && shown, matchingIds)
   // Wait for the project list, otherwise a remembered filter would first show every project.
   const waiting = !projects && !projectsFailed
-  const projectIds = selected.length ? new Set(shown.map(project => project.id)) : null
+  const projectIds = root || selected.length ? new Set(shown.map(project => project.id)) : null
   return <>
     <nav className="view-tabs" aria-label={tr("Dashboard view")}>
       <button aria-current={view==='projects'?'page':undefined} onClick={()=>setView('projects')}>{tr("Projects","프로젝트별 현황","プロジェクト別状況")}</button>
       <button aria-current={view==='developers'?'page':undefined} onClick={()=>setView('developers')}>{tr("Developer workload")}</button>
     </nav>
-    {!!labels.length && <div className="dashboard-filter"><ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={shown.length} total={scope.length} /></div>}
+    {!!scope.length && <div className="dashboard-project-scope">
+      <label>{tr('Project scope', '프로젝트 범위', 'プロジェクトの範囲')}
+        <select value={root ? rootId : ''} onChange={event => setRootId(event.target.value)}>
+          <option value="">{tr('All accessible projects', '접근 가능한 모든 프로젝트', 'アクセス可能な全プロジェクト')}</option>
+          {scope.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </select>
+      </label>
+      {canExpand && <label className="leaf-filter">
+        <input type="checkbox" checked={includeDescendants} onChange={event => setIncludeDescendants(event.target.checked)} />
+        {tr('Include descendant projects', '하위 프로젝트 모두 포함', 'すべての子孫プロジェクトを含める')}
+      </label>}
+    </div>}
+    {!!labels.length && <div className="dashboard-filter"><ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={shown.length} total={scoped.length} /></div>}
     {waiting ? <p role="status">{tr("Loading project status.")}</p>
+      : expanded && hierarchy.error ? <LoadError error={hierarchy.error} retry={hierarchy.retry} />
+      : expanded && hierarchy.loading ? <p role="status">{tr('Loading descendant projects…', '하위 프로젝트를 불러오는 중입니다…', '子孫プロジェクトを読み込み中…')}</p>
       : !projects && projectIds ? <Empty icon={FolderKanban}
         title={tr("Could not load your saved project filter.", "저장된 프로젝트 필터를 불러오지 못했습니다.", "保存したプロジェクトフィルターを読み込めませんでした。")}
         text={tr("Try again to keep your selection, or clear the filter to see all accessible projects.", "다시 시도하면 선택한 태그가 유지됩니다. 필터를 해제하면 접근 가능한 모든 프로젝트를 표시합니다.", "再試行すると選択したタグを保持できます。フィルターを解除するとアクセス可能な全プロジェクトを表示します。")}
@@ -285,7 +309,7 @@ export function Dashboard({ reportProjects, view, setView, projects, projectsFai
           <button type="button" className="button primary" onClick={retryProjects}>{tr("Try again")}</button>
           <button type="button" className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>
         </div>} />
-      : projectIds && !shown.length ? <Empty icon={FolderKanban} title={tr("No projects match the selected tags.", "선택한 태그에 해당하는 프로젝트가 없습니다.", "選択したタグに一致するプロジェクトはありません。")}
+      : selected.length > 0 && !shown.length ? <Empty icon={FolderKanban} title={tr("No projects match the selected tags.", "선택한 태그에 해당하는 프로젝트가 없습니다.", "選択したタグに一致するプロジェクトはありません。")}
         action={<button type="button" className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>} />
       : view==='projects' ? <ProjectDashboard projects={projects} projectIds={projectIds} {...props}/> : <DeveloperWork projectIds={projectIds} {...props}/>}
   </>

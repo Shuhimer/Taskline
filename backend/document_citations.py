@@ -80,7 +80,8 @@ def valid_sources(db, user_id, project_id, sources):
                     JOIN users actor ON actor.id=%s
                     LEFT JOIN project_members m ON m.project_id=w.project_id AND m.user_id=actor.id
                     WHERE w.project_id=%s AND w.project_id=%s AND w.published_revision=%s AND w.status='published'
-                      AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id)''',
+                      AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id
+                           OR taskline_project_role(project.id,actor.id)='admin')''',
                     (user_id, source.project_id, source.page_id, source.revision)).fetchone()
                 if row is None or inaccessible(db, project_id, row['published_dependencies'],
                                                row['published_citations'], role):
@@ -107,7 +108,8 @@ def valid_sources(db, user_id, project_id, sources):
                 JOIN document_jobs j ON j.version_id=v.id AND j.status='ready'
                 JOIN document_passages p ON p.version_id=v.id AND p.ordinal=%s
                 WHERE d.project_id=%s AND d.id=%s AND v.revision=%s AND d.archived_at IS NULL
-                  AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id OR project.public_intake)
+                  AND (m.user_id IS NOT NULL OR actor.is_admin OR project.owner_id=actor.id OR project.public_intake
+                       OR taskline_project_role(project.id,actor.id)='admin')
                   AND ({visibility}) {current_only}''',
                 (user_id, source.ordinal, source.project_id, source.document_id, source.revision)).fetchone()
             if row is None:

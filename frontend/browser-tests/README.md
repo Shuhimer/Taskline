@@ -35,3 +35,5 @@ PYTHONPATH=. python frontend/browser-tests/accessibility.py
 For the settings test, start `npm run dev --prefix frontend` and run `python frontend/browser-tests/project_features.py` in another terminal. Set `TASKLINE_BROWSER_BASE_URL` if Vite uses a port other than 5173.
 
 Run `python frontend/browser-tests/token_lifecycle.py` against the same preview to check token reissue, tool restrictions, permission expansion and connection feedback. The assistant scenario also checks token discovery against the local MCP endpoint and handles follow-up questions.
+
+Run `PYTHONPATH=. python frontend/browser-tests/project_relations.py` after the production build with the same PostgreSQL and Chromium settings. The test links two independent projects, checks the hierarchy and dashboard, runs axe on all eight combined views, searches document contents, filters tasks by project, opens a task in its original project and verifies it survives unlinking.

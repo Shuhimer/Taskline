@@ -2,6 +2,11 @@
 import re
 
 KOREAN = {
+    'Direct project administrator access is required.': '직접 부여받은 프로젝트 관리자 권한이 필요합니다.',
+    'An active project with member access is required.': '활성 프로젝트의 멤버 권한이 필요합니다.',
+    'Direct administrator access to both projects is required.': '두 프로젝트 모두에서 직접 부여받은 관리자 권한이 필요합니다.',
+    'A project cannot be its own ancestor.': '프로젝트가 자신을 상위 프로젝트로 포함하도록 연결할 수 없습니다.',
+    'Direct project administrator access is required to grant yourself the administrator role.': '상속된 권한으로 본인을 직접 관리자로 지정할 수 없습니다.',
     'This question is no longer active. Refresh the conversation.': '이미 종료된 질문입니다. 대화를 새로고침하세요.',
     'Send the issued API token.': '발급된 API 토큰을 보내세요.',
     'This API token has expired or was replaced.': 'API 토큰이 만료되었거나 교체되었습니다.',
@@ -151,6 +156,11 @@ KOREAN = {
 }
 
 JAPANESE = {
+    'Direct project administrator access is required.': '直接付与されたプロジェクト管理者権限が必要です。',
+    'An active project with member access is required.': '有効なプロジェクトのメンバー権限が必要です。',
+    'Direct administrator access to both projects is required.': '両方のプロジェクトで直接付与された管理者権限が必要です。',
+    'A project cannot be its own ancestor.': 'プロジェクトが自分自身の祖先になるような接続はできません。',
+    'Direct project administrator access is required to grant yourself the administrator role.': '継承した権限で自分を直接の管理者に指定することはできません。',
     'This question is no longer active. Refresh the conversation.': 'この質問は終了しました。会話を再読み込みしてください。',
     'Send the issued API token.': '発行された API トークンを送信してください。',
     'This API token has expired or was replaced.': 'API トークンは期限切れか、再発行されています。',

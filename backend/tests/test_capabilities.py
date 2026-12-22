@@ -20,7 +20,7 @@ class CapabilityTests(unittest.TestCase):
         self.addCleanup(module.app.dependency_overrides.clear)
 
     def project(self, role, owner=1, roster=True):
-        return {"role": role, "owner_id": owner, "roster_enabled": roster}
+        return {"role": role, "owner_id": owner, "roster_enabled": roster, "direct_admin": role == "admin"}
 
     def test_roles_and_task_state(self):
         with patch.object(module, "get_project", return_value=self.project("developer")), \

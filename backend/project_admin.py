@@ -83,22 +83,30 @@ def router_for(main):
     def projects(user: main.User):
         with main.connect() as db:
             return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
-                r.role, counts.leaf_count, counts.todo, counts.doing, labels.labels
-                FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
-                CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
+                p.roster_enabled, p.documents_enabled,
+                r.role, coalesce(taskline_direct_project_role(p.id,%(actor)s)='admin', false) AS direct_admin,
+                ARRAY(SELECT parent.id FROM project_relations rel
+                    JOIN projects parent ON parent.id=rel.parent_project_id
+                    WHERE rel.child_project_id=p.id AND parent.archived_at IS NULL
+                    AND p.archived_at IS NULL AND r.role IN ('admin','developer','viewer')
+                    AND taskline_project_role(parent.id,%(actor)s) IN ('admin','developer','viewer')
+                    ORDER BY parent.id) AS parent_ids,
+                counts.leaf_count, counts.todo, counts.doing, labels.labels
+                FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%(actor)s
+                CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%(actor)s) AS role) r
                 CROSS JOIN LATERAL (
                     SELECT count(*) AS leaf_count, count(*) FILTER (WHERE t.status='todo') AS todo,
                         count(*) FILTER (WHERE t.status='doing') AS doing
                     FROM tasks t WHERE t.project_id=p.id AND NOT EXISTS
                         (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
-                        AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%s))
+                        AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%(actor)s))
                 ) counts
                 CROSS JOIN LATERAL (
                     SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name) ORDER BY lower(l.name),l.id),'[]') AS labels
                     FROM project_label_links x JOIN project_labels l ON l.id=x.label_id WHERE x.project_id=p.id
                 ) labels
                 WHERE r.role IS NOT NULL
-                ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["id"], user["id"])).fetchall()
+                ORDER BY v.visited_at DESC NULLS LAST,p.id""", {"actor": user["id"]}).fetchall()
 
 
     @router.put("/api/projects/{project_id}/settings", status_code=204)
@@ -158,7 +166,8 @@ def router_for(main):
                     "create_subtask": editor, "import_under_existing_parent": editor,
                     "edit_tasks": editor, "transfer_tasks": editor,
                     "manage_settings_members_tags": manager,
-                    "transfer_ownership": bool(owner or user["is_admin"]),
+                    "transfer_ownership": bool(manager and project["direct_admin"] and (owner or user["is_admin"])),
+                    "manage_relations": bool(manager and project["direct_admin"]),
                     "view_roster": bool(project["roster_enabled"] and main.permissions.sees_all_tasks(role)),
                     "view_documents": bool(project.get("documents_enabled") or project.get("shared_documents_available")),
                     "edit_own_roster": bool(own_roster and own_roster["roster_managed"]),
@@ -266,6 +275,7 @@ def router_for(main):
                     member = main.identities.resolve_identity(db, identity.issuer, identity.subject, identity.name, identity.email)
             if not member:
                 raise HTTPException(404, "The registered account was not found.")
+            main.require_direct_admin_for_self_grant(project, user, member["id"], data.role)
             if member["id"] == project["owner_id"] and data.role != "admin":
                 raise HTTPException(409, "The owner must retain administrator access.")
             db.execute("""INSERT INTO project_members (project_id,user_id,role) VALUES (%s,%s,%s)

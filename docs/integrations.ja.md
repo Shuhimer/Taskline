@@ -83,6 +83,24 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 
 トークンは秘密情報ストアで管理し、設定ファイル、ソースコード、チャット、ログに入れないでください。再発行または無効化すると以前のトークンは即座に無効になります。
 
+## プロジェクト階層
+
+両方のプロジェクトの直接の管理者が管理者限定文書を含む権限継承を確認してからリンクします。親を `project_id` に指定します。データは移動しません。MCP のリンクと解除には `confirm: true` が必要です。閲覧可能な有効なプロジェクトだけを対象とし、末端タスクの重複を除き、却下を進捗率から除外します。
+
+| MCP | REST |
+|---|---|
+| `project_hierarchy` | `GET /api/projects/{project_id}/hierarchy` |
+| `parent_projects` | `GET /api/projects/{project_id}/parents` |
+| `child_projects` | `GET /api/projects/{project_id}/children` |
+| `inherited_permissions` | `GET /api/projects/{project_id}/inherited-permissions` |
+| `project_rollup` | `GET /api/projects/{project_id}/rollup` |
+| `link_project` | `PUT /api/projects/{project_id}/children/{child_id}` |
+| `unlink_project` | `DELETE /api/projects/{project_id}/children/{child_id}` |
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"link_project","arguments":{"project_id":1,"child_id":2,"confirm":true}}}
+```
+
 ## プロジェクト間でタスクを移動
 
 `POST /api/projects/{project_id}/tasks/transfer` に `{"destination_project_id": 2, "task_ids": [10, 11]}` を渡します。ID は実際の移動元タスクと移動先プロジェクトのものに置き換えてください。応答には `moved_count` が含まれます。呼び出し元には両プロジェクトでの編集権限が必要です。選択タスクと子孫の ID と履歴は保持され、タグは名前に基づいて移動します。進行中のタスクの担当者が移動先のメンバーでない場合、担当を解除して待機列に戻します。移動対象外のタスクとの関連リンクは削除されます。

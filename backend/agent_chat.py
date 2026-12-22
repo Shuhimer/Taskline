@@ -38,11 +38,21 @@ def router_for(main):
     # Viewers and developers can read the same tasks. Write access is checked separately.
     read_level = {"requester": 1, "viewer": 2, "developer": 2, "admin": 3}
 
+    hierarchy_tools = {"project_rollup", "project_hierarchy", "parent_projects", "child_projects", "inherited_permissions"}
+
     def access_snapshot(db, user, project_id):
         if project_id is not None:
             project = main.get_project(db, project_id, user)
             role = project["role"]
-            return role, {"projects": {str(project_id): 1 if project.get("requester_scope") else read_level[role]}}
+            snapshot = {"projects": {str(project_id): 1 if project.get("requester_scope") else read_level[role]}}
+            # Aggregate answers can disclose other projects even if the root role never changes.
+            if role != "requester" and not project.get("archived") and db.execute(
+                "SELECT 1 FROM project_relations WHERE parent_project_id=%s OR child_project_id=%s LIMIT 1",
+                (project_id, project_id),
+            ).fetchone():
+                snapshot["related"] = sorted([up, item["id"], item["direct_admin"]] for up in (True, False)
+                    for item in main.project_relations.related(db, project_id, user["id"], up=up))
+            return role, snapshot
         # Home can combine any accessible projects in a single answer.
         rows = db.execute("""SELECT id,taskline_project_read_role(id,%s) AS role FROM projects""",
                           (user["id"],)).fetchall()
@@ -61,6 +71,8 @@ def router_for(main):
             if "admin" in current:
                 return not row.get("content") and not payload
             return min(current["projects"].values()) >= read_level["viewer"]
+        if "related" in saved and saved["related"] != current.get("related", []):
+            return False
         if saved.get("admin") and not current.get("admin"):
             return False
         return all(current["projects"].get(pid, 0) >= level for pid, level in saved["projects"].items())
@@ -209,6 +221,7 @@ def router_for(main):
         prompts = {r['request_key']: r for r in visible if r['role'] == 'user' and r['request_key']}
         history = []
         question = None
+        related_history = False
         for row in visible:
             key = row['request_key']
             if key and (row['role'] == 'user' or key not in prompts):
@@ -224,6 +237,7 @@ def router_for(main):
                 if 'answer_to' in data.model_fields_set and data.answer_to != row['id']:
                     continue
                 question = payload
+            related_history |= "related" in (payload.get("access") or {})
             content = row['content']
             if row['role'] == 'assistant':
                 content = agent_plain_text({'message': content, **agent_history_payload(row, role),
@@ -245,7 +259,7 @@ def router_for(main):
                 notice = ("[Screen changed or unavailable. The supplied screen belongs to "
                           "the original request. Confirm the target before changes.]\n")
                 chat.history[-1].content = (notice + chat.history[-1].content)[:6000]
-        return await run_stored_chat(request, chat, user, original=data, initial_access=access, answering=bool(question))
+        return await run_stored_chat(request, chat, user, original=data, initial_access=access, answering=bool(question), related_history=related_history)
 
 
     def agent_plain_text(result):
@@ -264,7 +278,7 @@ def router_for(main):
                 "sources": assistant["sources"], "applied": assistant["applied"], **payload}
 
 
-    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None, initial_access=None, answering=False):
+    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None, initial_access=None, answering=False, related_history=False):
         """Keyed requests persist both turns. Stateless requests share the same limits."""
         key = data.request_key
         # Hash the client input, never the changing server-side conversation.
@@ -281,7 +295,7 @@ def router_for(main):
                 if key:
                     fresh = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,payload)
                         VALUES(%s,%s,'user',%s,%s,'done',%s::jsonb) ON CONFLICT DO NOTHING RETURNING id""",
-                        (user["id"], data.project_id, data.message, key, json.dumps({"fingerprint": fingerprint, "access": access}))).fetchone()
+                        (user["id"], data.project_id, data.message, key, json.dumps({"fingerprint": fingerprint, "access": {k:v for k,v in access.items() if k != "related"}}))).fetchone()
                     if not fresh:
                         row = db.execute("""SELECT a.id,a.content,a.sources,a.status,a.payload,a.applied,
                                 (a.status='pending' AND coalesce(a.heartbeat_at,a.created_at) < now() - make_interval(secs => %s)) AS timed_out
@@ -368,6 +382,11 @@ def router_for(main):
             if original and screen_snapshot(data.screen) != screen_snapshot(original.screen):
                 result.pop("screen_action", None)
             payload = {k: result.get(k) for k in ("proposals", "question", "tools", "receipts", "screen_action")}
+            if data.project_id is not None:
+                if related_history or any(t.get("name") in hierarchy_tools for t in payload["tools"] or []):
+                    access.setdefault("related", [])
+                else:
+                    access.pop("related", None)
             if payload["question"]:
                 payload["screen"] = screen_snapshot(data.screen)
             await asyncio.to_thread(finish, "done", result.get("message") or "", payload, result.get("sources") or [])

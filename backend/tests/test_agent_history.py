@@ -187,6 +187,19 @@ class StoredChatLimitsTest(StoredChatTest):
             reply = asyncio.run(app.agent_chat(SimpleNamespace(headers={}), data, self.users[0]))
         return reply, model.call_args.args[1] if model.called else None
 
+    def test_rollup_and_followup_are_hidden_when_child_is_unlinked(self):
+        self.send_chat("before-link", "Ordinary task", result={"message": "Independent"})
+        with app.connect() as db:
+            child = db.execute("INSERT INTO projects(name) VALUES('Child') RETURNING id").fetchone()['id']
+            db.execute("INSERT INTO project_relations(parent_project_id,child_project_id) VALUES(%s,%s)",
+                       (self.project, child))
+        self.send_chat("read-rollup", "Combine", result={"message": "Child details", "tools": [{"name": "project_rollup"}]})
+        self.send_chat("read-followup", "Explain", result={"message": "Child followup"})
+        with app.connect() as db:
+            db.execute("DELETE FROM project_relations WHERE child_project_id=%s", (child,))
+        history = app.get_agent_history(self.users[0], self.project)
+        self.assertEqual([r['content'] for r in history if r['role'] == 'assistant'], ['Independent'])
+
     def test_explicit_answer_new_question_and_dismissal(self):
         q = {'message': 'Which?', 'question': {'question': 'Which?'}}
         first, _ = self.send_chat('choose-task', 'Which task?', {'task_id': 10}, q)

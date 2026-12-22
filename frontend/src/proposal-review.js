@@ -20,7 +20,7 @@ const fieldLabels = {
 const markdownActions = ['create_markdown_document', 'create_wiki_draft', 'create_document_version_markdown', 'update_wiki_draft']
 const dangerous = new Set([...markdownActions, 'regenerate_wiki', 'retry_document_index', 'link_document_task', 'unlink_document_task', 'create_task_from_document', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
   'creation_permission', 'viewer_permission', 'project_access', 'update_project_fields', 'project_settings', 'assign_member', 'remove_member', 'member_role',
-  'delete_task', 'delete_project_tag', 'delete_project', 'set_project_features'])
+  'link_project', 'unlink_project', 'delete_task', 'delete_project_tag', 'delete_project', 'set_project_features'])
 const actions = { claim: ['Claim', '가져오기', '引き受け'], release: ['Release', '반납', '担当解除'], complete: ['Complete', '완료', '完了'], reject: ['Reject', '반려', '却下'], reopen: ['Return to queue', '대기열로 복귀', '待機列に戻す'] }
 const enumValues = {
   priority: { high: ['High', '높음', '高'], normal: ['Normal', '보통', '通常'], low: ['Low', '낮음', '低'] },
@@ -45,8 +45,10 @@ export function proposalReview(action, translate) {
   const documentId = path.match(/\/documents\/(\d+)/)?.[1]
   const wikiPageId = path.match(/\/wiki\/drafts\/(\d+)/)?.[1]
   const versionId = path.match(/\/versions\/(\d+)/)?.[1]
+  const child = path.match(/\/children\/(\d+)/)?.[1]
   const targets = []
   if (project) targets.push(translate('Project', '프로젝트', 'プロジェクト') + ' #' + project)
+  if (child) targets.push(translate('Child project', '하위 프로젝트', '子プロジェクト') + ' #' + child)
   if (documentId) targets.push(translate('Document', '문서', '文書') + ' #' + documentId)
   if (wikiPageId) targets.push(translate('Wiki', '위키', 'Wiki') + ' #' + wikiPageId)
   if (versionId) targets.push(translate('Version ID', '버전 ID', 'バージョン ID') + ' #' + versionId)

@@ -54,22 +54,16 @@ def router_for(main):
 
     def lifecycle_access(db, project_id, user):
         """System administrators, the owner and project administrators may archive or restore."""
-        row = db.execute("""SELECT p.id,p.name,p.owner_id,p.archived_at,
-                (SELECT is_admin FROM users WHERE id=%s) AS is_admin,
-                (SELECT role FROM project_members WHERE project_id=p.id AND user_id=%s) AS member_role
-            FROM projects p WHERE p.id=%s AND taskline_project_role(p.id,%s) IS NOT NULL FOR UPDATE OF p""",
-            (user["id"], user["id"], project_id, user["id"])).fetchone()
-        if not row:
-            raise HTTPException(404, "Project not found.")
-        if not (row["is_admin"] or row["owner_id"] == user["id"] or row["member_role"] == "admin"):
-            raise HTTPException(403, "Project administrator access is required.")
-        return row
+        project = main.get_project(db, project_id, user, lock=True)
+        if not project["direct_admin"]:
+            raise HTTPException(403, "Direct project administrator access is required.")
+        return project
 
     @router.put("/api/projects/{project_id}/archive", status_code=204, tags=["Projects"])
     def archive_project(project_id: TaskId, user: User):
         with main.connect() as db:
             project = lifecycle_access(db, project_id, user)
-            if project["archived_at"] is None:
+            if not project["archived"]:
                 db.execute("UPDATE projects SET archived_at=now() WHERE id=%s", (project_id,))
                 ops.audit(db, user["id"], "project_archived", project_id=project_id, name=project["name"])
 
@@ -77,7 +71,7 @@ def router_for(main):
     def restore_project(project_id: TaskId, user: User):
         with main.connect() as db:
             project = lifecycle_access(db, project_id, user)
-            if project["archived_at"] is not None:
+            if project["archived"]:
                 db.execute("UPDATE projects SET archived_at=NULL WHERE id=%s", (project_id,))
                 ops.audit(db, user["id"], "project_restored", project_id=project_id, name=project["name"])
 
@@ -85,9 +79,11 @@ def router_for(main):
     def delete_project(project_id: TaskId, confirm_name: Annotated[str, Query(max_length=120)], user: User):
         with main.connect() as db:
             project = lifecycle_access(db, project_id, user)
-            if not (project["is_admin"] or project["owner_id"] == user["id"]):
+            if project["owner_id"] != user["id"] and not db.execute(
+                "SELECT 1 FROM users WHERE id=%s AND is_admin", (user["id"],)
+            ).fetchone():
                 raise HTTPException(403, "Only the project owner or a system administrator can delete a project.")
-            if project["archived_at"] is None:
+            if not project["archived"]:
                 raise HTTPException(409, "Archive the project before deleting it.")
             if confirm_name != project["name"]:
                 raise HTTPException(422, "Type the project name to confirm deletion.")

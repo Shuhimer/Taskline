@@ -9,7 +9,7 @@ import { NotificationButton } from './notifications'
 import { LanguagePicker } from './language-picker'
 import { Avatar, Brand, Dialog } from './ui'
 
-export function NewProject({ suggestions, close, onCreate }) {
+export function NewProject({ suggestions, close, onCreate, title = t("New project"), submitLabel = t("Create project") }) {
   const [labels, setLabels] = useState([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -28,7 +28,7 @@ export function NewProject({ suggestions, close, onCreate }) {
   }
 
   return (
-    <Dialog title={t("New project")} close={() => { if (!busy) close() }}>
+    <Dialog title={title} close={() => { if (!busy) close() }}>
       <form className="form" onSubmit={submit}>
         <AccessSelect />
         <label>{t("Project name")}<input name="name" required maxLength="120" placeholder={t("e.g. Customer portal redesign")} autoFocus /></label>
@@ -37,7 +37,7 @@ export function NewProject({ suggestions, close, onCreate }) {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>
-          <button className="button primary" disabled={busy}>{t("Create project")}</button>
+          <button className="button primary" disabled={busy}>{submitLabel}</button>
         </div>
       </form>
     </Dialog>

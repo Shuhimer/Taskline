@@ -49,6 +49,57 @@ CREATE TABLE IF NOT EXISTS projects (
     description text NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS project_relations (
+    parent_project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    child_project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (parent_project_id, child_project_id),
+    CONSTRAINT project_relations_distinct_projects CHECK (parent_project_id <> child_project_id)
+);
+CREATE INDEX IF NOT EXISTS project_relations_child ON project_relations (child_project_id, parent_project_id);
+
+-- A write lock serializes graph changes and raises a serialization error on a stale repeatable-read snapshot.
+CREATE TABLE IF NOT EXISTS project_relation_guard (
+    singleton boolean PRIMARY KEY CHECK (singleton)
+);
+INSERT INTO project_relation_guard (singleton) VALUES (true) ON CONFLICT DO NOTHING;
+
+CREATE OR REPLACE FUNCTION taskline_lock_project_relations() RETURNS void
+LANGUAGE sql VOLATILE AS $$
+    UPDATE project_relation_guard SET singleton=true WHERE singleton
+$$;
+
+CREATE OR REPLACE FUNCTION taskline_lock_project_relation_writes() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM taskline_lock_project_relations();
+    RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER lock_project_relation_writes BEFORE INSERT OR UPDATE OF parent_project_id,child_project_id
+ON project_relations FOR EACH STATEMENT EXECUTE FUNCTION taskline_lock_project_relation_writes();
+
+CREATE OR REPLACE FUNCTION taskline_check_project_relation_cycle() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (
+        WITH RECURSIVE descendants(id) AS (
+            SELECT NEW.child_project_id
+            UNION
+            SELECT r.child_project_id FROM project_relations r JOIN descendants d ON r.parent_project_id=d.id
+        )
+        SELECT 1 FROM descendants WHERE id=NEW.parent_project_id
+    ) THEN
+        RAISE EXCEPTION 'Project relationships cannot form a cycle.'
+            USING ERRCODE='check_violation', CONSTRAINT='project_relations_acyclic';
+    END IF;
+    RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER check_project_relation_cycle AFTER INSERT OR UPDATE OF parent_project_id,child_project_id
+ON project_relations FOR EACH ROW EXECUTE FUNCTION taskline_check_project_relation_cycle();
+
 -- Short-lived request leases also cover stateless clients and survive history resets.
 CREATE TABLE IF NOT EXISTS agent_requests (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -693,8 +744,8 @@ LANGUAGE sql STABLE AS $$
     ) SELECT coalesce(bool_or(created_by=uid),false) FROM chain
 $$;
 
--- The single source of truth for a user's role in a project; NULL means no access.
-CREATE OR REPLACE FUNCTION taskline_base_project_role(pid bigint, uid bigint) RETURNS text
+-- Roles determined by the project's own settings, membership, and system permissions.
+CREATE OR REPLACE FUNCTION taskline_direct_project_role(pid bigint, uid bigint) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT CASE
         WHEN us.is_admin THEN 'admin'
@@ -776,6 +827,26 @@ CREATE TABLE IF NOT EXISTS password_resets (
 
 -- Archived projects are read-only for everyone until an owner or system administrator restores them.
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+
+-- Owners and administrators of active ancestors administer active descendants.
+CREATE OR REPLACE FUNCTION taskline_base_project_role(pid bigint, uid bigint) RETURNS text
+LANGUAGE sql STABLE AS $$
+    WITH RECURSIVE ancestors(id) AS (
+        SELECT id FROM projects WHERE id=pid AND archived_at IS NULL
+        UNION
+        SELECT p.id FROM ancestors a
+        JOIN project_relations r ON r.child_project_id=a.id
+        JOIN projects p ON p.id=r.parent_project_id AND p.archived_at IS NULL
+    )
+    SELECT CASE
+        WHEN direct.role='admin' THEN 'admin'
+        WHEN EXISTS (
+            SELECT 1 FROM ancestors a WHERE a.id<>pid AND taskline_direct_project_role(a.id,uid)='admin'
+        ) THEN 'admin'
+        ELSE direct.role
+    END
+    FROM (SELECT taskline_direct_project_role(pid,uid) AS role) direct
+$$;
 
 CREATE TABLE IF NOT EXISTS notifications (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

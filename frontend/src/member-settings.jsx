@@ -6,10 +6,11 @@ import { locale, t as tr } from './i18n'
 import { AccessSelect } from './access-select'
 import { LabelInput } from './project-label-controls'
 import { ProjectLifecycle } from './project-lifecycle'
+import { ProjectRelationships } from './project-relationships'
 import { SaveForm, roleLabel } from './settings-form'
 import './ai-settings.css'
 
-function DirectoryPicker({ path, refresh }) {
+function DirectoryPicker({ path, refresh, self }) {
   const [query, setQuery] = useState('')
   const [departmentPath, setDepartmentPath] = useState([])
   const [filters, setFilters] = useState({ q: '', department: '' })
@@ -23,6 +24,8 @@ function DirectoryPicker({ path, refresh }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const revision = useRef(0)
+  const selectedPerson = people.find(person => person.key === selected)
+  const selectingSelf = selectedPerson && self && (selectedPerson.key === 'local:' + self.id || (selectedPerson.email && selectedPerson.email.toLowerCase() === self.email?.toLowerCase()))
 
   function navigateDepartment(nextPath) {
     setDepartmentPath(nextPath)
@@ -54,7 +57,7 @@ function DirectoryPicker({ path, refresh }) {
     if (!selected || saving) return
     setSaving(true); setError(''); setNotice('')
     try {
-      await api(path + '/members', { method: 'POST', body: { directory_key: selected, role } })
+      await api(path + '/members', { method: 'POST', body: { directory_key: selected, role: selectingSelf && role === 'admin' ? 'developer' : role } })
       await refresh()
       setNotice(tr('Member added.', '멤버를 추가했습니다.', 'メンバーを追加しました。'))
       setSelected('')
@@ -78,7 +81,7 @@ function DirectoryPicker({ path, refresh }) {
     {!loading && !error && !people.length && !cursor && <p className="muted">{tr('No directory results.', '검색 결과가 없습니다.', '検索結果がありません。')}</p>}
     {!!people.length && <form className="form directory-results" onSubmit={add}>
       <fieldset><legend>{tr('Select a person', '사용자 선택', 'ユーザーを選択')}</legend>{people.map(person => <label key={person.key}><input type="radio" name="directory-person" value={person.key} checked={selected === person.key} onChange={() => setSelected(person.key)} /> {person.name} {person.email && <span className="muted">({person.email})</span>}</label>)}</fieldset>
-      <label>{tr('Project role')}<select value={role} onChange={event => setRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
+      <label>{tr('Project role')}<select value={selectingSelf && role === 'admin' ? 'developer' : role} onChange={event => setRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option>{!selectingSelf && <option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option>}<option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
       <button className="button secondary" disabled={!selected || saving}>{tr('Add member')}</button>
     </form>}
     {cursor && <button type="button" className="button secondary" disabled={loading} onClick={() => load(cursor, filters)}>{tr('Load more', '더 보기', 'さらに表示')}</button>}
@@ -166,7 +169,7 @@ function AIStatus({ settings, path }) {
   </div>
 }
 
-export function MemberSettings({ labels, labelSuggestions, lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh, openGlobalMcp, initialSection = 'general' }) {
+export function MemberSettings({ labels, labelSuggestions, lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh, openGlobalMcp, projects, selectProject, initialSection = 'general' }) {
   const [section, setSection] = useState(initialSection)
   const [fieldsDirty, setDirty] = useState(false)
   const [labelDraft, setLabelDraft] = useState(null)
@@ -176,6 +179,11 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const [directoryOpen, setDirectoryOpen] = useState(false)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState('developer')
+  const [relationshipsBusy, setRelationshipsBusy] = useState(false)
+  const allowOwnerTransfer = project.direct_admin && (user.is_admin || user.id === project.owner_id)
+  const invitingSelf = !project.direct_admin && inviteEmail.trim().toLowerCase() === user.email?.toLowerCase()
   const [pending, setPending] = useState(null)
   const generalForm = useRef(null)
   const documentsInput = useRef(null)
@@ -212,7 +220,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     else setSection(target)
   }
   function navigate(target) {
-    if (saving || target === section) return
+    if (saving || relationshipsBusy || target === section) return
     if (dirty || featureDirty) setPending(target)
     else navigateTo(target)
   }
@@ -220,7 +228,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     if (!closeGuardRef) return
     closeGuardRef.current = () => navigate('close')
     return () => { closeGuardRef.current = null }
-  }, [closeGuardRef, dirty, featureDirty, saving, close])
+  }, [closeGuardRef, dirty, featureDirty, saving, relationshipsBusy, close])
   function discard() {
     generalForm.current?.reset()
     setAccessKey(value => value + 1)
@@ -349,8 +357,8 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
   const request = async (endpoint, method, body) => { await api(path + endpoint, { method, body }); await refresh() }
   return <div className="project-settings">
     <nav aria-label={tr("Project settings sections")} className="settings-navigation">
-      {[['general',tr("General")],['members',tr("Members and permissions")],['features',tr("Features")]].map(([id,label]) =>
-        <button key={id} type="button" data-initial-focus={id === initialSection ? '' : undefined} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
+      {[['general',tr("General")],['members',tr("Members and permissions")],['features',tr("Features")],['relationships',tr('Relationships', '관계', '関連付け')]].map(([id,label]) =>
+        <button key={id} type="button" data-initial-focus={id === initialSection ? '' : undefined} disabled={relationshipsBusy} aria-current={section === id ? 'page' : undefined} onClick={() => navigate(id)}>{label}</button>)}
     </nav>
     <section hidden={section !== 'general'}>
       <div className="general-settings-grid">
@@ -376,10 +384,10 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     <details>
     <summary>{tr("Add member")}</summary>
     <button type="button" className="button secondary" aria-expanded={directoryOpen} onClick={() => setDirectoryOpen(value => !value)}>{directoryOpen ? tr('Close directory', '디렉터리 닫기', 'ディレクトリを閉じる') : tr('Choose from directory', '디렉터리에서 선택', 'ディレクトリから選択')}</button>
-    {directoryOpen && <DirectoryPicker path={path} refresh={refresh} />}
+    {directoryOpen && <DirectoryPicker path={path} refresh={refresh} self={project.direct_admin ? null : user} />}
     <div className="member-invite"><SaveForm button={tr("Add member")} submit={v => request('/members', 'POST', v)}>
-      <label>{tr("Registered account email")}<input type="email" name="email" required /></label>
-      <label>{tr("Project role")}<select name="role"><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
+      <label>{tr("Registered account email")}<input type="email" name="email" required onChange={event => setInviteEmail(event.target.value)} /></label>
+      <label>{tr("Project role")}<select name="role" value={invitingSelf && inviteRole === 'admin' ? 'developer' : inviteRole} onChange={event => setInviteRole(event.target.value)}><option value="developer">{tr("Developer","개발자","開発者")}</option>{!invitingSelf && <option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option>}<option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></label>
     </SaveForm></div>
     </details>
     <h3>{tr("Project members")} <small>{members.length}{tr("","명","人")}</small></h3>
@@ -390,8 +398,8 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
         <td><span className="member-role">{m.id === project.owner_id ? tr("Owner","소유자","オーナー") : roleLabel(m.role)}</span></td>
         <td>{m.id === project.owner_id ? '—' : <div className="member-actions">
           <SaveForm button={tr("Change role","역할 변경","役割を変更")} submit={v=>request('/members/'+m.id+'/role','PUT',{role:v.role})}>
-            <select name="role" aria-label={m.name+tr(" role"," 역할"," の役割")} defaultValue={m.role}><option value="developer">{tr("Developer","개발자","開発者")}</option><option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option><option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></SaveForm>
-          {(user.is_admin || user.id===project.owner_id) && <SaveForm button={tr("Transfer ownership")} submit={async()=>{
+            <select name="role" aria-label={m.name+tr(" role"," 역할"," の役割")} defaultValue={m.role}><option value="developer">{tr("Developer","개발자","開発者")}</option>{(project.direct_admin || m.id !== user.id) && <option value="admin">{tr("Project administrator","프로젝트 관리자","プロジェクト管理者")}</option>}<option value="viewer">{tr("Viewer","뷰어","閲覧者")}</option><option value="requester">{tr("Requester","요청자","依頼者")}</option></select></SaveForm>
+          {allowOwnerTransfer && <SaveForm button={tr("Transfer ownership")} submit={async()=>{
             if (!window.confirm(m.name+tr(": transfer project ownership to this member?"))) return false
             await request('/owner','PUT',{user_id:m.id})
           }}/>}
@@ -458,15 +466,18 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
             </section>}
           </>}
       </form>
-      {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}
+      {lifecycle && project.can_manage_lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}
     </section>
+    <ProjectRelationships active={section === 'relationships'} project={project} projects={projects} path={path}
+      canCreate={user.is_admin || user.can_create} labelSuggestions={labelSuggestions} refresh={refresh}
+      openProject={selectProject} onBusyChange={setRelationshipsBusy} />
     <footer className="project-settings-footer">
       {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
       {section === 'features' && <button type="submit" form="project-feature-settings" className="button primary" disabled={!featureDirty || saving}>{needsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save feature settings")}</button>}
       {section === 'general' && <>
         <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? tr("Saving…") : generalNeedsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save")}</button>
       </>}
-      <button type="button" className="button secondary" disabled={saving} onClick={() => navigate('close')}>{tr("Close")}</button>
+      <button type="button" className="button secondary" disabled={saving || relationshipsBusy} onClick={() => navigate('close')}>{tr("Close")}</button>
     </footer>
     {pending && <UnsavedSettingsDialog saving={saving} onSave={saveAndContinue} onContinue={() => setPending(null)} onDiscard={discard} />}
   </div>

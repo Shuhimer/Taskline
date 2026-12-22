@@ -93,6 +93,24 @@ Personal tokens have `read` or `write` scope. The API defaults to `write` for le
 
 `project_report` summarizes project work. See the knowledge workflows below for document and wiki actions.
 
+## Project hierarchy
+
+Direct administrators of both projects can link them after confirming inherited administrator access, including restricted documents. Use the parent as `project_id`. A link never moves data. Omit `confirm` on reads. Both link mutations require `confirm: true` over MCP. Only visible active projects participate in the hierarchy. Combined totals count each visible leaf once and exclude rejected work from progress.
+
+| MCP | REST |
+|---|---|
+| `project_hierarchy` | `GET /api/projects/{project_id}/hierarchy` |
+| `parent_projects` | `GET /api/projects/{project_id}/parents` |
+| `child_projects` | `GET /api/projects/{project_id}/children` |
+| `inherited_permissions` | `GET /api/projects/{project_id}/inherited-permissions` |
+| `project_rollup` | `GET /api/projects/{project_id}/rollup` |
+| `link_project` | `PUT /api/projects/{project_id}/children/{child_id}` |
+| `unlink_project` | `DELETE /api/projects/{project_id}/children/{child_id}` |
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"link_project","arguments":{"project_id":1,"child_id":2,"confirm":true}}}
+```
+
 ## Move tasks between projects
 
 Call `POST /api/projects/{project_id}/tasks/transfer` with `{"destination_project_id": 2, "task_ids": [10, 11]}`. Replace IDs with actual source tasks and destination project. The response contains `moved_count`. The caller needs edit permission in both projects. Each selected task and its descendants retain their identity and history; tags follow by name. In-progress tasks assigned to someone outside the destination membership return to the queue unassigned. Related links to tasks outside the moved set are removed.

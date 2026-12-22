@@ -83,6 +83,24 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 
 토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
 
+## 프로젝트 계층
+
+양쪽 프로젝트의 직접 관리자가 관리자 전용 문서 등 접근 권한 상속을 확인한 뒤 연결할 수 있습니다. 상위 프로젝트를 `project_id`로 지정합니다. 데이터는 이동하지 않습니다. MCP 연결 및 해제에는 `confirm: true`가 필요합니다. 계층에는 볼 수 있는 활성 프로젝트만 포함합니다. 통합 집계는 최하위 태스크를 중복 없이 계산하며 진행률에서 반려를 제외합니다.
+
+| MCP | REST |
+|---|---|
+| `project_hierarchy` | `GET /api/projects/{project_id}/hierarchy` |
+| `parent_projects` | `GET /api/projects/{project_id}/parents` |
+| `child_projects` | `GET /api/projects/{project_id}/children` |
+| `inherited_permissions` | `GET /api/projects/{project_id}/inherited-permissions` |
+| `project_rollup` | `GET /api/projects/{project_id}/rollup` |
+| `link_project` | `PUT /api/projects/{project_id}/children/{child_id}` |
+| `unlink_project` | `DELETE /api/projects/{project_id}/children/{child_id}` |
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"link_project","arguments":{"project_id":1,"child_id":2,"confirm":true}}}
+```
+
 ## 프로젝트 간 태스크 이동
 
 `POST /api/projects/{project_id}/tasks/transfer`에 `{"destination_project_id": 2, "task_ids": [10, 11]}`을 전달합니다. ID는 실제 출발 태스크와 대상 프로젝트로 바꾸세요. 응답에는 `moved_count`가 포함됩니다. 호출자는 두 프로젝트 모두에서 편집 권한이 필요합니다. 선택한 태스크와 하위 작업의 식별자와 이력은 유지되고 태그는 이름을 기준으로 이동합니다. 진행 중인 태스크의 담당자가 대상 멤버가 아니면 담당자가 해제되고 대기열로 돌아갑니다. 이동 대상 밖의 태스크와 연결된 연관 관계는 제거됩니다.

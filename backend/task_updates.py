@@ -165,7 +165,9 @@ def router_for(main):
 
     def check_owner_transfer(db, project_id, member_id, user):
         project = main.require_manager(db, project_id, user)
-        if not user["is_admin"] and project["owner_id"] != user["id"]:
+        if not project["direct_admin"] or (project["owner_id"] != user["id"] and not db.execute(
+            "SELECT 1 FROM users WHERE id=%s AND is_admin", (user["id"],)
+        ).fetchone()):
             raise HTTPException(403, "Only the owner or a system administrator can transfer ownership.")
         project_member(db, project_id, member_id)
         return project
@@ -194,6 +196,7 @@ def router_for(main):
     def member_role(project_id: main.TaskId, member_id: main.TaskId, data: RoleInput, user: main.User):
         with main.connect() as db:
             project=main.require_manager(db,project_id,user)
+            main.require_direct_admin_for_self_grant(project, user, member_id, data.role)
             project_member(db,project_id,member_id)
             if project["owner_id"]==member_id and data.role!="admin":
                 raise HTTPException(409,"The owner must be an administrator.")

@@ -164,6 +164,22 @@ Bookmark or share the URL to return to the same tab and tag filters. In **All ta
 
 Shortcuts work when you are not typing in a field or in a dialog: `/` searches tasks, `n` creates a task, `g` then `b`, `l`, `t` or `w` jumps to the board, All tasks, tree or Gantt chart, and `?` lists them.
 
+## Project hierarchy
+
+1. Open **Project settings → Relationships**. Choose a parent or child and confirm the link. You need direct administrator access to both active projects. If you can create projects, you can create a child here. If linking fails, retry the link using the project already created.
+2. Check the inherited administrators. Owners and administrators of every active ancestor can administer the child, including its administrator-only documents. Developers do not inherit access. An inherited role alone cannot change links, archive or delete the project, transfer ownership or grant yourself direct administrator status.
+3. Switch from cards to **Hierarchy** on Home. Each parent lists its children. The dashboard can show one project or include its descendants in both project and developer views.
+
+![Project settings showing three linked children](images/user-guide/en/relationships.webp)
+
+Inside a project, **Include subprojects** opens a read-only combined view. Compare progress in Overview, browse tasks by project on the board, tree, Gantt chart and task list, or review workload, documents and work schedules. Open a task to work in its original project. Project-level actions such as creating a task and CSV export still target the current project.
+
+![Current and combined progress with a per-project breakdown](images/user-guide/en/rollup.webp)
+
+The combined view averages visible leaf tasks, excluding rejected work. Each project counts once even when several paths lead to it. The default single-project view retains its original hierarchical progress calculation.
+
+Unlinking removes only that path of inherited access. Archiving pauses inheritance through that project until restoration. Deleting a parent removes its links. Children keep their owners, members, tasks, tags, documents and feature settings.
+
 ## Working across projects
 
 ### Project tags and filters

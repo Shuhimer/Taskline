@@ -24,13 +24,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import bulk, jobs, totp, recurring, task_routes, project_admin, project_labels, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
+    from . import bulk, jobs, totp, recurring, task_routes, project_relations, project_admin, project_labels, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
     import recurring
     import task_routes
     import project_admin
+    import project_relations
     import project_labels
     import auth_routes
     import task_updates
@@ -407,15 +408,18 @@ def get_project(db, project_id, user, *, lock=False):
     db.execute("SELECT set_config('taskline.actor',%s,true)", (str(user["id"]),))
     query = "SELECT id, name, description, owner_id, public_intake, roster_enabled, documents_enabled, archived_at FROM projects WHERE id=%s"
     project = db.execute(query + (" FOR UPDATE" if lock else " FOR SHARE"), (project_id,)).fetchone()
-    role = db.execute("SELECT taskline_project_role(%s,%s) AS role", (project_id, user["id"])).fetchone()["role"] if project else None
-    if not project or role is None:
+    if not project:
+        raise HTTPException(404, "Project not found.")
+    access = db.execute("""SELECT taskline_project_role(%(project)s,%(actor)s) AS role,
+                            coalesce(taskline_direct_project_role(%(project)s,%(actor)s)='admin', false) AS direct_admin""",
+                        {"project": project_id, "actor": user["id"]}).fetchone()
+    role = access["role"]
+    if role is None:
         raise HTTPException(404, "Project not found.")
     project["role"] = role
+    project["direct_admin"] = access["direct_admin"]
     project["archived"] = project.pop("archived_at") is not None
-    # An archived project is read-only for every role; only its owner or administrators may restore it.
-    project["can_manage_lifecycle"] = role == "admin" if not project["archived"] else bool(
-        user.get("is_admin") or project["owner_id"] == user["id"] or db.execute(
-            "SELECT 1 FROM project_members WHERE project_id=%s AND user_id=%s AND role='admin'", (project_id, user["id"])).fetchone())
+    project["can_manage_lifecycle"] = project["direct_admin"]
     # Archived users have the viewer write policy, but their read scope can be narrower.
     read_role = role
     if project["archived"]:
@@ -434,6 +438,11 @@ def require_manager(db, project_id, user, *, lock=True):
     if project["role"] != "admin":
         raise HTTPException(403, "Project administrator access is required.")
     return project
+
+
+def require_direct_admin_for_self_grant(project, user, member_id, role):
+    if member_id == user["id"] and role == "admin" and not project["direct_admin"]:
+        raise HTTPException(403, "Direct project administrator access is required to grant yourself the administrator role.")
 
 
 def configured_directory(request: Request):
@@ -856,6 +865,7 @@ app.include_router(task_files.router_for(sys.modules[__name__]))
 app.include_router(agent_chat.router_for(sys.modules[__name__]))
 app.include_router(task_updates.router_for(sys.modules[__name__]))
 app.include_router(auth_routes.router_for(sys.modules[__name__]))
+app.include_router(project_relations.router_for(sys.modules[__name__]))
 app.include_router(project_admin.router_for(sys.modules[__name__]))
 app.include_router(project_labels.router_for(sys.modules[__name__]))
 app.include_router(task_routes.router_for(sys.modules[__name__]))

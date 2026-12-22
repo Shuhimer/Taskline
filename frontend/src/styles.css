@@ -1183,3 +1183,13 @@ dialog:has(.project-members-table) {width:min(62rem,calc(100% - 2rem))}
 .project-members-table .member-actions select {min-width:8rem}
 .project-members-table .member-actions .form p {position:absolute;right:0;top:100%;z-index:3;background:var(--c-b-ffffff);padding:.3rem;white-space:normal;min-width:10rem}
 .project-members-table .member-actions .form:last-child button {color:#ae3925}
+
+.project-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}

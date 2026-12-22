@@ -11,7 +11,9 @@ import {
 import { textMatcher } from './search'
 import { api } from './api'
 import { Dashboard, ProjectInsight, TagFilters, tagMatches } from './insights'
+import { projectScope } from './descendants'
 import { useProjectScreen } from './task-screen'
+import { HomeHierarchy, ProjectHierarchySwitch } from './home-hierarchy'
 import { MyRequests } from './my-requests'
 import { resetAgentStore } from './agent-store'
 import { ActionMenu, AgentButton, Brand, Dialog, Empty, IncludeClosed, isClosed } from './ui'
@@ -37,7 +39,9 @@ const tabItems = [
 ]
 
 
-function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
+const ProjectRollup = React.lazy(() => import('./project-rollup').then(module => ({ default: module.ProjectRollup })))
+
+function Workspace({ openLink, selectProject, wikiNavigation, screenCommand, reportScreen, dashboardView, deadline, closeDeadline, reloadProjects, projects, onTransferComplete, agentOpen, openAgent, project, user, openHome, openNavigation, onExpired }) {
   const [data, setData] = useState(null)
   const [selectedTab, setTab] = useState(() => { const params = new URLSearchParams(location.search); return params.has('document') || params.has('wiki') || params.has('wiki_page') ? 'documents' : readViewParams(location.search).tab || 'board' })
   const [screenDetails, setScreenDetails] = useState(null)
@@ -142,7 +146,22 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
       setTab('tasks')
     })
   }
-  const tab = (selectedTab === 'roster' && !data?.project.roster_enabled) || (selectedTab === 'documents' && data && !data.project.documents_enabled && !data.project.shared_documents_available) ? 'board' : selectedTab
+  const [combined, setCombined] = useState(false)
+  const scope = useMemo(() => projectScope(projects, project), [projects, project])
+  const hasChildren = scope.length > 1 && !deadline && !data?.project.archived && data?.project.role !== 'requester'
+  const includeDescendants = combined && hasChildren
+  useEffect(() => {
+    if (!includeDescendants) return
+    const update = () => { if (!document.hidden) reloadProjects() }
+    const timer = setInterval(update, 30000)
+    window.addEventListener('focus', update)
+    return () => { clearInterval(timer); window.removeEventListener('focus', update) }
+  }, [includeDescendants, reloadProjects])
+  const showRoster = data?.project.roster_enabled || (includeDescendants && scope.slice(1).some(item => item.roster_enabled))
+  const showDocuments = data?.project.documents_enabled || data?.project.shared_documents_available ||
+    (includeDescendants && data?.project.documents_available && scope.slice(1).some(item => item.documents_enabled))
+  const tab = (selectedTab === 'roster' && !showRoster) || (selectedTab === 'documents' && data && !showDocuments)
+    ? 'board' : selectedTab
   useEffect(() => {
     setNotice(previous => previous?.error ? previous : null)
   }, [tab])
@@ -189,14 +208,15 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const view = deadline ? dashboardView : tab
   const screen = { view, task_id: current?.id ?? null }
-  if (!deadline && data && tab !== 'insight' && tab !== 'roster' && tab !== 'documents') {
+  if (includeDescendants) screen.include_descendants = true
+  if (!includeDescendants && !deadline && data && tab !== 'insight' && tab !== 'roster' && tab !== 'documents') {
     screen.tag_ids = selectedTags
     screen.include_closed = tab === 'tasks' ? ['done', 'rejected', 'all'].includes(taskFilter) : tab !== 'board' && includeClosed
     if (tab === 'board') screen.leaf_only = true
     if (tab === 'tasks') Object.assign(screen, { status: taskFilter || 'open', leaf_only: leafOnly })
     if (tab === 'wbs') Object.assign(screen, wbsDetails)
   }
-  if (!deadline && data && screenDetails?.view === tab) Object.assign(screen, screenDetails)
+  if (!includeDescendants && !deadline && data && screenDetails?.view === tab) Object.assign(screen, screenDetails)
   const snapshot = JSON.stringify({ projectId: project.id, screen, taskTitle: current?.title,
     wbsScopes: view === 'wbs' ? visibleTasks.filter(task => !task.is_leaf).map(task => task.id) : undefined })
   useLayoutEffect(() => {
@@ -232,7 +252,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'recurring' && <RecurringDialog path={path} tasks={data.tasks} close={closeDialog} onChanged={refresh} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings labels={(projects?.find(item => item.id === project.id)?.labels ?? []).map(label => label.name)} labelSuggestions={labelOptions(projects, locale).map(label => label.name)} initialSection={dialog.section} openGlobalMcp={user.is_admin ? () => setDialog({ kind: 'global-mcp' }) : undefined} close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings projects={projects} selectProject={selectProject} labels={(projects?.find(item => item.id === project.id)?.labels ?? []).map(label => label.name)} labelSuggestions={labelOptions(projects, locale).map(label => label.name)} initialSection={dialog.section} openGlobalMcp={user.is_admin ? () => setDialog({ kind: 'global-mcp' }) : undefined} close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
           {dialog?.kind === 'global-mcp' && user.is_admin && <Dialog title={t("Global permissions")} close={() => setDialog({ kind: 'members', section: 'features' })}>
             <CreationSettings documentMcpOnly />
           </Dialog>}
@@ -283,18 +303,25 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
         {data && <>
 
           <div className="workspace-navigation"><nav className="view-tabs" aria-label={t("Project views")}>
-            {[...(requesterRole ? [{ id: 'requests', label: t('My requests', '내 요청', '自分の依頼'), icon: ClipboardList }] : []), ...tabItems, ...((data.project.documents_enabled || (guest && data.project.shared_documents_available)) ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(data.project.roster_enabled ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
+            {[...(requesterRole ? [{ id: 'requests', label: t('My requests', '내 요청', '自分の依頼'), icon: ClipboardList }] : []), ...tabItems, ...(showDocuments ? [{id:'documents',label:t('Documents', '문서', '文書'),icon:Folder}] : []), ...(showRoster ? [{id:'roster',label:t("Work schedule"),icon:CalendarDays}] : [])].map(({ id, label, icon: Icon }) => (
               <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => id === tab ? undefined : id === 'tasks' ? openTasks() : wikiNavigation.requestLeave(() => setTab(id))}><Icon size={18} />{label}</button>
             ))}
           </nav>
-          {tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
-          {tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
+          {hasChildren && <label className="project-scope-switch"><input type="checkbox" checked={includeDescendants}
+            onChange={() => wikiNavigation.requestLeave(() => setCombined(!includeDescendants))} />
+            {t('Include subprojects', '하위 프로젝트 포함', '子プロジェクトを含める')} ({scope.length - 1})</label>}
+          {!includeDescendants && tab !== 'roster' && tab !== 'insight' && tab !== 'documents' && <TagFilters key={tab} tags={data.tags} selected={selectedTags} setSelected={setTagIds} />}
+          {!includeDescendants && tab !== 'roster' && <><button className="summary-toggle" aria-expanded={summaryOpen} aria-controls="workspace-summary" onClick={() => setSummaryOpen(!summaryOpen)}>
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
           <div id="workspace-summary" hidden={!summaryOpen}>{data.project.description && <Description>{data.project.description}</Description>}{t("Leaf tasks: ", "최하위 태스크: ", "末端タスク: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}
             <div>{t("Progress averages each task’s non-rejected children equally, then averages the top-level tasks.", "진행률은 반려되지 않은 각 하위 태스크를 동일하게 평균한 후 최상위 태스크의 평균을 계산합니다.", "進捗率は却下されていない各子タスクを均等に平均し、その後、最上位タスクを平均します。")}</div></div></>}
           </div>
 
+          {includeDescendants ? <React.Suspense fallback={<p role="status">{t('Loading projects.')}</p>}>
+            <ProjectRollup project={data.project} projects={scope} data={data} view={tab} refreshKey={projects}
+              openProject={selectProject} openTask={(pid, tid) => openLink('/projects/' + pid + '?task=' + tid)} />
+          </React.Suspense> : <>
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board onScreenDetails={setScreenDetails} tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree onScreenDetails={setScreenDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
@@ -312,6 +339,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
               initialPageId={Number(locationParams.get('wiki_page')) || null} initialPageRevision={locationParams.get('wiki_page_revision')} />
           </React.Suspense>}
           {tab === 'team' && <Team onScreenDetails={setScreenDetails} filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
+          </>}
           {taskDialogs}
         </>}
       </div>
@@ -325,6 +353,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
 
 function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
   const [search, setSearch] = useState('')
+  const [hierarchy, setHierarchy] = useState(false)
   const matchesText = textMatcher(search)
   const matchingIds = filterIds(labels, selected)
   const matches = projects?.filter(project => matchesLabels(project, matchingIds) && matchesText(project.name, project.description))
@@ -337,14 +366,14 @@ function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissi
     </header>
     <div className="workspace home-workspace">
       {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label={t("Search projects")} placeholder={t("Search name or description")} value={search} onChange={e => setSearch(e.target.value)} /></label>
-        <ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={matches.length} total={projects.length} /></div>}
+        <ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={matches.length} total={projects.length} /><ProjectHierarchySwitch hierarchy={hierarchy} setHierarchy={setHierarchy} /></div>}
       {!!projects?.length && !matches.length && <Empty icon={Search} title={t("No projects match.")} action={<div className="label-filter">
         {search && <button className="button secondary" onClick={() => setSearch('')}>{t("Clear search")}</button>}
         {selected.length > 0 && <button className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>}</div>} />}
       {missingProject && <p className="error home-error" role="alert">{t("Project not found. Choose one below.")}</p>}
       {projects?.length === 0 && <Empty icon={FolderOpen} title={t("No projects yet.")} text={openProject ? t("Create a project to get started.") : t("Ask a project administrator to add you.")} />}
       {!projects && !error && <p role="status" className="muted">{t("Loading projects.")}</p>}
-      {!!matches?.length && <div className="home-projects">
+      {!!matches?.length && (hierarchy ? <HomeHierarchy projects={matches} selectProject={selectProject} /> : <div className="home-projects">
         {matches.map((project) => (
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
@@ -353,7 +382,7 @@ function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissi
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
-      </div>}
+      </div>)}
     </div>
   </main>
 }
@@ -472,8 +501,8 @@ function SignedIn({ user, onExpired }) {
 
   const project = projects?.find(({ id }) => id === active)
   const agentProject = project || deadline?.project
-  const agentAccess = agentProject ? agentProject.role : JSON.stringify([user.is_admin,
-    projects?.map(item => [item.id, item.role]).sort((a, b) => a[0] - b[0])])
+  const agentAccess = JSON.stringify([user.is_admin, agentProject?.role,
+    projects?.map(item => [item.id, item.role, item.direct_admin, item.parent_ids]).sort((a, b) => a[0] - b[0])])
   const globalView = dashboard ? 'dashboard_' + dashboardView : 'home'
   const agentContext = agentProject && workspaceScreen?.projectId === agentProject.id ? workspaceScreen : null
   const screen = agentContext?.screen ?? (!agentProject && projectScreen?.view === globalView
@@ -568,7 +597,7 @@ function SignedIn({ user, onExpired }) {
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
       {error && !(dashboard && !projects && labelFilter.length) && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
-      {project ? <Workspace key={project.id + ':' + linkRevision} wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} project={project} user={user} openHome={openHome}
+      {project ? <Workspace openLink={openLink} selectProject={selectProject} key={project.id + ':' + linkRevision} wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>

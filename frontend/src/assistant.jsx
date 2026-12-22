@@ -9,6 +9,13 @@ import { proposalExecution, proposalReview } from './proposal-review'
 import * as store from './agent-store'
 
 const labels = {
+  project_hierarchy: tr('Project hierarchy', '프로젝트 계층', 'プロジェクト階層'),
+  parent_projects: tr('Parent projects', '상위 프로젝트', '親プロジェクト'),
+  child_projects: tr('Child projects', '하위 프로젝트', '子プロジェクト'),
+  project_rollup: tr('Combined progress', '통합 진행률', '全体の進捗'),
+  inherited_permissions: tr('Inherited permissions', '상속 권한', '継承した権限'),
+  link_project: tr('Link child project', '하위 프로젝트 연결', '子プロジェクトを接続'),
+  unlink_project: tr('Unlink child project', '하위 프로젝트 연결 해제', '子プロジェクトの接続解除'),
   transfer_tasks: tr("Move tasks to another project", "다른 프로젝트로 태스크 이동", "タスクを別のプロジェクトへ移動"),
   toggle_roster_batch: tr("Toggle work schedule", "근무 일정 전환", "勤務予定の切り替え"),
   reset_roster_month: tr("Reset monthly schedule", "월 근무표 초기화", "月間勤務表をリセット"),
@@ -88,6 +95,8 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
   }
   const target = action.path + (query.size ? '?' + query.toString() : '')
   const warning = {
+    link_project: tr('Parent administrators gain access to this project and its descendants, including administrator-only documents.', '상위 관리자에게 이 프로젝트와 모든 하위 프로젝트의 관리자 전용 문서까지 공개됩니다.', '親の管理者が子孫の管理者専用文書にもアクセスできるようになります。'),
+    unlink_project: tr('Only access inherited through this link is removed.', '이 연결을 통해 상속된 권한만 회수합니다.', 'この接続を通じて継承された権限のみが解除されます。'),
     create_task_from_document: tr('Project members can read the new task, even if the source is restricted.', '원본 문서의 공개 범위와 관계없이 프로젝트 멤버가 새 태스크의 내용을 볼 수 있습니다.', '元の文書に制限があってもプロジェクトメンバーが新しいタスクを閲覧できます。'),
     create_document_version_markdown: tr('The new version inherits the document audience. On public documents this includes guests.', '새 버전에는 기존 문서의 공개 범위가 적용됩니다. 전체 공개 문서라면 게스트도 볼 수 있습니다.', '新しい版は文書の公開範囲を引き継ぎます。全員に公開された文書はゲストも閲覧できます。'),
     update_wiki_draft: tr('This replaces the entire draft. Review the text before applying.', '초안 전체가 교체됩니다. 적용하기 전에 내용을 확인하세요.', '下書き全体を置き換えます。適用前に内容を確認してください。'),
@@ -222,6 +231,7 @@ function starterPrompts(screen, project, documentAccess) {
 }
 
 function scopeLabel(screen) {
+  if (screen?.include_descendants) return tr('Including subprojects', '하위 프로젝트 포함', '子プロジェクトを含む')
   const details = []
   const counts = [
     [screen.visible_project_count, tr('Projects', '프로젝트', 'プロジェクト')],
