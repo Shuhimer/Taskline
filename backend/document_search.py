@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import time
@@ -173,6 +174,35 @@ def retry_delay(failures):
     return min(60, 2 ** min(failures, 6))
 
 
+_stop = False
+
+
+def request_stop(*_):
+    """Signal handler: finish the current job, then leave the loop. Python as PID 1 would otherwise ignore SIGTERM."""
+    global _stop
+    _stop = True
+
+
+def pause(seconds):
+    """Sleep in short steps so a stop request is noticed within a second."""
+    until = time.monotonic() + seconds
+    while not _stop and (left := until - time.monotonic()) > 0:
+        time.sleep(min(1, left))
+
+
+def health():
+    """Exit status for the container health check: did the worker report within the expected time?"""
+    if __package__:
+        from . import ops
+    else:
+        import ops
+    if "document_worker" not in ops.optional_jobs():
+        return 0
+    with connect() as db:
+        fresh = db.execute("SELECT 1 FROM job_heartbeats WHERE name='document_worker' AND last_success_at > now()-interval '5 minutes'").fetchone()
+    return 0 if fresh else 1
+
+
 def worker(once=False):
     if __package__:
         from .app import heartbeat
@@ -182,7 +212,7 @@ def worker(once=False):
     failures = 0
     enabled = os.getenv('TASKLINE_DOCUMENTS_ENABLED', '').lower() == 'true'
     cleanup_only = not enabled and os.getenv('TASKLINE_ATTACHMENTS_EXTERNAL', '').lower() == 'true'
-    while True:
+    while not _stop:
         if last_cleanup is None or time.monotonic() - last_cleanup >= 60:
             try:
                 if __package__:
@@ -207,7 +237,7 @@ def worker(once=False):
             # Report only real cleanup passes when there is no indexing queue.
             if once:
                 return
-            time.sleep(60)
+            pause(60)
             continue
         try:
             processed = process_one()
@@ -219,11 +249,13 @@ def worker(once=False):
                 heartbeat("document_worker", 60, "document job processing failed")
             if once:
                 raise
-            time.sleep(retry_delay(failures))
+            pause(retry_delay(failures))
             continue
         failures = 0
         if enabled:
             heartbeat("document_worker", 60)
+        if _stop:
+            return
         if not processed:
             try:
                 if __package__:
@@ -237,6 +269,8 @@ def worker(once=False):
                 log.exception('Wiki indexing failed')
                 if once:
                     raise
+        if _stop:
+            return
         try:
             if __package__:
                 from . import document_recommendations
@@ -252,7 +286,7 @@ def worker(once=False):
         if once:
             return
         if not processed:
-            time.sleep(3)
+            pause(3)
 
 
 def install_document_search(app):
@@ -470,9 +504,13 @@ def install_document_search(app):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['worker'])
+    parser.add_argument('command', choices=['worker', 'health'])
     parser.add_argument('--once', action='store_true')
     args = parser.parse_args()
+    if args.command == 'health':
+        sys.exit(health())
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
     worker(args.once)
 
 

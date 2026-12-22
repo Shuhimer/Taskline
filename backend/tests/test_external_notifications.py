@@ -1,6 +1,7 @@
 """PostgreSQL tests: webhook / e-mail delivery of notifications."""
 import os
 import threading
+import time
 import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -130,6 +131,51 @@ class DeliveryTest(unittest.TestCase):
         ext.run_once(app.connect)
         self.assertEqual(ext.run_once(app.connect), 0)
         self.assertEqual(self.statuses()[0][:2], ('pending', 1))
+
+    def slow_channel(self):
+        """A second account whose webhook is slow, with more notifications than one pass may take."""
+        with app.connect() as db:
+            uid = db.execute("INSERT INTO users(name,email,password_hash) VALUES('S','s@example.test','x') RETURNING id").fetchone()['id']
+            db.execute("INSERT INTO notification_channels(user_id,kind,target) VALUES(%s,'webhook','https://slow.test/')", (uid,))
+            for _ in range(ext.BATCH + 5):
+                app.notifications.notify(db, uid, 'comment', title='Slow')
+
+    def test_a_slow_channel_neither_fills_the_batch_nor_delays_others(self):
+        self.slow_channel()
+        self.save()
+        self.notify()
+        order, connections = [], []
+
+        def post(url, payload):
+            if 'slow' in url:
+                with psycopg.connect(self.url, autocommit=True) as db:  # nobody may hold a transaction while sending
+                    connections.extend(db.execute("""SELECT state FROM pg_stat_activity WHERE state LIKE 'idle in transaction%%'
+                        AND query LIKE '%%notification_channels%%'""").fetchall())
+                time.sleep(0.3)
+            order.append('slow' if 'slow' in url else 'fast')
+
+        with mock.patch.object(ext, 'post_webhook', post):
+            self.assertEqual(ext.run_once(app.connect), ext.PER_CHANNEL + 1)
+        self.assertEqual(order, ['fast'] + ['slow'] * ext.PER_CHANNEL)
+        self.assertEqual(connections, [])
+
+    def test_stopping_hands_back_unsent_deliveries(self):
+        self.slow_channel()
+        stopping = threading.Event()
+        with mock.patch.object(ext, 'post_webhook', side_effect=lambda *_: stopping.set()) as post:
+            ext.run_once(app.connect, stopping)
+        post.assert_called_once()
+        self.assertEqual(sorted(set(self.statuses())), [('pending', 0, None), ('sent', 1, None)])
+
+    def test_late_result_does_not_overwrite_a_newer_claim(self):
+        self.save()
+        self.notify()
+        with app.connect() as db:
+            item, = ext.claim(db)
+            db.execute('UPDATE notification_deliveries SET attempts=attempts+1')
+        Receiver.status = 500
+        ext.process(app.connect, item)
+        self.assertEqual(self.statuses(), [('pending', 2, None)])
 
     def test_email_goes_through_smtp(self):
         self.save('email')

@@ -29,7 +29,7 @@ class WorkerResilienceTest(unittest.TestCase):
         outcomes = [RuntimeError("db gone"), RuntimeError("db gone"), True, Stop()]
         delays = []
         with mock.patch.object(document_search, "process_one", side_effect=outcomes), \
-                mock.patch.object(document_search.time, "sleep", side_effect=delays.append):
+                mock.patch.object(document_search, "pause", side_effect=delays.append):
             with self.assertRaises(Stop):
                 document_search.worker()
         self.assertEqual(delays, [2, 4])  # the successful pass processed a job, so it does not sleep
@@ -63,6 +63,16 @@ class WorkerResilienceTest(unittest.TestCase):
                     mock.patch("backend." + module + ".process_one", side_effect=RuntimeError("db gone")):
                 with self.assertRaisesRegex(RuntimeError, "db gone"):
                     document_search.worker(once=True)
+
+    def test_stop_request_finishes_the_current_job_and_leaves(self):
+        def job():
+            document_search.request_stop()
+            return True
+
+        self.addCleanup(setattr, document_search, "_stop", False)
+        with mock.patch.object(document_search, "process_one", side_effect=job) as process:
+            document_search.worker()
+        process.assert_called_once()
 
     def test_delay_is_capped(self):
         self.assertEqual([document_search.retry_delay(n) for n in (1, 2, 5, 6, 20)], [2, 4, 32, 60, 60])

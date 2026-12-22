@@ -78,6 +78,16 @@ def job_status(db):
     return result
 
 
+def background_problems(db):
+    """Backlogs and failures shown in the status panel and exported as metrics."""
+    deliveries = db.execute("""SELECT count(*) FILTER (WHERE status='pending') AS pending,
+        count(*) FILTER (WHERE status='failed' AND created_at > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
+    # Waiting for an open task or an archived project is intended, not an error.
+    rules = db.execute("""SELECT count(*) AS n FROM recurring_rules WHERE last_error NOT IN ('previous_open','project_archived')
+        AND (enabled OR last_error='schedule_invalid')""").fetchone()["n"]
+    return {"deliveries": deliveries, "recurring_rules_with_errors": rules}
+
+
 def audit(db, actor_id, action, *, project_id=None, target_user_id=None, **detail):
     db.execute("INSERT INTO audit_log(actor_id,action,project_id,target_user_id,detail) VALUES(%s,%s,%s,%s,%s::jsonb)",
                (actor_id, action, project_id, target_user_id, json.dumps(detail)))
@@ -159,7 +169,9 @@ class Metrics:
         lines += [f'taskline_http_request_seconds_bucket{{le="+Inf"}} {self.count}',
                   f"taskline_http_request_seconds_sum {self.sum:.6f}", f"taskline_http_request_seconds_count {self.count}"]
         for name, value in extra:
-            lines += [f"# TYPE {name} gauge", f"{name} {value}"]
+            lines.append(f"# TYPE {name} gauge")
+            # A dict holds one value per background job.
+            lines += [f'{name}{{job="{job}"}} {n}' for job, n in value.items()] if isinstance(value, dict) else [f"{name} {value}"]
         return "\n".join(lines) + "\n"
 
 

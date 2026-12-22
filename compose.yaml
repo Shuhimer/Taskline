@@ -63,6 +63,14 @@ services:
     volumes:
       - taskline-documents:${TASKLINE_DOCUMENT_DIR:-/var/lib/taskline/documents}
     command: ["python", "document_search.py", "worker"]
+    # On shutdown the worker finishes its current document or overview first.
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "python", "document_search.py", "health"]
+      interval: 60s
+      timeout: 15s
+      start_period: 120s
+      retries: 3
     depends_on:
       api:
         condition: service_healthy

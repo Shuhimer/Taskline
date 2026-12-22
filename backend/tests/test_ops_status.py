@@ -1,6 +1,7 @@
 """PostgreSQL tests: readiness, job heartbeats and the administrator status."""
 import asyncio
 import os
+import re
 import unittest
 import uuid
 from pathlib import Path
@@ -109,6 +110,36 @@ class StatusTest(unittest.TestCase):
             self.assertIn('document_worker', self.jobs())
             self.assertNotIn('overview_generation', self.jobs())
 
+    def test_metrics_export_job_health_and_failures(self):
+        ops.beat(app.connect, 'cleanup', 3600)
+        with app.connect() as db:
+            pid = db.execute("INSERT INTO projects(name) VALUES('P') RETURNING id").fetchone()['id']
+            for error, enabled in (('create_failed', True), ('schedule_invalid', False), ('previous_open', True), (None, True)):
+                db.execute("""INSERT INTO recurring_rules(project_id,name,cron,title,next_run_at,last_error,enabled)
+                    VALUES(%s,'r','0 9 * * *','r',now(),%s,%s)""", (pid, error, enabled))
+        request = mock.Mock(headers={'authorization': 'Bearer secret'})
+        route = next(r for r in app.lifecycle.router_for(app).routes if r.path == '/api/metrics')
+        with mock.patch.dict(os.environ, {'TASKLINE_METRICS_TOKEN': 'secret'}), \
+                mock.patch.object(ops, 'STARTED', ops.time.monotonic() - 100000):
+            lines = route.endpoint(request).body.decode().splitlines()
+        for line in ('taskline_job_ok{job="cleanup"} 1', 'taskline_job_ok{job="recurring_scheduler"} 0',
+                     'taskline_job_last_success_age_seconds{job="cleanup"} 0', 'taskline_notification_deliveries_failed_24h 0',
+                     'taskline_recurring_rules_with_errors 2'):
+            self.assertIn(line, lines)
+        self.assertEqual(lines.count('# TYPE taskline_job_ok gauge'), 1)
+
+    def test_worker_health_follows_its_heartbeat(self):
+        from backend import document_search
+        with mock.patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': 'true'}):
+            self.assertEqual(document_search.health(), 1)
+            ops.beat(app.connect, 'document_worker', 60)
+            self.assertEqual(document_search.health(), 0)
+            with app.connect() as db:
+                db.execute("UPDATE job_heartbeats SET last_success_at=now()-interval '1 hour'")
+            self.assertEqual(document_search.health(), 1)
+        with mock.patch.dict(os.environ, {'TASKLINE_DOCUMENTS_ENABLED': '', 'TASKLINE_ATTACHMENTS_EXTERNAL': ''}):
+            self.assertEqual(document_search.health(), 0)
+
     def test_retention_is_configurable_with_floors(self):
         self.assertEqual(ops.retention_days('X_UNSET_RETENTION', 90, 1), 90)
         with mock.patch.dict(os.environ, {'X_R': '400'}):
@@ -124,6 +155,13 @@ class StatusTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {'TASKLINE_AUDIT_RETENTION_DAYS': '60'}), app.connect() as db:
             ops.purge(db)
             self.assertEqual([r['action'] for r in db.execute("SELECT action FROM audit_log").fetchall()], ['new'])
+
+
+class AdvisoryLockTest(unittest.TestCase):
+    def test_each_purpose_has_its_own_lock_number(self):
+        numbers = [n for path in Path(app.__file__).parent.glob('*.py') for n in re.findall(r'advisory_xact_lock\((\d+)\)', path.read_text())]
+        self.assertGreater(len(numbers), 3)
+        self.assertEqual(len(numbers), len(set(numbers)))
 
 
 class RequestIdTest(unittest.TestCase):

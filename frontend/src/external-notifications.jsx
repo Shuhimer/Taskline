@@ -7,6 +7,7 @@ const KIND_LABELS = {
   mention: t('Mentions', '언급', 'メンション'), status_changed: t('Status changes', '상태 변경', 'ステータス変更'),
   request_created: t('New requests', '새 요청', '新しい依頼'), overdue: t('Overdue', '마감 지연', '期限超過'),
   due_soon: t('Due soon', '마감 임박', '期限が近い'), agent_reply: t('AI agent replies', 'AI 에이전트 응답', 'AI エージェントの回答'),
+  recurring_failed: t('Recurring rule failures', '반복 규칙 실패', '繰り返しルールの失敗'),
 }
 
 function ChannelForm({ kind, title, channel, onChange, children }) {

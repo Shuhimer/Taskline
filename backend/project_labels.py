@@ -33,7 +33,7 @@ def project_labels(db, project_id):
 def replace_labels(db, project_id, names):
     """Attach exactly these labels. Existing names are reused regardless of case; unused labels are removed."""
     # One writer at a time, so a label is never removed as unused while another project attaches it.
-    db.execute("SELECT pg_advisory_xact_lock(78516433)")
+    db.execute("SELECT pg_advisory_xact_lock(78516434)")
     db.execute("INSERT INTO project_labels(name) SELECT unnest(%s::text[]) ON CONFLICT (lower(name)) DO NOTHING", (names,))
     db.execute("""DELETE FROM project_label_links x USING project_labels l WHERE l.id=x.label_id AND x.project_id=%s
         AND NOT lower(l.name)=ANY(SELECT lower(n) FROM unnest(%s::text[]) n)""", (project_id, names))

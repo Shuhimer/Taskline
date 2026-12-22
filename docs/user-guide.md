@@ -249,6 +249,7 @@ Project owners and developers see **Recurring & templates** in the project heade
 - If the server was down for several periods, only one set of tasks is created and the schedule moves to the next future time.
 - *Skip a run while the previous task is still open* decides what happens when the task from an earlier run is still *To do* or *In progress*. Off (the default): a new task is created every time. On: that run is skipped and the rule shows why.
 - Runs are skipped while the project is archived and continue after it is restored. If the rule's author leaves the project or loses developer access, or its template is deleted, the rule is paused and shows the reason; fix the cause (for example, choose another template) and select **Resume**.
+- If creating the tasks fails, Taskline retries after 1, 5 and 15 minutes. If the last retry also fails, the rule waits for its next scheduled time and its author gets a notification.
 - **Run now** creates the tasks immediately as you without changing the schedule. **Pause**, **Edit** and **Delete** are available to the rule's author and to project owners; other developers can see rules but not change them. Deleting a rule keeps the tasks it already created.
 - A project can have up to 50 rules. Changes are recorded in the audit log.
 

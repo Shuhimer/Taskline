@@ -28,6 +28,8 @@ const reasons = {
   author_missing: t('Stopped: the rule’s author no longer exists.', '중지됨: 규칙 작성자가 더 이상 없습니다.', '停止: ルールの作成者が存在しません。'),
   author_no_access: t('Stopped: the rule’s author no longer has developer access.', '중지됨: 규칙 작성자가 더 이상 개발자 권한이 없습니다.', '停止: ルールの作成者が開発者権限を失いました。'),
   template_missing: t('Stopped: the template was deleted.', '중지됨: 템플릿이 삭제되었습니다.', '停止: テンプレートが削除されました。'),
+  create_retrying: t('Could not create the tasks. Trying again shortly.', '작업을 만들지 못했습니다. 잠시 후 다시 시도합니다.', 'タスクを作成できませんでした。まもなく再試行します。'),
+  schedule_invalid: t('Stopped: the schedule or time zone is no longer valid.', '중지됨: 일정이나 시간대가 더 이상 유효하지 않습니다.', '停止: スケジュールまたはタイムゾーンが無効になりました。'),
   create_failed: t('The last run could not create its tasks.', '마지막 실행에서 작업을 만들지 못했습니다.', '前回の実行でタスクを作成できませんでした。'),
 }
 

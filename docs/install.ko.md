@@ -113,6 +113,10 @@ docker compose -f compose.external.yaml up --build -d
 
 두 Compose 구성은 API 환경 변수를 선택적으로 `.env` 또는 `TASKLINE_ENV_FILE`로 지정한 파일에서 읽습니다. `DATABASE_URL`, `TASKLINE_AUTO_MIGRATE`, 포트처럼 Compose가 치환하는 값은 셸 환경 또는 Compose의 `.env`에 지정해야 하며 `TASKLINE_ENV_FILE`만으로는 치환되지 않습니다. Compose에 명시된 환경 항목이 API 환경 파일보다 우선합니다.
 
+## 모니터링
+
+API 환경 파일에 `TASKLINE_METRICS_TOKEN`을 설정하면 `Authorization: Bearer <token>`으로 `GET /api/metrics`(Prometheus 형식)를 조회할 수 있습니다. 백그라운드 작업 상태, 문서 색인 대기와 실패, 외부 알림 대기와 실패, 오류가 난 반복 규칙 수를 제공합니다. `taskline_job_ok == 0`에 경보를 설정하세요.
+
 ## 선택 기능: 프로젝트 문서
 
 문서 기능은 기본적으로 꺼져 있습니다. API 환경 파일에 `TASKLINE_DOCUMENTS_ENABLED=true`를 설정하고 `docker compose --profile documents up --build -d`로 선택적 워커를 시작하세요. 외부 DB는 마이그레이션 후 `docker compose -f compose.external.yaml --profile documents up --build -d`를 사용합니다. API와 워커는 동일한 DB, 저장소 설정과 자격 증명이 필요합니다. 워커는 API가 준비된 뒤 문서 인덱싱 작업을 처리합니다.

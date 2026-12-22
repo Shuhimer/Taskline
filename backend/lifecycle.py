@@ -140,10 +140,8 @@ def router_for(main):
         with main.connect() as db:
             jobs = ops.job_status(db)
             queues = document_queues(db) if main.document_storage.enabled() else {}
-            deliveries = db.execute("""SELECT count(*) FILTER (WHERE status='pending') AS pending,
-                count(*) FILTER (WHERE status='failed' AND created_at > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
-            rules = db.execute("SELECT count(*) AS n FROM recurring_rules WHERE enabled AND last_error IS NOT NULL").fetchone()["n"]
-        return {"jobs": jobs, "document_queues": queues, "deliveries": deliveries, "recurring_rules_with_errors": rules}
+            problems = ops.background_problems(db)
+        return {"jobs": jobs, "document_queues": queues, **problems}
 
     @router.get("/api/metrics", include_in_schema=False)
     def metrics(request: Request):
@@ -154,7 +152,17 @@ def router_for(main):
         with main.connect() as db:
             pending = db.execute("SELECT count(*) AS n FROM agent_history WHERE status='pending' AND coalesce(heartbeat_at,created_at) > now() - interval '2 minutes'").fetchone()["n"]
             jobs = db.execute("SELECT count(*) AS n FROM document_jobs WHERE status IN ('pending','processing')").fetchone()["n"] if db.execute("SELECT to_regclass('document_jobs') AS t").fetchone()["t"] else 0
-        return Response(ops.metrics.render([("taskline_agent_replies_pending", pending), ("taskline_document_jobs_queued", jobs)]),
+            failed = db.execute("""SELECT count(*) AS n FROM document_jobs WHERE status='failed' AND updated_at > now() - interval '24 hours'""").fetchone()["n"]
+            background = ops.job_status(db)
+            problems = ops.background_problems(db)
+        return Response(ops.metrics.render([
+            ("taskline_agent_replies_pending", pending), ("taskline_document_jobs_queued", jobs),
+            ("taskline_document_jobs_failed_24h", failed),
+            ("taskline_job_ok", {name: int(job["ok"]) for name, job in background.items()}),
+            ("taskline_job_last_success_age_seconds", {name: job["age_seconds"] for name, job in background.items() if job["age_seconds"] is not None}),
+            ("taskline_notification_deliveries_pending", problems["deliveries"]["pending"]),
+            ("taskline_notification_deliveries_failed_24h", problems["deliveries"]["failed_24h"]),
+            ("taskline_recurring_rules_with_errors", problems["recurring_rules_with_errors"])]),
                         media_type="text/plain; version=0.0.4")
 
     return router

@@ -17,6 +17,7 @@ function describe(item) {
     case 'overdue': return title + tr('is overdue (due ', '마감이 지났습니다 (마감일 ', 'は期限を過ぎています (期限 ') + item.body + ')'
     case 'due_soon': return title + tr('is due soon (', '마감이 임박했습니다 (', 'の期限が近づいています (') + item.body + ')'
     case 'agent_reply': return tr('The AI agent finished answering: ', 'AI 에이전트가 응답을 마쳤습니다: ', 'AI エージェントが回答を完了しました: ') + (item.title || '')
+    case 'recurring_failed': return title + tr('recurring rule could not create its tasks.', '반복 규칙이 작업을 만들지 못했습니다.', '繰り返しルールがタスクを作成できませんでした。')
     default: return item.title || item.kind
   }
 }

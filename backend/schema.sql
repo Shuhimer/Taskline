@@ -843,6 +843,8 @@ CREATE TABLE IF NOT EXISTS recurring_rules (
     created_at timestamptz NOT NULL DEFAULT now(),
     CHECK (template_id IS NOT NULL OR title IS NOT NULL)
 );
+-- Consecutive failed attempts of the current run; the scheduler retries before moving to the next period.
+ALTER TABLE recurring_rules ADD COLUMN IF NOT EXISTS failures integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS recurring_rules_due ON recurring_rules (next_run_at) WHERE enabled;
 CREATE INDEX IF NOT EXISTS recurring_rules_project ON recurring_rules (project_id, id);
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS recurring_rule_id bigint;

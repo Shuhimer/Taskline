@@ -17,6 +17,7 @@ MAX_TEMPLATES = 50
 MAX_RULES = 50
 MAX_ITEMS = 100
 SCHEDULER_INTERVAL_SECONDS = 60
+RETRY_MINUTES = (1, 5, 15)   # after the 1st..3rd failed attempt; the 4th gives up until the next period
 Offset = Annotated[int, Field(ge=-3650, le=3650)]
 
 
@@ -116,8 +117,27 @@ def rule_items(rule, template):
              "parent": None, "start_offset": 0, "due_offset": offset or 0}]
 
 
-def generate(main, db, rule, now, *, advance=True):
-    """Run one rule inside the caller's transaction. Returns the created root ids (empty when skipped)."""
+def record_failure(main, db, rule, now, following):
+    """Retry this run a few times; then wait for the next period and tell the rule's author."""
+    if rule["failures"] < len(RETRY_MINUTES):
+        retry_at = min(now + timedelta(minutes=RETRY_MINUTES[rule["failures"]]), following)
+        db.execute("UPDATE recurring_rules SET next_run_at=%s, failures=failures+1, last_error='create_retrying' WHERE id=%s",
+                   (retry_at, rule["id"]))
+        return "create_retrying"
+    db.execute("UPDATE recurring_rules SET next_run_at=%s, failures=0, last_error='create_failed' WHERE id=%s", (following, rule["id"]))
+    main.notifications.notify(db, rule["created_by"], "recurring_failed", project_id=rule["project_id"], title=rule["name"])
+    return "create_failed"
+
+
+def generate(main, db, rule, now):
+    """Run one due rule inside the caller's transaction. Returns the created root ids (empty when skipped)."""
+    try:
+        following = cron.Cron(rule["cron"]).next_after(now, rule["timezone"])
+    except cron.CronError:
+        # Validated when saved, so only a time zone or schedule rule that changed since can end up here.
+        db.execute("UPDATE recurring_rules SET enabled=false, failures=0, last_error='schedule_invalid' WHERE id=%s", (rule["id"],))
+        main.notifications.notify(db, rule["created_by"], "recurring_failed", project_id=rule["project_id"], title=rule["name"])
+        return [], "schedule_invalid"
     creator = db.execute("SELECT id,is_admin FROM users WHERE id=%s", (rule["created_by"],)).fetchone() if rule["created_by"] else None
     skip = None
     if creator is None:
@@ -136,7 +156,6 @@ def generate(main, db, rule, now, *, advance=True):
                                                   (rule["id"],)).fetchone():
             skip = "pause:previous_open"
     roots = []
-    error = None
     if skip is None:
         template = db.execute("SELECT items FROM task_templates WHERE id=%s", (rule["template_id"],)).fetchone() if rule["template_id"] else None
         if rule["template_id"] and not template:
@@ -148,34 +167,43 @@ def generate(main, db, rule, now, *, advance=True):
                     roots = instantiate(main, db, project, creator["id"], rule_items(rule, template), now.astimezone(zone).date(), None, rule["id"])
             except Exception:
                 logging.getLogger(__name__).exception("Recurring rule %s failed", rule["id"])
-                error = "create_failed"
+                return [], record_failure(main, db, rule, now, following)
     enabled = rule["enabled"]
-    message = error
+    message = None
     if skip:
         kind, _, message = skip.partition(":")
         enabled = enabled and kind != "disable"
-    if advance:
-        following = cron.Cron(rule["cron"]).next_after(now, rule["timezone"])
-        db.execute("""UPDATE recurring_rules SET next_run_at=%s, last_run_at=CASE WHEN %s THEN %s ELSE last_run_at END,
-            last_error=%s, enabled=%s WHERE id=%s""", (following, bool(roots), now, message, enabled, rule["id"]))
-    else:
-        db.execute("UPDATE recurring_rules SET last_run_at=%s, last_error=%s WHERE id=%s", (now if roots else rule["last_run_at"], message, rule["id"]))
+    db.execute("""UPDATE recurring_rules SET next_run_at=%s, last_run_at=CASE WHEN %s THEN %s ELSE last_run_at END,
+        last_error=%s, enabled=%s, failures=0 WHERE id=%s""", (following, bool(roots), now, message, enabled, rule["id"]))
     return roots, message
 
 
 def run_due(main, limit=20):
     """Create the tasks of every rule whose time has come; missed periods collapse into a single run."""
     done = 0
+
+    def locked(db, rule_id):
+        return db.execute("""SELECT * FROM recurring_rules WHERE id=%s AND enabled AND next_run_at<=now()
+            FOR UPDATE SKIP LOCKED""", (rule_id,)).fetchone()
+
     with main.connect() as db:
         ids = [row["id"] for row in db.execute("""SELECT id FROM recurring_rules WHERE enabled AND next_run_at<=now()
             ORDER BY next_run_at LIMIT %s""", (limit,)).fetchall()]
     for rule_id in ids:
-        with main.connect() as db:
-            rule = db.execute("""SELECT * FROM recurring_rules WHERE id=%s AND enabled AND next_run_at<=now()
-                FOR UPDATE SKIP LOCKED""", (rule_id,)).fetchone()
-            if rule:
-                generate(main, db, rule, datetime.now(timezone.utc))
-                done += 1
+        try:
+            with main.connect() as db:
+                rule = locked(db, rule_id)
+                if rule:
+                    generate(main, db, rule, datetime.now(timezone.utc))
+                    done += 1
+        except Exception:
+            # One broken rule must not hold up the others. A database outage fails here again and ends the pass.
+            logging.getLogger(__name__).exception("Recurring rule %s could not be processed", rule_id)
+            with main.connect() as db:
+                rule = locked(db, rule_id)
+                if rule:
+                    now = datetime.now(timezone.utc)
+                    record_failure(main, db, rule, now, cron.Cron(rule["cron"]).next_after(now, rule["timezone"]))
     return done
 
 
@@ -380,8 +408,9 @@ def router_for(main):
             if {"cron", "timezone"} & changes.keys() or (changes.get("enabled") and not row["enabled"]):
                 merged["next_run_at"] = cron.Cron(merged["cron"]).next_after(datetime.now(timezone.utc), merged["timezone"])
                 merged["last_error"] = None
+                merged["failures"] = 0
             columns = ["name", "cron", "timezone", "template_id", "title", "description", "priority", "due_offset_days",
-                       "skip_if_open", "enabled", "next_run_at", "last_error"]
+                       "skip_if_open", "enabled", "next_run_at", "last_error", "failures"]
             db.execute("UPDATE recurring_rules SET " + ",".join(f"{c}=%s" for c in columns) + " WHERE id=%s",
                        [merged[c] for c in columns] + [rule_id])
             main.ops.audit(db, user["id"], "recurring_rule_updated", project_id=project_id, rule_id=rule_id, name=merged["name"])
@@ -413,6 +442,9 @@ def router_for(main):
             zone = cron.timezone_for(row["timezone"])
             roots = instantiate(main, db, project, user["id"], rule_items(row, template), datetime.now(zone).date(), None, rule_id)
             db.execute("UPDATE recurring_rules SET last_run_at=now() WHERE id=%s", (rule_id,))
+            if row["failures"]:  # this run replaces the pending retry
+                following = cron.Cron(row["cron"]).next_after(datetime.now(timezone.utc), row["timezone"])
+                db.execute("UPDATE recurring_rules SET next_run_at=%s, failures=0, last_error=NULL WHERE id=%s", (following, rule_id))
             return {"ids": roots}
 
     return router

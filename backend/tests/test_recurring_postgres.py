@@ -4,6 +4,7 @@ import unittest
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -159,6 +160,65 @@ class RecurringTest(unittest.TestCase):
         self.assertFalse(row['enabled'])
         self.assertEqual(row['last_error'], 'author_no_access')
         self.assertEqual(self.titles(), [])
+
+    def test_a_broken_rule_is_stopped_without_holding_up_the_others(self):
+        self.as_user('dev')
+        broken, healthy = (self.make_rule(title=title, cron='0 9 * * *', timezone='UTC') for title in ('Broken', 'Healthy'))
+        self.make_due(broken, days=2)
+        self.make_due(healthy)
+        self.sql("UPDATE recurring_rules SET timezone='No/Such' WHERE id=%s", (broken,))
+        recurring.run_due(app)
+        self.assertEqual(self.titles(), ['Healthy'])
+        row, = self.sql('SELECT enabled,last_error FROM recurring_rules WHERE id=%s', (broken,))
+        self.assertEqual((row['enabled'], row['last_error']), (False, 'schedule_invalid'))
+
+    def test_an_unexpected_error_is_retried_and_does_not_hold_up_the_others(self):
+        self.as_user('dev')
+        first, second = (self.make_rule(title=title, cron='0 9 * * *', timezone='UTC') for title in ('First', 'Second'))
+        self.make_due(first, days=2)
+        self.make_due(second)
+        real = app.get_project
+        with mock.patch.object(app, 'get_project', side_effect=[RuntimeError('unexpected'), mock.DEFAULT], wraps=real), \
+                self.assertLogs('backend.recurring', 'ERROR'):
+            recurring.run_due(app)
+        self.assertEqual(self.titles(), ['Second'])
+        self.assertEqual(self.sql('SELECT failures,last_error FROM recurring_rules WHERE id=%s', (first,)),
+                         [{'failures': 1, 'last_error': 'create_retrying'}])
+
+    def test_failed_creation_is_retried_then_reported_to_the_author(self):
+        self.as_user('dev')
+        rule = self.make_rule(cron='0 9 * * *', timezone='UTC')
+
+        def attempt():
+            self.make_due(rule)
+            recurring.run_due(app)
+            return self.sql('SELECT failures,last_error,next_run_at-now() AS wait FROM recurring_rules')[0]
+
+        with mock.patch.object(app, 'create_task_in_db', side_effect=RuntimeError('temporary')), \
+                self.assertLogs('backend.recurring', 'ERROR'):
+            for number, minutes in enumerate(recurring.RETRY_MINUTES, 1):
+                row = attempt()
+                self.assertEqual((row['failures'], row['last_error']), (number, 'create_retrying'))
+                self.assertLessEqual(row['wait'], timedelta(minutes=minutes))
+            self.assertEqual(self.sql('SELECT 1 FROM notifications'), [])
+            row = attempt()
+        self.assertEqual((row['failures'], row['last_error']), (0, 'create_failed'))
+        self.assertEqual(self.sql('SELECT user_id,kind,title FROM notifications'),
+                         [{'user_id': self.users['dev'], 'kind': 'recurring_failed', 'title': 'Weekly report'}])
+        self.assertIsNone(attempt()['last_error'])
+        self.assertEqual(self.titles(), ['Weekly report'])
+
+    def test_running_now_replaces_a_pending_retry(self):
+        self.as_user('dev')
+        rule = self.make_rule(cron='0 9 * * *', timezone='UTC')
+        self.make_due(rule)
+        with mock.patch.object(app, 'create_task_in_db', side_effect=RuntimeError('temporary')), \
+                self.assertLogs('backend.recurring', 'ERROR'):
+            recurring.run_due(app)
+        self.make_due(rule)
+        self.assertEqual(self.client.post(f'{self.base}/recurring/{rule}/run').status_code, 201)
+        self.assertEqual(recurring.run_due(app), 0)
+        self.assertEqual(self.titles(), ['Weekly report'])
 
     def test_only_the_author_or_an_owner_can_change_a_rule(self):
         self.as_user('dev')

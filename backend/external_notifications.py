@@ -4,6 +4,8 @@ Each user may configure one webhook and one e-mail channel. A trigger queues one
 channel; a background worker sends them with retries. Nothing is sent unless the operator enabled the feature
 (`TASKLINE_NOTIFY_WEBHOOKS`, `TASKLINE_SMTP_HOST`)."""
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import json
 import logging
@@ -19,11 +21,14 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-KINDS = ("assigned", "comment", "mention", "status_changed", "request_created", "overdue", "due_soon", "agent_reply")
+KINDS = ("assigned", "comment", "mention", "status_changed", "request_created", "overdue", "due_soon", "agent_reply", "recurring_failed")
 RETRY_SECONDS = (60, 300, 1800, 7200)   # delays after the 1st..4th failed attempt; the 5th failure is final
 LEASE_SECONDS = 180
 POLL_SECONDS = 15
 BATCH = 20
+PER_CHANNEL = 3   # at most this many per pass, so one slow address cannot fill a batch or outlast the lease
+SENDERS = 5
+STOP_WAIT_SECONDS = 8   # Docker allows ten seconds before it kills the process
 TEST_INTERVAL_SECONDS = 10
 _last_test = {}
 
@@ -36,6 +41,7 @@ LABELS = {
     "overdue": "is overdue",
     "due_soon": "is due soon",
     "agent_reply": "The AI agent finished answering",
+    "recurring_failed": "recurring rule could not create its tasks",
 }
 
 
@@ -101,7 +107,10 @@ def post_webhook(url, payload, timeout=5):
         sock.sendall((f"POST {path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\n"
                       f"Content-Length: {len(body)}\r\nConnection: close\r\nUser-Agent: Taskline\r\n\r\n").encode() + body)
         status_line = b""
+        deadline = time.monotonic() + 2 * timeout
         while b"\r\n" not in status_line and len(status_line) < 512:
+            if time.monotonic() > deadline:
+                raise RuntimeError("The webhook took too long to answer.")
             chunk = sock.recv(256)
             if not chunk:
                 break
@@ -164,41 +173,70 @@ def claim(db):
     """Lease due deliveries so a crashed worker's rows come back after LEASE_SECONDS."""
     return db.execute("""
         WITH due AS (
-            SELECT id FROM notification_deliveries WHERE status='pending' AND next_attempt_at <= now()
+            SELECT id FROM notification_deliveries WHERE status='pending' AND next_attempt_at <= now() AND id IN (
+                SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY channel_id ORDER BY next_attempt_at, id) AS place
+                    FROM notification_deliveries WHERE status='pending' AND next_attempt_at <= now()) ranked WHERE place <= %s)
             ORDER BY next_attempt_at, id LIMIT %s FOR UPDATE SKIP LOCKED)
         UPDATE notification_deliveries d SET attempts=d.attempts+1, next_attempt_at=now()+make_interval(secs=>%s)
         FROM due WHERE d.id=due.id
-        RETURNING d.id, d.attempts, d.notification_id, d.channel_id""", (BATCH, LEASE_SECONDS)).fetchall()
+        RETURNING d.id, d.attempts, d.notification_id, d.channel_id""", (PER_CHANNEL, BATCH, LEASE_SECONDS)).fetchall()
 
 
-def process(db, item):
-    row = db.execute("""SELECT n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, c.enabled, u.email
-        FROM notifications n JOIN notification_channels c ON c.id=%s JOIN users u ON u.id=c.user_id
-        WHERE n.id=%s""", (item["channel_id"], item["notification_id"])).fetchone()
+def process(connect, item):
+    """Send one claimed delivery. No database connection is held while the network call runs."""
+    with connect() as db:
+        row = db.execute("""SELECT n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, c.enabled, u.email
+            FROM notifications n JOIN notification_channels c ON c.id=%s JOIN users u ON u.id=c.user_id
+            WHERE n.id=%s""", (item["channel_id"], item["notification_id"])).fetchone()
+    status, error, delay = "sent", None, 0
     if row is None or not row["enabled"]:
-        db.execute("UPDATE notification_deliveries SET status='skipped' WHERE id=%s", (item["id"],))
-        return
-    try:
-        deliver({"kind": row["channel_kind"], "target": row["target"]}, row["email"], row)
-    except Exception as failure:  # noqa: BLE001 - any delivery error is recorded and retried
-        message = str(failure)[:200] if isinstance(failure, (RuntimeError, ValueError)) else type(failure).__name__
-        if item["attempts"] > len(RETRY_SECONDS):
-            db.execute("UPDATE notification_deliveries SET status='failed', last_error=%s WHERE id=%s", (message, item["id"]))
-        else:
-            db.execute("UPDATE notification_deliveries SET next_attempt_at=now()+make_interval(secs=>%s), last_error=%s WHERE id=%s",
-                       (RETRY_SECONDS[item["attempts"] - 1], message, item["id"]))
-        return
-    db.execute("UPDATE notification_deliveries SET status='sent', last_error=NULL WHERE id=%s", (item["id"],))
+        status = "skipped"
+    else:
+        try:
+            deliver({"kind": row["channel_kind"], "target": row["target"]}, row["email"], row)
+        except Exception as failure:  # noqa: BLE001 - any delivery error is recorded and retried
+            error = str(failure)[:200] if isinstance(failure, (RuntimeError, ValueError)) else type(failure).__name__
+            if item["attempts"] > len(RETRY_SECONDS):
+                status = "failed"
+            else:
+                status, delay = "pending", RETRY_SECONDS[item["attempts"] - 1]
+    with connect() as db:
+        # `attempts` identifies this claim: ignore the result if the lease ran out and someone else took over.
+        db.execute("""UPDATE notification_deliveries SET status=%s, last_error=%s, next_attempt_at=now()+make_interval(secs=>%s)
+            WHERE id=%s AND attempts=%s AND status='pending'""", (status, error, delay, item["id"], item["attempts"]))
 
 
-def run_once(connect):
+def release(connect, items):
+    """Hand back claimed deliveries that were never tried, without using up an attempt."""
+    with connect() as db:
+        for item in items:
+            db.execute("""UPDATE notification_deliveries SET attempts=attempts-1, next_attempt_at=now()
+                WHERE id=%s AND attempts=%s AND status='pending'""", (item["id"], item["attempts"]))
+
+
+def run_once(connect, stopping=None):
     if not (webhooks_enabled() or email_enabled()):
         return 0
     with connect() as db:
         items = claim(db)
-    for item in items:
-        with connect() as db:
-            process(db, item)
+    channels = {}
+    for item in sorted(items, key=lambda item: item["id"]):
+        channels.setdefault(item["channel_id"], []).append(item)
+
+    def send(queue):
+        for index, item in enumerate(queue):
+            if stopping is not None and stopping.is_set():
+                release(connect, queue[index:])
+                return
+            try:
+                process(connect, item)
+            except Exception:  # the lease brings it back; other deliveries continue
+                logging.getLogger(__name__).exception("Could not process notification delivery %s", item["id"])
+
+    # One channel is handled by one sender, in order; different channels do not wait for each other.
+    if channels:
+        with ThreadPoolExecutor(max_workers=min(SENDERS, len(channels)), thread_name_prefix="notify") as senders:
+            list(senders.map(send, channels.values()))
     return len(items)
 
 
@@ -207,17 +245,27 @@ def purge(db):
 
 
 async def delivery_loop(connect, beat=None):
+    stopping = threading.Event()
     await asyncio.sleep(20)
     while True:
+        handled = 0
         try:
-            await asyncio.to_thread(run_once, connect)
+            pass_ = asyncio.ensure_future(asyncio.to_thread(run_once, connect, stopping))
+            try:
+                handled = await asyncio.shield(pass_)
+            except asyncio.CancelledError:
+                # Let messages already on the wire record their result, or they would be sent again after a restart.
+                stopping.set()
+                await asyncio.wait({pass_}, timeout=STOP_WAIT_SECONDS)
+                raise
             if beat:
                 await asyncio.to_thread(beat, "notification_delivery", POLL_SECONDS)
         except Exception:
             logging.getLogger(__name__).exception("Failed to deliver external notifications")
             if beat:
                 await asyncio.to_thread(beat, "notification_delivery", POLL_SECONDS, "failed")
-        await asyncio.sleep(POLL_SECONDS)
+        if not handled:  # keep going while there is a backlog
+            await asyncio.sleep(POLL_SECONDS)
 
 
 # ---- account API -----------------------------------------------------------------------------------------------

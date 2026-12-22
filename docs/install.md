@@ -123,7 +123,7 @@ Both Compose files load optional API environment variables from `.env`, or from 
 | --- | --- |
 | `TASKLINE_DB_POOL_SIZE` | Maximum pooled PostgreSQL connections per API process (Compose default 10). Unset or 0 opens one connection per request. `TASKLINE_DB_POOL_TIMEOUT` waits (seconds, default 15) for a free connection. |
 | `TASKLINE_TRUST_PROXY` | When `true`, sign-in throttling uses the `X-Forwarded-For` address set by the bundled Nginx (Compose default). Leave it unset unless a trusted reverse proxy overwrites that header; behind another load balancer, make Nginx see the real client address first. |
-| `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, and queued document jobs. |
+| `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, queued and failed document jobs, notification delivery backlog and failures, recurring rules with errors, and background job health. Alert on `taskline_job_ok == 0`. |
 | `TASKLINE_JSON_LOGS` | `true` logs one JSON line per request (method, route template, status, milliseconds) on the `taskline.request` logger. |
 | `TASKLINE_AUDIT_RETENTION_DAYS` | Days to keep the audit log (default 730, minimum 30). |
 | `TASKLINE_NOTIFICATION_RETENTION_DAYS` | Days to keep in-app notifications (default 90, minimum 1). |
