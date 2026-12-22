@@ -972,6 +972,8 @@ CREATE TABLE IF NOT EXISTS job_heartbeats (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE job_heartbeats ADD COLUMN IF NOT EXISTS details jsonb;
+
 -- Optional two-step verification (TOTP); see backend/totp.py.
 CREATE TABLE IF NOT EXISTS user_totp (
     user_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

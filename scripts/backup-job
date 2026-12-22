@@ -7,7 +7,7 @@
 #   backup-job restore <name>   load a backup next to the current database, then swap them
 #   backup-job health           exit 0 while the newest backup is recent
 #
-# A backup is a directory: database.dump (pg_dump custom format), documents/ and SHA256SUMS. It appears under its
+# A backup is a directory: database.dump (pg_dump custom format), documents/, manifest.json and SHA256SUMS. It appears under its
 # final name only after it was verified. Stored documents never change, so unchanged files are hard links to the
 # previous backup and need no extra space.
 set -eu
@@ -28,7 +28,10 @@ case "$at" in [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;; *) fail "TASKLINE_BACKU
 
 # libpq reads PG* variables by itself; a DATABASE_URL takes precedence, as in the API.
 sql() { if [ -n "${DATABASE_URL:-}" ]; then psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" "$@"; else psql -X -q -v ON_ERROR_STOP=1 "$@"; fi; }
-dump() { if [ -n "${DATABASE_URL:-}" ]; then pg_dump -Fc -d "$DATABASE_URL" -f "$1"; else pg_dump -Fc -f "$1"; fi; }
+storage="${TASKLINE_DOCUMENT_STORAGE:-s3}"
+case "$storage" in filesystem|s3) ;; *) fail "Unknown document storage." ;; esac
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
 
 completed() { (cd "$root" && for d in taskline-[0-9]*Z; do if [ -f "$d/SHA256SUMS" ]; then echo "$d"; fi; done); }
 
@@ -41,41 +44,106 @@ newest_age() {
 # Tell the API how the last run went. The panel must never be the reason a backup fails.
 report() {
   if [ -z "${1:-}" ]; then
-    sql -c "INSERT INTO job_heartbeats(name,interval_seconds,last_success_at) VALUES('backup',86400,now())
-      ON CONFLICT (name) DO UPDATE SET last_success_at=now(), last_error=NULL, last_error_at=NULL, updated_at=now()"
+    sql -c "INSERT INTO job_heartbeats(name,interval_seconds,last_success_at,details) VALUES('backup',86400,now(), '$metrics'::jsonb || jsonb_build_object('backup_count', $backup_count))
+      ON CONFLICT (name) DO UPDATE SET details=EXCLUDED.details, last_success_at=now(), last_error=NULL, last_error_at=NULL, updated_at=now()"
   else
     sql -c "INSERT INTO job_heartbeats(name,interval_seconds,last_error,last_error_at) VALUES('backup',86400,'$1',now())
       ON CONFLICT (name) DO UPDATE SET last_error=EXCLUDED.last_error, last_error_at=now(), updated_at=now()"
   fi >/dev/null 2>&1 || say "Could not record the result in the database."
 }
 
-size() { stat -c %s "$1" 2>/dev/null || echo missing; }
+# Export the reference list and pg_dump from the same MVCC snapshot. The psql
+# session holds it open until the child has finished importing and dumping it.
+references='SELECT storage_key,size_bytes,sha256 FROM document_versions
+ UNION ALL SELECT storage_key,size_bytes,sha256 FROM wiki_images WHERE storage_key IS NOT NULL
+ UNION ALL SELECT storage_key,size_bytes,NULL FROM task_attachments WHERE storage_key IS NOT NULL'
 
-# Copy documents that the target does not have yet, linking to the previous backup where possible.
-copy_documents() {
-  target="$1"; previous="$2"
-  if [ ! -d "$documents" ]; then return 0; fi
-  (cd "$documents" && find . -type f) > "$target/.files"
-  while IFS= read -r file; do
-    wanted=$(size "$documents/$file")
-    # Removed since the listing, or already copied by the first pass.
-    if [ "$wanted" = missing ] || [ "$(size "$target/documents/$file")" = "$wanted" ]; then continue; fi
-    mkdir -p "$target/documents/$(dirname "$file")"
-    rm -f "$target/documents/$file"
-    if [ -n "$previous" ] && [ "$(size "$previous/$file")" = "$wanted" ] && ln "$previous/$file" "$target/documents/$file" 2>/dev/null; then continue; fi
-    if ! cp -p "$documents/$file" "$target/documents/$file"; then
-      if [ -e "$documents/$file" ]; then return 1; fi
-      rm -f "$target/documents/$file"
-    fi
-  done < "$target/.files"
-  rm -f "$target/.files"
+dump() {
+  export dump_path="$work/database.dump"
+  sql -At -F '|' > "$scratch/refs" -v refs="$references" <<'SQL' || return 1
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT pg_export_snapshot() AS snapshot \gset
+\setenv snapshot :snapshot
+:refs;
+\! if [ -n "$DATABASE_URL" ]; then set -- -d "$DATABASE_URL"; else set --; fi; pg_dump -Fc --snapshot="$snapshot" "$@" -f "$dump_path.tmp" && mv "$dump_path.tmp" "$dump_path"
+COMMIT;
+SQL
+  [ -f "$dump_path" ]
 }
 
-# A backup directory, or a single dump file made by `scripts/backup <file>`.
+check_references() {
+  [ "$storage" = filesystem ] || return 0
+  while IFS='|' read -r key bytes digest; do
+    case "/$key/" in *'/../'*|*'/./'*|*'//'*|*[!a-zA-Z0-9_./-]*) return 1 ;; esac
+    object="$1/$key"
+    actual=$(stat -c %s "$object") || return 1
+    [ "$actual" = "$bytes" ] || return 1
+    if [ -n "$digest" ]; then
+      sum=$(sha256sum "$object") || return 1
+      [ "${sum%% *}" = "$digest" ] || return 1
+    fi
+  done < "$scratch/refs"
+}
+
+# Taskline creates immutable objects with URL-safe keys. Reject symlinks and
+# unexpected entries. Check find separately so no pipeline can hide an error.
+list_files() {
+  (cd "$1" && find . ! -type d ! -type f -print) > "$scratch/special" || return 1
+  [ ! -s "$scratch/special" ] || return 1
+  (cd "$1" && find . -type f) > "$scratch/raw" || return 1
+  LC_ALL=C awk '/^\.\/[a-zA-Z0-9_.\/-]+$/ && !/\/\.\.\// {next} {exit 1}' "$scratch/raw" || return 1
+  LC_ALL=C sort "$scratch/raw" > "$scratch/files" || return 1
+}
+
+copy_documents() {
+  list_files "$documents" || return 1
+  while IFS= read -r path; do
+    src="$documents/$path"; dst="$work/documents/$path"
+    mkdir -p "${dst%/*}" || return 1
+    if [ -f "$dst" ]; then
+      cmp -s "$src" "$dst" && continue
+      rm -f "$dst" || return 1
+    fi
+    if [ -n "$last" ] && [ -f "$last/$path" ] && [ ! -L "$last/$path" ] &&
+       cmp -s "$src" "$last/$path" && ln "$last/$path" "$dst" 2>/dev/null; then continue; fi
+    cp -p "$src" "$dst" && cmp -s "$src" "$dst" || return 1
+  done < "$scratch/files"
+}
+
+# Regenerate both files on verification. This also detects missing checksum
+# entries, unexpected files and truncated manifests without needing a JSON parser.
+inventory() {
+  [ ! -L "$1/documents" ] && [ ! -L "$1/database.dump" ] || return 1
+  list_files "$1/documents" || return 1
+  database_bytes=$(stat -c %s "$1/database.dump") || return 1
+  document_count=0; document_bytes=0
+  (cd "$1" && sha256sum database.dump) > "$scratch/sums" || return 1
+  while IFS= read -r path; do
+    path="documents/${path#./}"
+    bytes=$(stat -c %s "$1/$path") || return 1
+    document_count=$((document_count + 1))
+    document_bytes=$((document_bytes + bytes))
+    (cd "$1" && sha256sum "$path") >> "$scratch/sums" || return 1
+  done < "$scratch/files"
+  metrics="{\"version\":2,\"storage\":\"$storage\",\"database_bytes\":$database_bytes,\"document_count\":$document_count,\"document_bytes\":$document_bytes}"
+  echo "$metrics" > "$scratch/manifest.json" || return 1
+  (cd "$scratch" && sha256sum manifest.json) >> "$scratch/sums" || return 1
+}
+
 verify() {
-  if [ -f "$1" ]; then pg_restore -f /dev/null "$1"; return; fi
-  (cd "$1" && sha256sum -c SHA256SUMS >/dev/null) || return 1
-  # Reads and decompresses every table, not only the table of contents.
+  if [ -f "$1/manifest.json" ]; then
+    inventory "$1" && cmp "$scratch/manifest.json" "$1/manifest.json" &&
+      cmp "$scratch/sums" "$1/SHA256SUMS" || return 1
+  else
+    if [ "${TASKLINE_BACKUP_ALLOW_LEGACY:-false}" != true ]; then
+      say "Legacy backups require --allow-legacy because document integrity cannot be verified." >&2
+      return 1
+    fi
+    say "WARNING: legacy backup without document checksums." >&2
+    if [ -f "$1" ]; then pg_restore -f /dev/null "$1"; return; fi
+    (cd "$1" && sha256sum database.dump) > "$scratch/legacy" || return 1
+    cmp "$scratch/legacy" "$1/SHA256SUMS" || return 1
+  fi
   pg_restore -f /dev/null "$1/database.dump"
 }
 
@@ -88,20 +156,25 @@ make_backup() {
   work="$root/.partial-$name"
   last=$(completed | tail -n 1)
   if [ -n "$last" ]; then last="$root/$last/documents"; fi
-  rm -rf "$root"/.partial-*
-  mkdir -p "$work/documents"
+  [ ! -e "$root/$name" ] || return 1
+  rm -rf "$root"/.partial-* || return 1
+  mkdir -p "$work/documents" || return 1
   # Files before and after the dump: every document the dump refers to is then included, even one uploaded or
   # deleted while the backup runs. A few extra files are harmless.
-  copy_documents "$work" "$last" || return 1
-  dump "$work/database.dump" || return 1
-  copy_documents "$work" "$last" || return 1
-  (cd "$work" && sha256sum database.dump > SHA256SUMS) || return 1
+  copy_documents || return 1
+  dump || return 1
+  copy_documents || return 1
+  check_references "$work/documents" || return 1
+  inventory "$work" || return 1
+  cp "$scratch/manifest.json" "$work/manifest.json" || return 1
+  cp "$scratch/sums" "$work/SHA256SUMS" || return 1
   verify "$work" || return 1
   # Hand the files to whoever owns the backup directory, so they can be copied elsewhere without root.
-  chown -R "$(stat -c %u:%g "$root")" "$work" 2>/dev/null || true
+  owner=$(stat -c %u:%g "$root") || return 1
+  chown -R "$owner" "$work" 2>/dev/null || true
   mv "$work" "$root/$name" || return 1
-  sync
-  say "Backup $name complete: database $(size "$root/$name/database.dump") bytes, $(find "$root/$name/documents" -type f | wc -l) document files."
+  sync || return 1
+  say "Backup $name complete: database $database_bytes bytes, $document_count document files."
 }
 
 prune() {
@@ -121,6 +194,7 @@ once() {
       exit 1
     fi
     prune
+    backup_count=$(completed | wc -l)
     report
   ) 9> "$root/.lock"
 }
@@ -169,15 +243,30 @@ restore() {
     echo 'DROP DATABASE IF EXISTS :"new";' | admin || true
     fail "The restore failed. The current database was not changed."
   fi
-  # Add missing files first: extra files are harmless, missing ones are not. Existing files are never replaced.
-  if [ -d "$source/documents" ] && [ -d "$documents" ]; then
-    owner=$(stat -c %u:%g "$documents")
-    (cd "$source/documents" && find . -type f) | while IFS= read -r path; do
-      if [ -e "$documents/$path" ]; then continue; fi
-      mkdir -p "$documents/$(dirname "$path")"
-      cp -p "$source/documents/$path" "$documents/$path"
-    done || fail "Could not restore the document files. The current database was not changed."
+  # Publish only complete files. A failed restore can safely retry without
+  # accepting a truncated file left by an interrupted copy.
+  if [ -d "$source/documents" ]; then
+    owner=$(stat -c %u:%g "$documents") || fail "Document volume missing."
+    list_files "$documents" || fail "Could not inspect existing document volume."
+    list_files "$source/documents" || fail "Could not list document files."
+    while IFS= read -r path; do
+      src="$source/documents/$path"; dst="$documents/$path"
+      if [ -e "$dst" ]; then
+        cmp -s "$src" "$dst" || fail "Existing document differs. The current database was not changed."
+        continue
+      fi
+      mkdir -p "${dst%/*}" || fail "Could not create document directory."
+      temp=$(mktemp "${dst%/*}/.restore-XXXXXX") || fail "Could not stage document."
+      if ! cp -p "$src" "$temp" || ! cmp -s "$src" "$temp" || ! mv "$temp" "$dst"; then
+        rm -f "$temp"
+        fail "Could not restore document. The current database was not changed."
+      fi
+    done < "$scratch/files"
     chown -R "$owner" "$documents"
+  fi
+  if [ "$storage" = filesystem ] && [ -f "$source/manifest.json" ]; then
+    PGDATABASE="$new" sql -At -F '|' -c "$references" > "$scratch/refs" || fail "Could not read restored references."
+    check_references "$documents" || fail "Document verification failed. The current database was not changed."
   fi
   # Renaming needs every other connection closed and happens in one transaction: either both names change or none.
   admin <<'SQL' || fail "Could not switch databases; is something still connected? The current database was not changed."

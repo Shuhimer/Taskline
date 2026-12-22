@@ -1,4 +1,6 @@
 """scripts/backup-job against a real database: backup, retention, refusal to store bad backups, and restore."""
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -56,7 +58,7 @@ class BackupJobTest(unittest.TestCase):
         names = {'host': 'PGHOST', 'port': 'PGPORT', 'user': 'PGUSER', 'password': 'PGPASSWORD'}
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('PG', 'TASKLINE_', 'DATABASE_URL'))}
         self.env.update({names[k]: str(v) for k, v in info.items() if k in names})
-        self.env.update(PGDATABASE=self.name, TASKLINE_BACKUP_ROOT=str(self.root), TASKLINE_BACKUP_DOCUMENTS=str(self.documents))
+        self.env.update(TASKLINE_DOCUMENT_STORAGE='filesystem', PGDATABASE=self.name, TASKLINE_BACKUP_ROOT=str(self.root), TASKLINE_BACKUP_DOCUMENTS=str(self.documents))
         with self.connect() as db:
             db.execute(Path(app.__file__).with_name('schema.sql').read_text())
             db.execute("INSERT INTO projects(name) VALUES('Keep me')")
@@ -93,6 +95,12 @@ class BackupJobTest(unittest.TestCase):
         (self.documents / 'a' / 'two').write_text('two')
         second = self.backup()
         self.assertEqual((first / 'documents/a/one').stat().st_ino, (second / 'documents/a/one').stat().st_ino)
+        manifest = json.loads((second / 'manifest.json').read_text())
+        self.assertEqual(manifest, {'version': 2, 'document_bytes': 6, 'document_count': 2,
+                                    'storage': 'filesystem', 'database_bytes': (second / 'database.dump').stat().st_size})
+        with self.connect() as db:
+            details = db.execute("SELECT details FROM job_heartbeats WHERE name='backup'").fetchone()[0]
+            self.assertEqual(details, dict(manifest, backup_count=2))
         self.assertEqual(second.stat().st_mode & 0o077, 0)
         with self.connect() as db:
             self.assertEqual(db.execute("SELECT last_success_at IS NOT NULL,last_error FROM job_heartbeats WHERE name='backup'").fetchone(), (True, None))
@@ -132,6 +140,73 @@ class BackupJobTest(unittest.TestCase):
         self.assertEqual(self.projects(), ['Current'])
         for name in ('', '../x', '.partial-x', 'missing'):
             self.assertNotEqual(self.job('restore', name).returncode, 0, name)
+
+    def test_manifest_covers_document_files_and_metadata(self):
+        (self.documents / 'one').write_text('abc')
+        first = self.backup()
+        original = first / 'documents/one'
+        original.write_text('xyz')
+        self.assertNotEqual(self.job('verify', first.name).returncode, 0)
+        second = self.backup()
+        self.assertEqual((second / 'documents/one').read_text(), 'abc')
+        original.unlink()
+        self.assertNotEqual(self.job('restore', first.name).returncode, 0)
+        (second / 'manifest.json').write_text('{}')
+        self.assertNotEqual(self.job('verify', second.name).returncode, 0)
+
+    def test_filesystem_references_require_the_expected_data(self):
+        digest = hashlib.sha256(b'abc').hexdigest()
+        with self.connect() as db:
+            db.execute("""INSERT INTO wiki_images(project_id,storage_key,media_type,size_bytes,sha256)
+                          SELECT id,'wiki-images/example','image/png',3,%s FROM projects""", (digest,))
+        self.assertNotEqual(self.job('once').returncode, 0)
+        self.assertEqual(self.backups(), [])
+        (self.documents / 'wiki-images').mkdir()
+        path = self.documents / 'wiki-images/example'
+        path.write_bytes(b'bad')
+        self.assertNotEqual(self.job('once').returncode, 0)
+        path.write_bytes(b'abc')
+        first = self.backup()
+        path.unlink()
+        result = self.job('restore', first.name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(path.read_bytes(), b'abc')
+
+    def test_listing_and_copy_errors_do_not_prune_or_swap(self):
+        (self.documents / 'one').write_text('abc')
+        (self.documents / 'two').write_text('def')
+        first = self.backup()
+        tools = self.root / 'tools'
+        tools.mkdir()
+        env = {'PATH': f"{tools}:{os.environ['PATH']}", 'TASKLINE_BACKUP_KEEP': '1'}
+        for command in ('find', 'stat'):
+            stub = tools / command
+            stub.write_text('#!/bin/sh\nexit 1\n')
+            stub.chmod(0o755)
+            self.assertNotEqual(self.job('once', **env).returncode, 0)
+            self.assertEqual(self.backups(), [first])
+            stub.unlink()
+        with self.connect() as db:
+            db.execute("UPDATE projects SET name='Current'")
+        (self.documents / 'one').unlink()
+        stub = tools / 'cp'
+        stub.write_text('#!/bin/sh\necho partial > "$3"\nexit 1\n')
+        stub.chmod(0o755)
+        self.assertNotEqual(self.job('restore', first.name, **env).returncode, 0)
+        self.assertEqual(self.projects(), ['Current'])
+        self.assertFalse((self.documents / 'one').exists())
+        stub.unlink()
+        self.assertEqual(self.job('restore', first.name).returncode, 0)
+
+    def test_legacy_requires_explicit_consent(self):
+        first = self.backup()
+        (first / 'manifest.json').unlink()
+        dump = first / 'database.dump'
+        (first / 'SHA256SUMS').write_text(hashlib.sha256(dump.read_bytes()).hexdigest() + '  database.dump\n')
+        shutil.copyfile(dump, self.root / 'single.dump')
+        for name in (first.name, 'single.dump'):
+            self.assertNotEqual(self.job('verify', name).returncode, 0)
+            self.assertEqual(self.job('verify', name, TASKLINE_BACKUP_ALLOW_LEGACY='true').returncode, 0)
 
     def test_health_follows_the_newest_backup(self):
         self.assertEqual(self.job('health').returncode, 1)
