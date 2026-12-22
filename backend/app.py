@@ -159,7 +159,12 @@ _pool_lock = threading.Lock()
 
 
 def connect():
-    """A database connection; pooled when TASKLINE_DB_POOL_SIZE is set to a positive number."""
+    """A database connection; pooled when TASKLINE_DB_POOL_SIZE is set to a positive number, time-limited in requests."""
+    connection = _open_connection()
+    return ops.limited(connection) if ops.in_request.get() else connection
+
+
+def _open_connection():
     size = int(os.getenv("TASKLINE_DB_POOL_SIZE", "0") or 0)
     if size <= 0:
         return psycopg.connect(os.getenv("DATABASE_URL", ""), row_factory=dict_row)
@@ -223,6 +228,15 @@ async def localized_http_error(request: Request, exc: StarletteHTTPException):
     lang = language(request.headers.get("accept-language"))
     return JSONResponse({"detail": translate(exc.detail, lang)}, status_code=exc.status_code,
                         headers=exc.headers)
+
+
+@app.exception_handler(psycopg.errors.QueryCanceled)
+@app.exception_handler(psycopg.errors.LockNotAvailable)
+async def database_too_slow(request: Request, exc: psycopg.Error):
+    logging.getLogger(__name__).warning("Database limit reached in %s %s: %s", request.method,
+                                        getattr(request.scope.get("route"), "path", "unmatched"), exc.diag.message_primary)
+    detail = translate("The server is busy. Please try again shortly.", language(request.headers.get("accept-language")))
+    return JSONResponse({"detail": detail}, status_code=503, headers={"Retry-After": "5"})
 
 
 @app.exception_handler(RequestValidationError)

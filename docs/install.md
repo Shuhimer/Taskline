@@ -122,6 +122,7 @@ Both Compose files load optional API environment variables from `.env`, or from 
 | Variable | Purpose |
 | --- | --- |
 | `TASKLINE_DB_POOL_SIZE` | Maximum pooled PostgreSQL connections per API process (Compose default 10). Unset or 0 opens one connection per request. `TASKLINE_DB_POOL_TIMEOUT` waits (seconds, default 15) for a free connection. |
+| `TASKLINE_DB_STATEMENT_TIMEOUT`, `TASKLINE_DB_LOCK_TIMEOUT` | Longest time in seconds that one database statement of a request may run (default 30) or wait for a lock (default 10). The request then fails with 503 and can be retried. `0` removes the limit. Background jobs, migrations and backups are not limited. |
 | `TASKLINE_TRUST_PROXY` | When `true`, sign-in throttling uses the `X-Forwarded-For` address set by the bundled Nginx (Compose default). Leave it unset unless a trusted reverse proxy overwrites that header; behind another load balancer, make Nginx see the real client address first. |
 | `TASKLINE_METRICS_TOKEN` | Enables `GET /api/metrics` (Prometheus text) for callers sending `Authorization: Bearer <token>`. Without a token the endpoint does not exist. It reports request counts and latency, pending AI replies, queued and failed document jobs, notification delivery backlog and failures, recurring rules with errors, and background job health. Alert on `taskline_job_ok == 0`. |
 | `TASKLINE_JSON_LOGS` | `true` logs one JSON line per request (method, route template, status, milliseconds) on the `taskline.request` logger. |
@@ -190,6 +191,8 @@ Notifications appear inside Taskline. Operators can also let users receive them 
 - `TASKLINE_PUBLIC_URL` is the address used for links in messages.
 
 Messages contain only the task title and a link, never descriptions or comment text. Deliveries are queued in the database and retried after 1 minute, 5 minutes, 30 minutes and 2 hours before being given up. Webhook addresses are stored as plain text in the database because they act as secrets; the settings screen only shows the end of the address.
+
+Compose keeps at most 50 MB of logs per container (5 files of 10 MB). To use another log driver, override `logging` in your own Compose override file.
 
 ## Backup and restore
 

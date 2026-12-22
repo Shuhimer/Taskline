@@ -8,6 +8,8 @@ COPY . .
 RUN npm run build
 
 FROM nginx:1.28-alpine
-COPY --chmod=644 nginx.conf /etc/nginx/conf.d/default.conf
+# The entrypoint writes conf.d/default.conf from this template and replaces only the DNS server address.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$
+COPY --chmod=644 nginx.conf /etc/nginx/templates/default.conf.template
 COPY --chmod=644 security-headers.inc csp.inc /etc/nginx/
 COPY --from=build /app/dist /usr/share/nginx/html

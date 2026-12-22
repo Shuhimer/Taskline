@@ -178,6 +178,10 @@ API를 재시작하면 이전 정상 응답이 오래된 내부 작업에 90초�
 
 감사 로그는 기본 730일(최소 30일, `TASKLINE_AUDIT_RETENTION_DAYS`), 앱 내 알림은 기본 90일(최소 1일, `TASKLINE_NOTIFICATION_RETENTION_DAYS`) 보관합니다.
 
+요청 하나의 DB 명령이 30초(`TASKLINE_DB_STATEMENT_TIMEOUT`)를 넘거나 잠금을 10초(`TASKLINE_DB_LOCK_TIMEOUT`) 넘게 기다리면 503으로 중단되며 다시 시도할 수 있습니다. 단위는 초이고 `0`이면 제한하지 않습니다. 백그라운드 작업, 마이그레이션, 백업에는 적용되지 않습니다.
+
+Compose는 컨테이너별로 로그를 최대 50MB(10MB 파일 5개)까지 보관합니다. 다른 로그 드라이버를 쓰려면 별도 Compose override 파일에서 `logging`을 바꾸세요.
+
 ### 자동 백업
 
 `compose.yaml`의 `backup` 서비스가 매일 18:00 UTC(한국 시간 새벽 3시)에 DB와 로컬에 저장된 문서 파일을 `./backups`에 저장하고 최근 14개를 보관합니다. 따로 켤 필요가 없습니다. 저장한 백업을 끝까지 읽어 본 뒤에만 완료로 처리하며, 바뀌지 않은 문서는 하드 링크로 저장해 공간을 더 쓰지 않습니다.

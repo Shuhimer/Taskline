@@ -31,6 +31,4 @@ status=0
 job restore "$name" || status=$?
 # shellcheck disable=SC2086
 if [[ -n "$running" ]]; then docker compose --profile documents up -d --no-deps $running; fi   # the API applies the schema migration on start
-# nginx looks up the API's address only when it starts, and the address can change when several containers restart.
-if [[ -n "$(docker compose ps --services --status running | grep -x web || true)" ]]; then docker compose restart web; fi
 exit "$status"

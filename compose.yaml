@@ -1,6 +1,14 @@
+# Without a limit, container logs grow until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
 services:
   db:
     restart: unless-stopped
+    logging: *logging
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: taskline
@@ -15,6 +23,7 @@ services:
       retries: 15
   api:
     restart: unless-stopped
+    logging: *logging
     build: ./backend
     env_file:
       - path: ${TASKLINE_ENV_FILE:-.env}
@@ -45,6 +54,7 @@ services:
       retries: 10
   document-worker:
     restart: unless-stopped
+    logging: *logging
     profiles: ["documents"]
     build: ./backend
     env_file:
@@ -79,6 +89,7 @@ services:
         condition: service_healthy
   backup:
     restart: unless-stopped
+    logging: *logging
     image: postgres:16-alpine   # the same version as db
     env_file:
       - path: ${TASKLINE_ENV_FILE:-.env}
@@ -109,6 +120,7 @@ services:
         condition: service_healthy
   web:
     restart: unless-stopped
+    logging: *logging
     build: ./frontend
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:80"

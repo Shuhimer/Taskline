@@ -6,6 +6,8 @@ import re
 import time
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from fastapi import HTTPException, Request
 
@@ -14,12 +16,33 @@ LOGIN_MAX_FAILURES = 5
 IP_MAX_FAILURES = 30
 REGISTER_MAX_PER_HOUR = 10
 
+# True while an HTTP request is handled, also in the worker threads it uses. Background jobs never see it.
+in_request = ContextVar("taskline_in_request", default=False)
+
 request_log = logging.getLogger("taskline.request")
 STARTED = time.monotonic()
 _beat_written = {}
 HEARTBEAT_WRITE_SECONDS = 60
 # The last in-process loop starts after 60 seconds (deadline reminders).
 RESTART_GRACE_SECONDS = 90
+
+
+def _milliseconds(name, default):
+    try:
+        return max(0, int(float(os.getenv(name) or default) * 1000))
+    except ValueError:
+        return default * 1000
+
+
+@contextmanager
+def limited(connection):
+    """Bound how long one statement of a request may run or wait for a lock, so it cannot hold up everyone else.
+
+    The limits end with the transaction. That keeps them off pooled connections later used by background jobs."""
+    with connection as db:
+        db.execute("SELECT set_config('statement_timeout',%s,true), set_config('lock_timeout',%s,true)",
+                   (str(_milliseconds("TASKLINE_DB_STATEMENT_TIMEOUT", 30)), str(_milliseconds("TASKLINE_DB_LOCK_TIMEOUT", 10))))
+        yield db
 
 
 def beat(connect, name, interval, error=None):
@@ -185,6 +208,7 @@ async def observe_requests(request: Request, call_next):
     status = 500
     supplied = request.headers.get("x-request-id", "")
     request_id = supplied if re.fullmatch(r"[A-Za-z0-9._-]{8,64}", supplied) else uuid.uuid4().hex
+    in_request.set(True)
     try:
         response = await call_next(request)
         status = response.status_code

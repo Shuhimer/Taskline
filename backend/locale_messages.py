@@ -460,3 +460,5 @@ JAPANESE.update({
     'Document is not ready for search.': '文書の本文はまだ検索できません。',
     'Knowledge item not found.': '参照先が見つかりません。',
 })
+KOREAN['The server is busy. Please try again shortly.'] = '서버가 바쁩니다. 잠시 후 다시 시도하세요.'
+JAPANESE['The server is busy. Please try again shortly.'] = 'サーバーが混み合っています。しばらくしてからもう一度お試しください。'
