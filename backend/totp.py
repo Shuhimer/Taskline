@@ -232,7 +232,9 @@ def router_for(main):
                 db.execute("DELETE FROM mfa_challenges WHERE token_hash=%s", (digest,))
                 db.commit()
                 raise HTTPException(401, "The sign-in expired. Enter your password again.")
-            db.commit()
+        # Persist the attempt even if verification fails. Start a new limited
+        # transaction because both PostgreSQL timeouts are transaction-local.
+        with main.connect() as db:
             kind = check_code(db, challenge["user_id"], data.code)
             user = db.execute("SELECT id, name, email, can_create, is_admin, is_viewer FROM users WHERE id=%s", (challenge["user_id"],)).fetchone()
             db.execute("DELETE FROM mfa_challenges WHERE token_hash=%s", (digest,))

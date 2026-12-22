@@ -91,6 +91,23 @@ class FlowTest(unittest.TestCase):
         self.client.cookies.clear()
         return self.client.post("/api/auth/login", json={"email": email, "password": "password-12345"})
 
+    def test_verification_transaction_keeps_request_limits(self):
+        _, _, codes = self.enroll()
+        challenge = self.login().json()["challenge"]
+        settings = []
+        check = totp.check_code
+
+        def inspect(db, *args):
+            settings.append(db.execute("""SELECT current_setting('statement_timeout') AS statement,
+                current_setting('lock_timeout') AS lock""").fetchone())
+            return check(db, *args)
+
+        with mock.patch.dict(os.environ, {"TASKLINE_DB_STATEMENT_TIMEOUT": "2", "TASKLINE_DB_LOCK_TIMEOUT": "0.3"}), \
+                mock.patch.object(totp, "check_code", inspect):
+            response = self.client.post("/api/auth/login/mfa", json={"challenge": challenge, "code": codes[0]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(settings, [{"statement": "2s", "lock": "300ms"}])
+
     def test_full_flow(self):
         self.assertEqual(self.client.get("/api/auth/totp").json(), {"available": True, "enabled": False, "recovery_codes_remaining": 0})
         self.assertEqual(self.client.post("/api/auth/totp/setup", json={"password": "wrong-password"}).status_code, 401)
