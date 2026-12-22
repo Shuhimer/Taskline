@@ -55,7 +55,7 @@ def validate_image(data):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error',Image.DecompressionBombWarning)
-            image=Image.open(io.BytesIO(data))
+            image=Image.open(io.BytesIO(data), formats=tuple(MEDIA))
             media_type=MEDIA.get(image.format)
             if not media_type or image.width * image.height > MAX_PIXELS:
                 raise ValueError('Invalid image format or size')

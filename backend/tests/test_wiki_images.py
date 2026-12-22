@@ -5,7 +5,7 @@ import os
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -119,6 +119,15 @@ class WikiImagesTest(unittest.TestCase):
         self.assertEqual(self.client.get(url).content,raw)
         self.actor={'id':self.guest,'is_admin':False}
         self.assertEqual(self.client.get(url).status_code,404)
+
+    def test_disallowed_image_decoder_is_never_called(self):
+        data = io.BytesIO()
+        Image.new('RGB', (4, 4)).save(data, format='TIFF')
+        decoder = Mock(side_effect=AssertionError('Unexpected TIFF decoder invocation'))
+        with patch.dict(Image.OPEN, {'TIFF': (decoder, None)}):
+            response = self.client.post(self.base+'/images', files={'file': ('fake.png', data.getvalue(), 'image/png')})
+        self.assertEqual(response.status_code, 422)
+        decoder.assert_not_called()
 
     def test_invalid_images_code_reference_and_cleanup(self):
         self.assertEqual(self.client.post(self.base+'/images',files={'file':('fake.png',b'<svg/>','image/png')}).status_code,422)

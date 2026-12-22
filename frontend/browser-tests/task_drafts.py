@@ -4,7 +4,7 @@ Run using the disposable fixture documented in frontend/browser-tests/README.md.
 """
 import os
 import uuid
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 base = os.environ['TASKLINE_BROWSER_BASE_URL']
 project_id = int(os.environ['TASKLINE_BROWSER_PROJECT_ID'])
 title = 'Draft protection ' + uuid.uuid4().hex
@@ -30,8 +30,9 @@ with sync_playwright() as w:
  p.route(text_route,lambda r:r.fulfill(status=500,content_type='application/json',body='{ "detail":"save failed" }'))
  p.locator('input[name=title]').fill('Unsaved modified title')
  p.get_by_role('button',name='Add subtask').click()
- assert p.locator('input[name=title]').input_value()=='Unsaved modified title'
- assert p.get_by_text('save failed').count()>0
+ # Wait for the asynchronous save failure before checking that navigation was blocked.
+ expect(p.get_by_text('save failed').first).to_be_visible()
+ expect(p.locator('input[name=title]')).to_have_value('Unsaved modified title')
  p.unroute(text_route)
  p.route(text_route,lambda r:r.fulfill(status=409,content_type='application/json',body='{ \"detail\":\"conflict\" }'))
  p.get_by_role('button',name='Retry',exact=True).click()
