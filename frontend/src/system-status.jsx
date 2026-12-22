@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
 import './system-status.css'
 import { api } from './api'
 import { locale, t } from './i18n'
@@ -16,6 +16,36 @@ function age(seconds) {
   if (seconds < 90) return t(`${seconds} s ago`, `${seconds}초 전`, `${seconds}秒前`)
   if (seconds < 5400) return t(`${Math.round(seconds / 60)} min ago`, `${Math.round(seconds / 60)}분 전`, `${Math.round(seconds / 60)}分前`)
   return t(`${Math.round(seconds / 3600)} h ago`, `${Math.round(seconds / 3600)}시간 전`, `${Math.round(seconds / 3600)}時間前`)
+}
+
+function size(bytes) {
+  const unit = Math.min(4, Math.floor(Math.log2(Math.max(1, bytes)) / 10))
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 ** unit)
+    + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
+}
+
+function BackupSummary({ job }) {
+  if (!job) return null
+  const data = job.details
+  const verified = data?.version === 2 && job.last_success_at
+  return <section className="backup-summary" aria-labelledby="backup-title">
+    <h3 id="backup-title">{t('Last verified backup', '최근 검증된 백업', '検証済みの最新バックアップ')}</h3>
+    {!job.ok && <p className="status-warn"><TriangleAlert size={16} aria-hidden="true" />
+      {job.last_error ? t('The latest backup failed.', '마지막 백업 시도가 실패했습니다.', '直近のバックアップに失敗しました。')
+        : t('Backup overdue', '백업 지연', 'バックアップの遅延')}</p>}
+    {verified ? <>
+      <div className="backup-time"><ShieldCheck size={17} aria-hidden="true" />
+        <time dateTime={job.last_success_at}>{new Date(job.last_success_at).toLocaleString(locale, {dateStyle:'medium', timeStyle:'short'})}</time>
+        <span>{t('SHA-256 verified', 'SHA-256 검증 완료', 'SHA-256 検証済み')}</span>
+      </div>
+      <dl>
+        <div><dt>{t('Database', '데이터베이스', 'データベース')}</dt><dd>{size(data.database_bytes)}</dd></div>
+        <div><dt>{t('Local files', '로컬 파일', 'ローカルファイル')}</dt><dd>{data.document_count.toLocaleString(locale)} · {size(data.document_bytes)}</dd></div>
+        <div><dt>{t('Retained backups', '보관 중인 백업', '保存中のバックアップ')}</dt><dd>{data.backup_count ?? '—'}</dd></div>
+      </dl>
+      {data.storage === 's3' && <p>{t('S3 objects require a separate backup.', 'S3 객체는 별도 백업이 필요합니다.', 'S3 オブジェクトは別途バックアップが必要です。')}</p>}
+    </> : <p className="muted">{t('No verification report yet.', '아직 검증 기록이 없습니다.', '検証記録はまだありません。')}</p>}
+  </section>
 }
 
 function DocumentQueues({ queues }) {
@@ -59,7 +89,6 @@ export function SystemStatusDialog({ close }) {
       if (!controller.signal.aborted) setState(data)
     }).catch(failure => {
       if (controller.signal.aborted) return
-      setState(null)
       setError(failure.message)
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
@@ -87,6 +116,11 @@ export function SystemStatusDialog({ close }) {
             <dd className={state.recurring_rules_with_errors ? 'status-bad' : undefined}>{state.recurring_rules_with_errors}</dd>
           </div>
         </dl>
+        {state.deliveries.pending > 0 && state.deliveries.oldest_seconds != null && <p className="delivery-detail">
+          {t('Claimed', '처리 중', '処理中')} {state.deliveries.leased} · {t('Retrying', '재시도 대기', '再試行待ち')} {state.deliveries.retrying}
+          {' · '}{t('Oldest received', '최초 접수', '最も古い受付')} {age(state.deliveries.oldest_seconds)}
+        </p>}
+        <BackupSummary job={state.jobs.backup} />
         <DocumentQueues queues={state.document_queues} />
         <table className="system-jobs">
           <caption>{t('Background jobs', '백그라운드 작업', 'バックグラウンドジョブ')}</caption>
@@ -95,7 +129,7 @@ export function SystemStatusDialog({ close }) {
             <th scope="col">{t('Status', '상태', '状態')}</th>
             <th scope="col">{t('Last check-in', '최근 정상 응답', '最終正常応答')}</th>
           </tr></thead>
-          <tbody>{Object.entries(state.jobs).map(([name, job]) => {
+          <tbody>{Object.entries(state.jobs).sort(([,a], [,b]) => Number(a.ok) - Number(b.ok)).map(([name, job]) => {
             const starting = job.ok && job.age_seconds === null
             const optionalDelay = !job.ok && job.critical === false
             const tone = starting ? 'status-starting' : job.ok ? 'status-ok' : optionalDelay ? 'status-warn' : 'status-bad'
@@ -103,7 +137,7 @@ export function SystemStatusDialog({ close }) {
               <th scope="row">{JOB_LABELS[name] || name}</th>
               <td>
                 <strong className={tone}>
-                  {starting ? t('Starting', '시작 중', '起動中') : job.ok ? t('OK', '정상', '正常') : t('Overdue', '지연', '遅延')}
+                  {starting ? t('Starting', '시작 중', '起動中') : job.ok ? t('OK', '정상', '正常') : job.last_error ? t('Failed', '실패', '失敗') : t('Overdue', '지연', '遅延')}
                 </strong>
                 {optionalDelay && <small className="muted">{t('Does not affect sign-in or tasks', '로그인·작업에는 영향 없음', 'サインインとタスクには影響しません')}</small>}
               </td>

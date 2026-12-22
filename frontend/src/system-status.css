@@ -81,3 +81,30 @@ dialog:has(> .system-status) .dialog-heading .button { margin-inline-start: auto
   .system-jobs strong::before { display: none; }
   dialog:has(> .system-status) .dialog-heading .button { padding-inline: .45rem; }
 }
+
+.backup-summary {
+  margin-top: 1rem;
+  padding: .9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  overflow-wrap: anywhere;
+}
+.backup-summary h3 { margin: 0; font-size: 1rem; }
+.backup-time, .backup-summary p, .delivery-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  font-size: .86rem;
+  margin: .45rem 0 0;
+}
+.backup-time svg, .backup-time span { color: var(--c-t-345780); }
+.backup-summary dl {
+  margin: .8rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .55rem;
+}
+.backup-summary dt { font-size: .82rem; }
+.backup-summary dd { font-weight: 700; margin: .15rem 0 0; }
+.system-status .system-metrics { overflow-wrap: anywhere; }
