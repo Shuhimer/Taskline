@@ -39,6 +39,8 @@ class StatusTest(unittest.TestCase):
 class BackupJobTest(unittest.TestCase):
     def setUp(self):
         reason = unavailable()
+        if reason and URL and os.getenv('CI'):
+            self.fail(f'CI must run the backup tests: {reason}')
         if reason:
             self.skipTest(reason)
         self.name = 'backup_test_' + uuid.uuid4().hex[:12]
