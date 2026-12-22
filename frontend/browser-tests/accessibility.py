@@ -7,6 +7,8 @@ and fails on any axe violation. Run from the repository root after `npm run buil
 """
 import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -133,6 +135,8 @@ def screens(project, task, archived, document):
         account(page)
         tab("System status")(page)
         page.wait_for_selector(".document-queues tbody tr")
+        page.locator(".backup-summary").get_by_text("SHA-256 verified").wait_for()
+        page.get_by_text("The latest backup failed.").wait_for()
 
     return [
         ("home", "/", None),
@@ -208,11 +212,26 @@ def check_project_filter(page, project):
     field.press("Enter")
     page.get_by_role("button", name="Remove tag mobile").wait_for()
     field.fill("typed only")  # never added explicitly, but still saved
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method == "PUT" and req.url.endswith("/labels") else None)
+    page.route("**/api/projects", lambda route: route.fulfill(status=503, json={"detail": "Unavailable"}), times=1)
     save.click()
+    page.get_by_text("General settings were saved.", exact=False).wait_for()
+    assert field.is_disabled()
     page.get_by_role("button", name="Remove tag typed only").wait_for()
+    page.get_by_role("button", name="Retry", exact=True).click()
+    page.get_by_role("button", name="Remove tag typed only").wait_for()
+    assert len(writes) == 1, writes
     page.get_by_role("button", name="Remove tag mobile").click()
+    settings_writes = []
+    page.on("request", lambda req: settings_writes.append(req.url) if req.method == "PUT" and req.url.endswith("/settings") else None)
+    page.locator("#project-general-settings textarea").fill("Updated fixture")
+    page.route("**/api/projects/*/labels", lambda route: route.fulfill(status=503, json={"detail": "Unavailable"}), times=1)
+    save.click()
+    page.get_by_text("Project details were saved.", exact=False).wait_for()
     save.click()
     page.get_by_text("General settings saved.").wait_for()
+    assert len(settings_writes) == 1 and len(writes) == 3, (settings_writes, writes)
 
     page.goto("/")
     page.wait_for_selector(".home-project")
@@ -231,7 +250,12 @@ def check_project_filter(page, project):
     assert len(cards()) == 1
     assert page.locator(".project-nav .project-link").count() == 2  # navigation is never filtered
 
-    page.goto("/dashboard")  # the archived project is not on the dashboard, so nothing matches
+    page.route("**/api/projects", lambda route: route.fulfill(status=503, json={"detail": "Unavailable"}), times=1)
+    page.goto("/dashboard")
+    page.get_by_text("Could not load your saved project filter.", exact=False).wait_for()
+    assert page.locator(".dashboard-metrics").count() == 0
+    page.get_by_role("button", name="Try again", exact=True).click()
+    # The archived project is not on the dashboard, so nothing matches.
     page.get_by_text("No projects match the selected tags.").wait_for()
     page.locator(".empty, .empty-state, .workspace").get_by_role("button", name="Clear all tag filters").last.click()
     page.wait_for_selector(".dashboard-table-wrap tbody tr")
@@ -252,6 +276,13 @@ def exercise(url, backend):
         browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
         setup = browser.new_context(base_url=url)
         project, task, archived, document = seed(setup.request, backend)
+        # Simulate a verified snapshot in this disposable schema, including the
+        # separate S3 warning and the last successful report after a failed run.
+        with backend.connect() as db:
+            db.execute("""INSERT INTO job_heartbeats(name,interval_seconds,last_success_at,last_error,last_error_at,details)
+                VALUES('backup',86400,now()-interval '1 day','backup failed',now(),
+                '{"version":2,"document_count":1250,"database_bytes":134217728,"document_bytes":2576980377,
+                  "backup_count":7,"storage":"s3"}')""")
         state = setup.storage_state()
         check_workspace_layout(setup.new_page(), project)
         check_project_filter(setup.new_page(), project)
@@ -293,6 +324,12 @@ def exercise(url, backend):
                 failures += [f"[{theme}/{viewport_name}] page error: {e}" for e in errors]
                 context.close()
         browser.close()
+    # Run draft recovery tests only against this local disposable fixture.
+    if os.getenv("TASKLINE_TEST_DRAFTS") == "true":
+        env = dict(os.environ, TASKLINE_BROWSER_BASE_URL=url, TASKLINE_BROWSER_PROJECT_ID=str(project),
+                   TASKLINE_BROWSER_EMAIL="admin@example.test", TASKLINE_BROWSER_PASSWORD=PASSWORD)
+        for script in ("task_drafts.py", "overview_draft.py"):
+            subprocess.run([sys.executable, str(Path(__file__).with_name(script))], env=env, check=True, timeout=100)
     assert not failures, "Accessibility violations:\n" + "\n".join(failures)
 
 
@@ -333,7 +370,7 @@ if __name__ == "__main__":
         try:
             os.environ.update(DATABASE_URL=database, PGOPTIONS="-c search_path=" + schema,
                               TASKLINE_DOCUMENT_STORAGE="filesystem", TASKLINE_DOCUMENT_DIR=storage,
-                              TASKLINE_DOCUMENTS_ENABLED="true", OPENAI_MODEL="", OPENAI_API_KEY="")
+                              TASKLINE_DOCUMENTS_ENABLED="true", TASKLINE_BACKUP_ENABLED="true", OPENAI_MODEL="", OPENAI_API_KEY="")
             run()
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE")

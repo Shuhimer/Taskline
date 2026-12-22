@@ -46,7 +46,16 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -yq postgresql-client-17
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
-      - run: ./scripts/check
+      - name: Verify dependencies and run core checks
+        run: |
+          python -m pip check
+          set -o pipefail
+          ./scripts/check 2>&1 | tee "$RUNNER_TEMP/taskline-check.log"
+          # Only the two vector-only cases may defer to the separate vector job.
+          if grep -F '... skipped ' "$RUNNER_TEMP/taskline-check.log" | grep -vF 'requires disposable PostgreSQL with pgvector'; then
+            echo "::error::Unexpected skipped backend test"
+            exit 1
+          fi
         env:
           TASKLINE_TEST_DATABASE_URL: postgresql://taskline:taskline-test@localhost:5432/taskline_test
 
@@ -58,7 +67,7 @@ jobs:
           python -m pip install playwright==1.56.0
           python -m playwright install --with-deps chromium
           PYTHONPATH=. python frontend/browser-tests/agent_documents.py
-          PYTHONPATH=. python frontend/browser-tests/accessibility.py
+          TASKLINE_TEST_DRAFTS=true PYTHONPATH=. python frontend/browser-tests/accessibility.py
           (cd frontend && exec node_modules/.bin/vite preview --host 127.0.0.1 --port 4173 --strictPort) &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -90,7 +99,13 @@ jobs:
       - name: Test pgvector document search
         env:
           TASKLINE_TEST_VECTOR_DATABASE_URL: postgresql://taskline:taskline-test@localhost:5432/taskline_test
-        run: python -m unittest -v backend.tests.test_document_semantic
+        run: |
+          set -o pipefail
+          python -m unittest -v backend.tests.test_document_semantic 2>&1 | tee "$RUNNER_TEMP/taskline-vector.log"
+          if grep -F '... skipped ' "$RUNNER_TEMP/taskline-vector.log"; then
+            echo "::error::The vector job must exercise every semantic search test"
+            exit 1
+          fi
 
   release-ready:
     runs-on: ubuntu-24.04
