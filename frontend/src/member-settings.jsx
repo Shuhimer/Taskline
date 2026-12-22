@@ -1,6 +1,6 @@
 import { Bot, LayoutGrid, Plug } from 'lucide-react'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { aiChanges, generationHint, useProjectAI } from './project-ai'
+import { aiChanges, generationHint, useProjectAI, documentMcpStatus } from './project-ai'
 import { api } from './api'
 import { locale, t as tr } from './i18n'
 import { AccessSelect } from './access-select'
@@ -150,8 +150,8 @@ function AIStatus({ settings, path }) {
     <div className="model-probes">{modes.map(([mode, label]) => {
       const result = results[mode]
       return <div className="model-probe" key={mode}>
-        <button type="button" className="button secondary" onClick={() => testModel(mode)} disabled={!!testing || !model_configured}>{label}</button>
-        <small role="status" className={result && !result.ok ? 'error' : undefined}>
+        <button type="button" className="button secondary" aria-describedby={"probe-" + mode} onClick={() => testModel(mode)} disabled={!!testing || !model_configured}>{label}</button>
+        <small id={"probe-" + mode} role="status" aria-atomic="true" className={result && !result.ok ? 'error' : undefined}>
           {testing === mode ? tr('Testing…', '확인 중…', '確認中…') : result ? result.error || modelResult(result, mode) : ''}
         </small>
       </div>
@@ -417,6 +417,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
         </section>
         {ai.error ? <p role="alert" className="error">{ai.error} <button type="button" className="date-link" onClick={ai.retry}>{tr('Retry', '다시 시도', '再試行')}</button></p>
           : !ai.settings ? <p role="status">{generationHint(null)}</p> : <>
+            {project.role === 'admin' && <AIStatus settings={ai.settings} path={path} />}
             <section className="feature-group">
               <h3><Bot aria-hidden="true" size={18}/>{tr('Taskline assistant', 'Taskline AI 에이전트', 'Taskline アシスタント')}</h3>
               <div className="feature-setting">
@@ -438,6 +439,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
                   aria-describedby="mcp-help mcp-status" disabled={saving || (!ai.settings.document_mcp_enabled && (!ai.settings.mcp_global_enabled || !documents || !project.documents_available))} onChange={toggleAI} />
                   {tr('Allow external MCP document access', '외부 MCP 문서 접근 허용', '外部 MCP の文書アクセスを許可')}</label>
                 <small id="mcp-help">{tr('External clients use token and document permissions independently of Taskline’s assistant.', '내부 AI 설정과 별개로 외부 클라이언트의 토큰 및 문서 권한을 적용합니다.', '内部 AI の設定とは別に、外部クライアントのトークンと文書の権限が適用されます。')}</small>
+                <small id="mcp-status" role="status" aria-atomic="true">{documentMcpStatus(ai.settings, project, documents, aiValues.document_mcp_enabled, needsRefresh)}</small>
                 <ul className="mcp-readiness" aria-label={tr('External MCP prerequisites', '외부 MCP 동작 조건', '外部 MCP の前提条件')}>
                   <li><small>{tr('Server document storage', '서버 문서 저장소', 'サーバー文書ストレージ')} · {project.documents_available
                     ? tr('Enabled on server', '서버에서 켜짐', 'サーバーで有効')
@@ -451,15 +453,9 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
                   <li><small>{tr('Project permission', '프로젝트 허용', 'プロジェクト許可')} · {aiValues.document_mcp_enabled
                     ? tr('Allowed', '허용됨', '許可') : tr('Off', '꺼짐', '無効')}</small></li>
                 </ul>
-                <small id="mcp-status" role="status">{!ai.settings.mcp_global_enabled
-                  ? tr('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
-                  : !documents || !project.documents_available ? tr('Enable project documents first.', '프로젝트 문서를 먼저 켜세요.', '先にプロジェクト文書を有効にしてください。')
-                  : aiUpdates.document_mcp_enabled !== undefined || documents !== !!project.documents_enabled ? tr('Save feature settings to apply.', '기능 설정을 저장하면 적용됩니다.', '機能設定を保存すると反映されます。')
-                  : ai.settings.mcp_enabled ? tr('Active for authorized tokens and documents.', '토큰과 문서 권한 범위에서 접근할 수 있습니다.', 'トークンと文書の権限の範囲で利用できます。')
-                  : tr('Access is off for this project.', '이 프로젝트에서 접근이 꺼져 있습니다.', 'このプロジェクトでは無効です。')}</small>
+
               </div>
             </section>}
-            {project.role === 'admin' && <AIStatus settings={ai.settings} path={path} />}
           </>}
       </form>
       {lifecycle && <ProjectLifecycle project={project} path={path} done={refresh} goHome={lifecycle.goHome} />}

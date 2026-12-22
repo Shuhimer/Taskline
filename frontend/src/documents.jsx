@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
+import { screenRows } from './task-screen'
 import { KnowledgeSearch } from './knowledge-search'
 import { WikiPages } from './wiki-pages'
 import { SharedDocuments } from './shared-documents'
@@ -147,11 +148,18 @@ export function Documents({ path, documentsEnabled, settingsOpen, tasks, initial
     return () => { listRequest.current++; statsRequest.current++; window.removeEventListener('taskline-change', refresh) }
   }, [load, isGuest, view])
   useEffect(() => { if (initialDocumentId) { setSelected(initialDocumentId); setCitation({ revision: initialRevision, passage: initialPassage }) } }, [initialDocumentId, initialRevision, initialPassage])
+  const reportLibrary = useCallback(target => {
+    onScreenDetails({
+      ...target, search: query, document_status_filter: status || null,
+      ...(documents.length || (!loadingList && !error) ? screenRows('document', documents) : {}),
+      documents_has_more: moreDocuments,
+    })
+  }, [onScreenDetails, documents, moreDocuments, query, status, loadingList, error])
   useEffect(() => {
     if (!isGuest && view === 'library' && !selected) {
-      onScreenDetails({ view: 'documents', project_overview: false, ...documentTarget(null) })
+      reportLibrary({ view: 'documents', project_overview: false, ...documentTarget(null) })
     }
-  }, [onScreenDetails, view, selected, isGuest])
+  }, [reportLibrary, view, selected, isGuest])
   const refreshIndex = useCallback(async signal => {
     const pages = new Set()
     // A finished job can enter the selected filter even when no visible row is pending.
@@ -269,7 +277,7 @@ export function Documents({ path, documentsEnabled, settingsOpen, tasks, initial
         select={() => { setSelected(item.id); setCitation({}) }} />)}</ul>
       {moreDocuments && <button className="button secondary" onClick={() => load(documents.length)}>{msg('Load more', '더 보기', 'さらに表示')}</button>}</section>
       {!selected && <section className="document-placeholder">{msg('Select a document to see its contents and versions.', '문서를 선택하면 내용과 버전을 확인할 수 있습니다.', '文書を選択すると内容とバージョンが表示されます。')}</section>}
-      {selected && <DocumentDetail aiEnabled={aiEnabled} setCitation={setCitation} readOnly={readOnly} key={selected} path={path} id={selected} tasks={tasks} refreshList={load} onArchive={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load() }} onRestricted={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load(); setNotice(msg('Audience saved. Only a project administrator can restore your access.', '공개 대상을 저장했습니다. 프로젝트 관리자만 접근을 복원할 수 있습니다.', '公開対象を保存しました。アクセスの復元はプロジェクト管理者のみ可能です。')) }} initialDoc={documents.find(item => item.id === selected && item.versions)} onScreenDetails={onScreenDetails} openTask={openTask} isManager={isManager} userId={userId} publicIntake={publicIntake} revision={citation.revision} passage={citation.passage} />}</div>
+      {selected && <DocumentDetail aiEnabled={aiEnabled} setCitation={setCitation} readOnly={readOnly} key={selected} path={path} id={selected} tasks={tasks} refreshList={load} onArchive={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load() }} onRestricted={() => { setSearchKey(value => value + 1); setSelected(null); setCitation({}); load(); setNotice(msg('Audience saved. Only a project administrator can restore your access.', '공개 대상을 저장했습니다. 프로젝트 관리자만 접근을 복원할 수 있습니다.', '公開対象を保存しました。アクセスの復元はプロジェクト管理者のみ可能です。')) }} initialDoc={documents.find(item => item.id === selected && item.versions)} onScreenDetails={reportLibrary} openTask={openTask} isManager={isManager} userId={userId} publicIntake={publicIntake} revision={citation.revision} passage={citation.passage} />}</div>
     </>}
 
   </section>

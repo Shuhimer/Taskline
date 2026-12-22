@@ -23,7 +23,7 @@ Issue a token from **Account menu → API token** at the lower left of Taskline 
 | `PUT /api/projects/{project_id}/access` | Project administrator changes public intake using `public_intake` |
 | `POST /api/projects/{project_id}/members` | Assign a member or change their role using `email` and `role` (`admin` or `developer`) |
 | `DELETE /api/projects/{project_id}/members/{member_id}` | Remove a project member |
-| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | Save `planned_start` and `due_date` together; `null` clears the corresponding date |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | Omitted dates stay unchanged. Set `planned_start` or `due_date` to `null` to clear that date. |
 | `POST /api/projects` | Create a project |
 | `GET /api/projects/{project_id}` | Retrieve open tasks and overall progress; use `?include_closed=true` to include completed and rejected tasks |
 | `POST /api/projects/{project_id}/tasks` | Create one task; use `parent_id` to select an existing parent |
@@ -74,7 +74,9 @@ A typical workflow is:
 
 1. Call `projects` to discover accessible projects and their effective roles. Call `project_capabilities` with `{"project_id": 1}` (and optionally `"task_id": 42`) to inspect current project and task permissions. These are hints; mutation endpoints recheck permissions and task state.
 2. Find work with `search_tasks`, for example `{"project_id": 1, "q": "login", "limit": 25, "offset": 0}`. `q` searches the title; filters include task ID, status, assignee, tag, parent, `root_only`, due-date range and `include_closed`. Results default to open tasks; an explicit status can select closed tasks. The default page size is 25 and the maximum is 100; use `offset` and `has_more` for subsequent pages. Use `get_task_detail` with `{"project_id": 1, "task_id": 42}` to inspect a specific task. `project_workspace` returns 25 tasks per MCP page; use its `offset` and `task_count` to page through the result.
-3. Create with `create_task`, for example `{"project_id": 1, "body": {"title": "Login screen"}}`. To update project settings without overwriting other fields, call `update_project_fields` with `{"project_id": 1, "body": {"description": "Updated description"}}`. The PATCH requires at least one supported non-null field (`name`, `description`, or `public_intake`); omitted fields remain unchanged. An empty description clears it. The legacy MCP name `project_settings` uses the same partial update; REST `PUT /api/projects/{project_id}/settings` remains a full replacement. This differs from full-replacement `PUT` endpoints; in particular, schedule `PUT` expects both dates and `null` clears the corresponding date. `change_task` is a status-action PATCH and accepts an `action`, not arbitrary task fields.
+3. Create with `create_task`, for example `{"project_id": 1, "body": {"title": "Login screen"}}`. To update project settings without overwriting other fields, call `update_project_fields` with `{"project_id": 1, "body": {"description": "Updated description"}}`. The PATCH requires at least one supported non-null field (`name`, `description`, or `public_intake`); omitted fields remain unchanged. An empty description clears it. The legacy MCP name `project_settings` uses the same partial update; REST `PUT /api/projects/{project_id}/settings` remains a full replacement. With `schedule_task`, omitted dates stay unchanged. Set `planned_start` or `due_date` to `null` to clear that date. `change_task` is a status-action PATCH and accepts an `action`, not arbitrary task fields.
+
+For `schedule_task`, send `has_base: true`, `base_planned_start` and `base_due_date` with the dates you last read to detect concurrent edits. For wiki drafts, authors can check their own `edit_version` and project administrators can check all drafts. Omit `page_id` to list drafts and pass `next` as `before` for another page. Only metadata is returned. After a 409, review the latest draft before requesting approval again.
 4. For a transfer, inspect `transfer_destinations` and, if useful, call `preview_task_transfer` with `{"project_id": 1, "destination_project_id": 2, "task_ids": [42]}` before `transfer_tasks`. The preview reports the affected tasks, links, comments, attachments, history and tags; `preview_owner_transfer` with `project_id` and `user_id` previews ownership changes. Permissions and task state are checked again on execution. Import accepts 1–500 tasks; transfer accepts 1–5,000 selected IDs. Task and project names are limited to 120 characters, descriptions to 2,000, and comments to 2,000.
 
 `export_tasks` returns raw CSV up to 256 KiB; for larger exports use authenticated REST `GET /api/projects/{project_id}/export/tasks.csv`. The built-in assistant provides a download link.
@@ -85,7 +87,7 @@ MCP omits credential and session operations and binary attachment transfer. Use 
 
 Keep tokens in a secret store, not configuration files, source code, chat, or logs. Reissuing or revoking a token immediately invalidates the previous token.
 
-Personal tokens have `read` or `write` scope. The API defaults to `write` for legacy clients; the UI defaults to `read`. An optional `allowed_tools` list limits the token to named MCP tools; `null` permits all tools within the scope. This restriction also applies to REST requests. Use `GET /api/auth/token/tools` to inspect available tool names.
+Personal tokens have `read` or `write` scope. The API defaults to `write` for legacy clients; the UI defaults to `read`. An optional `allowed_tools` list limits the token to named MCP tools; `null` permits all tools within the scope. This restriction also applies to REST requests. The signed-in browser uses `GET /api/auth/token/tools` to configure permissions. Run `tools/list` with the issued token to see the tools available to that client.
 
 `GET /api/agent/executions` returns the caller's sanitized agent and MCP execution events for the last 30 days. A system administrator can pass `all_users=true` to see events across users.
 
@@ -178,6 +180,7 @@ Each example below is independent. The assistant requests approval. MCP requires
 | `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
 | `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
 | `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `wiki_draft_metadata` | `{"project_id":1,"page_id":7}` |
 | `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
 | `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
 | `regenerate_wiki` | `{"project_id":1,"confirm":true}` |

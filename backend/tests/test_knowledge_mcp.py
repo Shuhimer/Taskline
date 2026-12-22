@@ -41,6 +41,41 @@ class KnowledgeMCPTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(denied["error"]["code"], -32602, denied)
         return await self.call(actor, name, confirm=True, **args)
 
+    async def test_private_draft_metadata_and_revision_conflict(self):
+        draft = await self.write("create_wiki_draft", actor="owner", body={"title": "Private", "body": "Unpublished"})
+        args = {"project_id": self.pid, "page_id": draft["id"]}
+        tool = "wiki_draft_metadata"
+        self.assertEqual((await self.call("dev", tool, **args))["items"], [])
+        denied, _ = await self.rpc("outsider", tool, args)
+        self.assertTrue(denied)
+        row, = (await self.call("owner", tool, **args))["items"]
+        self.assertEqual(set(row), {"id", "edit_version", "draft_edited_at"})
+        update = {"title": "New", "body": "Revised", "expected_version": row["edit_version"]}
+        await self.write("update_wiki_draft", actor="owner", page_id=draft["id"], body=update)
+        failed, stale = await self.rpc("owner", "update_wiki_draft", dict(args, body=update, confirm=True))
+        self.assertTrue(failed)
+        self.assertEqual(stale["status"], 409)
+        self.assertEqual((await self.call("owner", tool, **args))["items"][0]["edit_version"], row["edit_version"] + 1)
+        with app.connect() as db:
+            db.execute("UPDATE projects SET document_mcp_enabled=false WHERE id=%s", (self.pid,))
+        self.assertEqual((await self.rpc_packet("owner", tool, args))["error"]["code"], -32602)
+
+    async def test_agent_status_reports_project_specific_tools(self):
+        url = f"/api/agent/status?project_id={self.pid}"
+        headers = {"Cookie": "taskline_session=session-dev"}
+        with app.connect() as db:
+            db.execute("UPDATE projects SET document_ai_enabled=true WHERE id=%s", (self.pid,))
+        status = (await self.client.get(url, headers=headers)).json()
+        self.assertTrue(status["document_access"])
+        self.assertEqual(len(status["tools"]), status["tool_count"])
+        self.assertIn("wiki_draft_metadata", status["tools"])
+        self.assertNotIn("monthly_roster", status["tools"])
+        with app.connect() as db:
+            db.execute("UPDATE projects SET document_ai_enabled=false WHERE id=%s", (self.pid,))
+        status = (await self.client.get(url, headers=headers)).json()
+        self.assertFalse(status["document_access"])
+        self.assertNotIn("wiki_draft_metadata", status["tools"])
+
     async def test_mcp_created_document_to_indexed_revision_and_comparison(self):
         doc = await self.write("create_markdown_document", body={"title": "일정", "body": "배포 예정"})
         target = {"project_id": self.pid, "document_id": doc["id"]}

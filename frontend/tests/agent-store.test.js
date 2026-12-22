@@ -162,8 +162,8 @@ test('five missing replies restore the prompt and retry with the original key, c
   const text = 'Summarize'
   store.update(path, { message: text, autoApply: true })
   globalThis.nextReply = new Error('Disconnected')
-  const screen = { view: 'documents', document_id: 5, document_revision: 2, document_title: 'Plan', document_status: 'ready' }
-  await store.send(path, { text, projectId: 7, screen, applyChanges: true })
+  const screen = { view: 'documents', document_id: 5, document_revision: 2, document_title: 'Plan', document_filename: 'plan.md', document_status: 'ready' }
+  await store.send(path, { text, projectId: 7, screen, target: "Plan · plan.md · Version 2", applyChanges: true })
   const original = calls.at(-1)[2]
   assert.deepEqual(original.screen, { view: 'documents', document_id: 5, document_revision: 2 })
   globalThis.nextReply = { body: [] }
@@ -175,9 +175,11 @@ test('five missing replies restore the prompt and retry with the original key, c
   assert.deepEqual(recovered.turns, [])
   assert.equal(recovered.message, text)
   assert.ok(recovered.error)
-  assert.deepEqual(JSON.parse(sessionStorage.getItem('taskline-agent:' + path)).retry.body, original)
+  const saved = JSON.parse(sessionStorage.getItem('taskline-agent:' + path)).retry
+  assert.deepEqual(saved.body, original)
+  assert.equal(saved.target, 'Plan · plan.md · Version 2')
   globalThis.nextReply = { body: { message: 'Answer', history_id: 9 } }
-  await store.send(path, { text, projectId: 7, screen: { view: 'board' }, applyChanges: false })
+  await store.send(path, { text, retryOriginal: true, projectId: 7, screen: { view: 'board' }, applyChanges: false })
   assert.deepEqual(calls.at(-1)[2], original)
   assert.equal(store.getState(path).message, '')
   assert.equal(store.getState(path).retry, null)
@@ -193,7 +195,7 @@ test('retry preserves a new draft and does not redirect an old screen action', a
   for (let i = 0; i < 5; i++) await poll(t)
   assert.equal(store.getState(path).message, 'New draft')
   globalThis.nextReply = { body: { message: 'Answer', history_id: 10, screen_action: wbsAction } }
-  await store.send(path, { text: store.getState(path).retry.body.message, screen: { view: 'board' },
+  await store.send(path, { text: store.getState(path).retry.body.message, retryOriginal: true, screen: { view: 'board' },
     onScreenAction: () => assert.fail(), failedScreenText: 'View unavailable' })
   assert.equal(calls.at(-1)[2].request_key, key)
   assert.equal(originalActions, 1)
@@ -212,4 +214,51 @@ test('late history resolves an uncertain request without replaying actions or lo
   assert.equal(store.getState(path).retry, null)
   assert.equal(store.getState(path).message, 'Edited')
   assert.equal(store.getState(path).error, '')
+})
+
+test('sending the same text as a new request uses a new key and current scope', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { path, key } = await sendWbs(new Error('Disconnected'), () => assert.fail())
+  globalThis.nextReply = { body: [] }
+  for (let i = 0; i < 5; i++) await poll(t)
+  globalThis.nextReply = { body: { message: 'Done', history_id: 13 } }
+  await store.send(path, { text: store.getState(path).message, projectId: 4, screen: { view: 'board' }, applyChanges: true })
+  const body = calls.at(-1)[2]
+  assert.notEqual(body.request_key, key)
+  assert.equal(body.screen.view, 'board')
+  assert.equal(body.apply_changes, true)
+  assert.equal(body.answer_to, null)
+})
+
+test('dismissal keeps history and the separate message draft, including on failure', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history'
+  globalThis.nextReply = { body: [{ id: 11, role: 'assistant', content: 'Which?', question: { question: 'Which?' } }] }
+  await store.loadHistory(path)
+  store.update(path, { message: 'Separate' })
+  globalThis.nextReply = { status: 409, body: { detail: 'Changed' } }
+  await store.dismissQuestion(path, 11)
+  assert.ok(store.getState(path).turns[0].question)
+  assert.equal(store.getState(path).error, 'Changed')
+  globalThis.nextReply = { status: 204 }
+  await store.dismissQuestion(path, 11)
+  assert.deepEqual(calls.at(-1).slice(0, 2), ['/api/agent/history/11/dismiss', 'POST'])
+  assert.equal(store.getState(path).turns[0].question, null)
+  assert.equal(store.getState(path).turns[0].content, 'Which?')
+  assert.equal(store.getState(path).message, 'Separate')
+})
+
+test('answering a clarification targets its turn and leaves an identical new draft alone', async () => {
+  store.resetAgentStore()
+  const path = '/agent/history'
+  globalThis.nextReply = { body: [{ id: 12, role: 'assistant', question: { question: 'Which?' } }] }
+  await store.loadHistory(path)
+  store.update(path, { message: 'First' })
+  globalThis.nextReply = { body: { message: 'Done', history_id: 14 } }
+  await store.send(path, { text: 'First', answerTo: 12, screen: {} })
+  assert.equal(calls.at(-1)[2].answer_to, 12)
+  assert.equal(store.getState(path).message, 'First')
+  const count = calls.length
+  await store.send(path, { text: 'Second', answerTo: 12, screen: {} })
+  assert.equal(calls.length, count)
 })

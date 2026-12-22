@@ -23,7 +23,7 @@ Taskline 左下の API トークンからトークンを発行し、外部ツー
 | `PUT /api/projects/{project_id}/access` | プロジェクト管理者が `public_intake` で公開受付を変更 |
 | `POST /api/projects/{project_id}/members` | `email` と `role`（`admin` または `developer`）でメンバーを割り当て、または役割を変更 |
 | `DELETE /api/projects/{project_id}/members/{member_id}` | プロジェクトメンバーを削除 |
-| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | `planned_start` と `due_date` を同時に保存。`null` で対象の日付を解除 |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | 省略した日付は維持されます。`planned_start` または `due_date` に `null` を指定すると該当の日付を解除します。 |
 | `POST /api/projects` | プロジェクトを作成 |
 | `GET /api/projects/{project_id}` | 未終了タスクと全体進捗を取得。完了・却下を含めるには `?include_closed=true` |
 | `POST /api/projects/{project_id}/tasks` | タスクを 1 件作成。`parent_id` で既存の親を指定可能 |
@@ -74,7 +74,9 @@ bearer_token_env_var = "TASKLINE_API_TOKEN"
 
 1. `projects` でアクセス可能なプロジェクトと実効ロールを確認します。`project_capabilities` に `{"project_id": 1}` と必要に応じて `"task_id": 42` を渡し、現在の権限を確認します。結果は参考情報であり、変更時には権限とタスクの状態を再検証します。
 2. `search_tasks` に `{"project_id": 1, "q": "ログイン", "limit": 25, "offset": 0}` を渡して検索します。`q` はタイトルを検索し、タスク ID、状態、担当者、タグ、親、`root_only`、期限範囲、`include_closed` も指定できます。既定では未終了を取得し、状態を明示すれば終了済みも取得できます。ページサイズは既定25件、最大100件で、次ページには `offset` と `has_more` を使います。`get_task_detail` に `{"project_id": 1, "task_id": 42}` を渡して対象を確認します。MCP の `project_workspace` は1ページ25件なので、`offset` と `task_count` で続きを取得します。
-3. `create_task` に `{"project_id": 1, "body": {"title": "ログイン画面"}}` を渡して作成します。他の設定を上書きせず変更するには `update_project_fields` に `{"project_id": 1, "body": {"description": "更新した説明"}}` を渡します。PATCH は対応フィールド（`name`、`description`、`public_intake`）から null 以外を1つ以上必要とし、省略したフィールドは維持します。空の説明は説明を消去します。従来の MCP 名 `project_settings` も同じ部分更新を行い、REST の `PUT /api/projects/{project_id}/settings` は全体置換のままです。全体を置き換える PUT とは異なり、特に日程 PUT は両方の日付を受け取り、`null` の日付を解除します。`change_task` は任意の項目ではなく状態変更の `action` を受け付けます。
+3. `create_task` に `{"project_id": 1, "body": {"title": "ログイン画面"}}` を渡して作成します。他の設定を上書きせず変更するには `update_project_fields` に `{"project_id": 1, "body": {"description": "更新した説明"}}` を渡します。PATCH は対応フィールド（`name`、`description`、`public_intake`）から null 以外を1つ以上必要とし、省略したフィールドは維持します。空の説明は説明を消去します。従来の MCP 名 `project_settings` も同じ部分更新を行い、REST の `PUT /api/projects/{project_id}/settings` は全体置換のままです。`schedule_task` で省略した日付は維持されます。`planned_start` または `due_date` に `null` を指定すると該当の日付を解除します。 `change_task` は任意の項目ではなく状態変更の `action` を受け付けます。
+
+`schedule_task` で同時編集を検出するには `has_base: true` と最後に取得した `base_planned_start`、`base_due_date` を送信します。Wiki の作成者は自分の下書き、プロジェクト管理者は全下書きの `edit_version` を確認できます。`page_id` を省略すると一覧を取得できます。次のページには `next` を `before` として渡します。メタデータのみを返します。409 の場合は最新の下書きを確認してから再度承認を求めてください。
 4. 移動前に `transfer_destinations` を確認し、必要に応じて `preview_task_transfer` に `{"project_id": 1, "destination_project_id": 2, "task_ids": [42]}` を渡して影響を確認します。プレビューにはタスク、関連、コメント、添付、履歴、タグの情報が含まれます。`preview_owner_transfer` に `project_id` と `user_id` を渡すと所有権移転も確認できます。実行時には権限と状態が再検証されます。インポートは1〜500件、移動は選択 ID 1〜5,000件までです。プロジェクト・タスク名は最大120文字、説明とコメントは各2,000文字です。
 
 MCP は認証情報・セッションの操作とバイナリ添付の転送を提供しません。原本のアップロード・ダウンロードには認証済み REST を使用します。添付ファイルは空でないことが必要で、1ファイル最大10 MiBです。以下の REST 画像プレビューも利用できます。
@@ -153,6 +155,7 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 | `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
 | `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
 | `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `wiki_draft_metadata` | `{"project_id":1,"page_id":7}` |
 | `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
 | `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
 | `regenerate_wiki` | `{"project_id":1,"confirm":true}` |
@@ -201,7 +204,7 @@ MCP の `export_tasks` は最大 256 KiB の生 CSV を返します。より大�
 
 JSON 変更の提案は `POST /api/agent/history/{entry_id}/apply` に `{"index": 0}` を送り、一度だけ承認します（`history_index` があればそれを使用）。添付ファイルの転送はクライアントで行います。画面コンテキストには表示中および選択中の項目 ID を含められます。プロジェクトのロールが下がると過去の履歴が非表示になる場合があります。
 
-個人トークンのスコープは `read` または `write` です。既存クライアント向けの API の既定値は `write`、UI の既定値は `read` です。任意の `allowed_tools` リストで MCP ツール名を制限でき、`null` はスコープ内のすべてのツールを許可します。この制限は REST リクエストにも適用されます。`GET /api/auth/token/tools` で利用可能なツール名を確認できます。
+個人トークンのスコープは `read` または `write` です。既存クライアント向けの API の既定値は `write`、UI の既定値は `read` です。任意の `allowed_tools` リストで MCP ツール名を制限でき、`null` はスコープ内のすべてのツールを許可します。この制限は REST リクエストにも適用されます。ログイン中のブラウザーで `GET /api/auth/token/tools` を使って権限を設定します。発行したトークンで `tools/list` を実行し、クライアントが使用できるツールを確認してください。
 
 `GET /api/agent/executions` は直近 30 日間の本人のサニタイズ済みエージェントおよび MCP 実行イベントを返します。システム管理者は `all_users=true` で全ユーザーのイベントを参照できます。
 

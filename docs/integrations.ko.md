@@ -23,7 +23,7 @@ Taskline 왼쪽 아래 **계정 메뉴 → API 토큰**에서 토큰을 발급�
 | `PUT /api/projects/{project_id}/access` | 프로젝트 관리자가 public_intake 값으로 공개 접수 변경 |
 | `POST /api/projects/{project_id}/members` | email과 role(admin 또는 developer)로 배정 또는 역할 변경 |
 | `DELETE /api/projects/{project_id}/members/{member_id}` | 프로젝트 멤버 해제 |
-| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | planned_start와 due_date를 함께 저장. null이면 해당 계획 날짜를 해제 |
+| `PUT /api/projects/{project_id}/tasks/{task_id}/schedule` | 생략한 날짜는 유지됩니다. `planned_start`나 `due_date`에 `null`을 보내면 해당 날짜를 지웁니다. |
 | `POST /api/projects` | 프로젝트 생성 |
 | `GET /api/projects/{project_id}` | 미종료 태스크와 프로젝트 전체 진행률 조회. 완료·반려 포함은 `?include_closed=true` |
 | `POST /api/projects/{project_id}/tasks` | 태스크 한 건 등록. `parent_id`로 기존 상위 태스크를 선택할 수 있습니다. |
@@ -74,7 +74,9 @@ bearer_token_env_var = "TASKLINE_API_TOKEN"
 
 1. `projects`로 접근 가능한 프로젝트와 유효 역할을 확인합니다. `project_capabilities`에 `{"project_id": 1}`과 필요한 경우 `"task_id": 42`를 전달해 현재 프로젝트·태스크 권한을 확인합니다. 결과는 참고용이며 변경 시 권한과 태스크 상태를 다시 검사합니다.
 2. `search_tasks`에 `{"project_id": 1, "q": "로그인", "limit": 25, "offset": 0}`처럼 전달해 찾습니다. `q`는 제목을 검색하며 태스크 ID, 상태, 담당자, 태그, 상위 태스크, `root_only`, 마감일 범위와 `include_closed`도 지정할 수 있습니다. 기본적으로 미종료 태스크를 조회하며 상태를 명시해 종료된 태스크도 조회할 수 있습니다. 페이지 기본 크기는 25, 최대는 100이며 다음 페이지는 `offset`과 `has_more`를 사용합니다. `get_task_detail`에 `{"project_id": 1, "task_id": 42}`를 전달해 특정 태스크를 확인합니다. MCP의 `project_workspace`는 한 페이지에 25건을 반환하므로 `offset`과 `task_count`를 이용해 이어서 조회합니다.
-3. `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 만듭니다. 다른 프로젝트 설정을 덮어쓰지 않으려면 `update_project_fields`에 `{"project_id": 1, "body": {"description": "수정한 설명"}}`을 전달합니다. PATCH는 지원 필드(`name`, `description`, `public_intake`) 중 null이 아닌 값을 하나 이상 요구하며 생략한 필드는 유지합니다. 빈 설명은 설명을 지웁니다. 기존 MCP 이름 `project_settings`도 같은 부분 변경을 수행하며, REST `PUT /api/projects/{project_id}/settings`는 전체 교체 방식입니다. 전체 값을 교체하는 PUT과 다르며, 특히 일정 PUT은 두 날짜를 함께 받아 `null`인 날짜를 해제합니다. `change_task`는 임의 필드가 아닌 상태 변경 `action`을 받습니다.
+3. `create_task`에 `{"project_id": 1, "body": {"title": "로그인 화면"}}`을 전달해 만듭니다. 다른 프로젝트 설정을 덮어쓰지 않으려면 `update_project_fields`에 `{"project_id": 1, "body": {"description": "수정한 설명"}}`을 전달합니다. PATCH는 지원 필드(`name`, `description`, `public_intake`) 중 null이 아닌 값을 하나 이상 요구하며 생략한 필드는 유지합니다. 빈 설명은 설명을 지웁니다. 기존 MCP 이름 `project_settings`도 같은 부분 변경을 수행하며, REST `PUT /api/projects/{project_id}/settings`는 전체 교체 방식입니다. `schedule_task`에서 생략한 날짜는 유지됩니다. `planned_start`나 `due_date`에 `null`을 보내면 해당 날짜를 지웁니다. `change_task`는 임의 필드가 아닌 상태 변경 `action`을 받습니다.
+
+`schedule_task`에서 동시 수정을 감지하려면 `has_base: true`와 마지막으로 조회한 `base_planned_start`, `base_due_date`를 함께 보냅니다. 위키 작성자는 본인 초안의 `edit_version`을, 프로젝트 관리자는 전체 초안의 버전을 확인할 수 있습니다. `page_id`를 생략하면 목록을 조회하며 다음 페이지는 `next` 값을 `before`로 전달합니다. 메타데이터만 반환합니다. 409 응답을 받으면 최신 초안을 검토한 뒤 다시 승인을 요청하세요.
 4. 이동 전 `transfer_destinations`와 필요한 경우 `preview_task_transfer`에 `{"project_id": 1, "destination_project_id": 2, "task_ids": [42]}`를 전달해 영향을 확인합니다. 미리보기에는 이동 태스크, 연관 관계, 댓글, 첨부파일, 이력과 태그 정보가 포함됩니다. `preview_owner_transfer`에 `project_id`와 `user_id`를 전달해 소유권 이전도 미리 볼 수 있습니다. 실제 이동 시 권한과 상태를 다시 검사합니다. 가져오기는 1~500건, 이동은 선택 ID 1~5,000개까지입니다. 프로젝트·태스크 이름은 최대 120자, 설명과 댓글은 각각 최대 2,000자입니다.
 
 MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공하지 않습니다. 원본 업로드·다운로드에는 인증된 REST를 사용하세요. 첨부파일은 비어 있지 않아야 하며 파일당 최대 10 MiB입니다. 아래의 REST 이미지 미리보기도 선택적으로 사용할 수 있습니다.
@@ -153,6 +155,7 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 | `unlink_document_task` | `{"project_id":1,"document_id":8,"task_id":42,"confirm":true}` |
 | `create_task_from_document` | `{"project_id":1,"document_id":8,"body":{"title":"Review plan","source_revision":2},"confirm":true}` |
 | `create_wiki_draft` | `{"project_id":1,"body":{"title":"Plan","body":"Review","source_document_id":8,"source_revision":2},"confirm":true}` |
+| `wiki_draft_metadata` | `{"project_id":1,"page_id":7}` |
 | `update_wiki_draft` | `{"project_id":1,"page_id":7,"body":{"title":"Plan","body":"Review [[document:8]] (v2)","expected_version":1},"confirm":true}` |
 | `retry_document_index` | `{"project_id":1,"document_id":8,"version_id":51,"confirm":true}` |
 | `regenerate_wiki` | `{"project_id":1,"confirm":true}` |
@@ -201,7 +204,7 @@ MCP `export_tasks`는 최대 256 KiB의 원시 CSV를 반환하며, 더 큰 내�
 
 JSON 변경 제안은 `POST /api/agent/history/{entry_id}/apply`에 `{"index": 0}`을 보내 한 번만 승인합니다 (`history_index`가 있으면 사용). 첨부파일 전송은 클라이언트에서 처리합니다. 화면 문맥에는 표시 및 선택된 항목 ID가 포함될 수 있으며, 프로젝트 역할이 낮아지면 이전 기록이 숨겨질 수 있습니다.
 
-개인 토큰의 범위는 `read` 또는 `write`입니다. 기존 클라이언트를 위한 API 기본값은 `write`, UI 기본값은 `read`입니다. 선택적 `allowed_tools` 목록으로 MCP 도구 이름을 제한할 수 있으며 `null`은 해당 범위의 모든 도구를 허용합니다. 이 제한은 REST 요청에도 적용됩니다. `GET /api/auth/token/tools`에서 사용 가능한 도구 이름을 확인하세요.
+개인 토큰의 범위는 `read` 또는 `write`입니다. 기존 클라이언트를 위한 API 기본값은 `write`, UI 기본값은 `read`입니다. 선택적 `allowed_tools` 목록으로 MCP 도구 이름을 제한할 수 있으며 `null`은 해당 범위의 모든 도구를 허용합니다. 이 제한은 REST 요청에도 적용됩니다. 로그인한 브라우저에서 `GET /api/auth/token/tools`로 권한을 설정합니다. 실제 클라이언트가 사용할 수 있는 도구는 발급된 토큰으로 `tools/list`를 호출해 확인하세요.
 
 `GET /api/agent/executions`는 최근 30일간 본인의 민감 정보가 제거된 에이전트 및 MCP 실행 이벤트를 반환합니다. 시스템 관리자는 `all_users=true`로 전체 사용자의 이벤트를 볼 수 있습니다.
 

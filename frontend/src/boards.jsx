@@ -2,7 +2,7 @@ import React from 'react'
 import { Plus, Ban, Check, GripVertical, GitBranch, Search, UsersRound, ChevronRight, ClipboardList, ChevronDown } from 'lucide-react'
 import { t } from './i18n'
 import { Badges, orderProps } from './insights'
-import { useState, useLayoutEffect, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { textMatcher } from './search'
 import { useTaskScreenDetails } from './task-screen'
 import { visibleGroupHues, randomGroupHues } from './wbs-colors'
@@ -76,7 +76,12 @@ export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, op
   const matchesText = textMatcher(search)
   const leaves = tasks.filter((task) => task.is_leaf && (task.status === 'todo' || task.status === 'doing') && (!mine || task.assignee_id === user.id) &&
     matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
-  useTaskScreenDetails(onScreenDetails, { view: 'board', search: search.slice(0, 500), mine_only: mine }, leaves)
+  const columns = statuses.slice(0, 2).map(status => ({ ...status, cards: leaves.filter(task => task.status === status.id) }))
+  const archive = statuses.slice(2).map(status => ({ ...status, count: tasks.filter(task => task.is_leaf && task.status === status.id).length }))
+  useTaskScreenDetails(onScreenDetails, {
+    view: 'board', search: search.slice(0, 500), mine_only: mine,
+    ...Object.fromEntries(archive.map(({ id, count }) => [id + '_count', count])),
+  }, columns.flatMap(column => column.cards))
 
   function startDrag(id) {
     draggedId.current = id
@@ -123,8 +128,7 @@ export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, op
         </div>
       </div>
       <div className="kanban">
-        {statuses.slice(0, 2).map(({ id, label, icon: Icon }) => {
-          const cards = leaves.filter((task) => task.status === id)
+        {columns.map(({ id, label, icon: Icon, cards }) => {
           return <section className={'kanban-column ' + id + (hoverTarget === id ? ' drop-over' : '')} {...dropProps(id)} key={id} aria-label={label}>
             <div className="column-heading"><Icon size={19} /><h3>{label}</h3><span>{cards.length}</span></div>
             <div className="column-items" role="region" aria-label={label + t(' cards')} tabIndex={0}>
@@ -138,7 +142,7 @@ export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, op
           </section>
         })}
         <aside className="board-archive" aria-label={t("Done and rejected")}>
-          {statuses.slice(2).map(({ id, label, icon: Icon }) => {
+          {archive.map(({ id, label, icon: Icon, count }) => {
             const eligible = dragging !== null && canDropTask(byId.get(dragging), user, id)
             const targetClass = eligible ? (hoverTarget === id ? ' drop-over' : ' drop-ready') : dragging !== null ? ' drop-blocked' : ''
             return (
@@ -146,7 +150,7 @@ export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, op
                 {...dropProps(id)}>
                 <span className="archive-icon"><Icon size={19} /></span>
                 <span className="archive-label"><strong>{label}</strong><small>{user.guest ? t("View tasks") : t("Drop card to ") + label}</small></span>
-                <span className="archive-count">{tasks.filter((task) => task.is_leaf && task.status === id).length}</span>
+                <span className="archive-count">{count}</span>
                 <ChevronRight className="archive-arrow" size={16} />
               </button>
             )
@@ -195,15 +199,16 @@ export function useBranches(tasks) {
 
 export function Tree({ onScreenDetails, move, tasks, info, openTask, newTask, filters }) {
   const [leafOnly, setLeafOnly] = useState(false)
-  useLayoutEffect(() => { onScreenDetails({ view: 'tree', leaf_only: leafOnly }) }, [onScreenDetails, leafOnly])
   const { collapsed, toggle, hidden } = useBranches(tasks)
+  const rows = tasks.filter(task => leafOnly ? task.is_leaf : !hidden.has(task.id))
+  useTaskScreenDetails(onScreenDetails, { view: 'tree', leaf_only: leafOnly }, rows)
   return (
     <>
       <div className="view-heading"><div><h2>{t("Task tree")}</h2><p>{t("Organize work into a hierarchy and add subtasks.")}</p></div><div className="inline-filters">{filters}<label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={e => setLeafOnly(e.target.checked)} />{t("Leaf tasks only")}</label></div></div>
       {!tasks.length && <Empty icon={GitBranch} title={t("No tasks to display.")} text={t("Add a task or include done and rejected tasks.")} />}
       <div className="tree-list" role="region" aria-label={t("Task hierarchy")} tabIndex={0}>{tasks.filter(task => task.parent_id === null).map((root) => (
         <section key={root.id} className="tree-group" aria-label={root.title}>
-          {tasks.filter((task) => info.positions.get(task.id).root === root.id && (leafOnly ? task.is_leaf : !hidden.has(task.id))).map((task) => {
+          {rows.filter(task => info.positions.get(task.id).root === root.id).map((task) => {
             const { depth } = info.positions.get(task.id)
             return (
               <div {...orderProps(task,tasks,move)} data-overdue={task.overdue} key={task.id} className={'tree-row' + (depth === 0 ? ' tree-root' : '')} style={{ '--indent': leafOnly ? 0 : Math.min(depth, 8) }}>
@@ -266,7 +271,7 @@ export function Wbs({ move, tasks, info, openTask, filters, onScreenDetails, scr
     collapsed={collapsed} toggle={toggle} openTask={openTask} /></React.Suspense>
 }
 
-export function Team({ tasks, members, user, openTask, filters }) {
+export function Team({ onScreenDetails, tasks, members, user, openTask, filters }) {
   const byUser = new Map()
   for (const task of tasks) {
     if (!task.is_leaf || task.status === 'todo') continue
@@ -278,6 +283,7 @@ export function Team({ tasks, members, user, openTask, filters }) {
   for (const [id, items] of byUser) {
     if (!roster.some(member => member.id === id)) roster.push({ id, name: items[0].assignee_name || t("Unassigned") })
   }
+  useTaskScreenDetails(onScreenDetails, { view: 'team', leaf_only: true }, roster.flatMap(member => byUser.get(member.id) ?? []))
   return (
     <>
       <div className="view-heading"><div><h2>{t("Team workload")}</h2><p>{t("View tasks and status by assignee in this project.")}</p></div>{filters}</div>

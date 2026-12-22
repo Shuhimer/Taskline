@@ -161,6 +161,22 @@ def router_for(main):
             _, draft = wiki_pages.insert_wiki_draft(main, db, project_id, data, user)
         return {"id": draft["id"], "edit_version": draft["edit_version"], "status": "draft"}
 
+    @router.get(base + "/wiki/drafts")
+    def wiki_draft_metadata(project_id: main.TaskId, user: main.User, page_id: main.TaskId | None = None,
+                            before: main.TaskId | None = None):
+        """List editable draft versions without disclosing unpublished titles, bodies or editor names."""
+        with main.connect() as db:
+            require_knowledge_writes(main, db, project_id)
+            project = main.get_project(db, project_id, user)
+            if not project["documents_enabled"] or project["role"] not in ("admin", "developer") or project.get("requester_scope"):
+                raise HTTPException(403, "Project member access is required.")
+            rows = db.execute("""SELECT id,edit_version,draft_edited_at FROM wiki_pages
+                WHERE project_id=%s AND archived_at IS NULL AND (%s OR author_id=%s)
+                AND (%s::bigint IS NULL OR id=%s) AND (%s::bigint IS NULL OR id<%s)
+                ORDER BY id DESC LIMIT 51""",
+                (project_id, project["role"] == "admin", user["id"], page_id, page_id, before, before)).fetchall()
+        return {"items": rows[:50], "next": rows[49]["id"] if len(rows) > 50 else None}
+
     @router.patch(base + "/wiki/drafts/{page_id}")
     def update_wiki_draft(project_id: main.TaskId, page_id: main.TaskId, data: WikiDraftUpdate, user: main.User):
         with main.connect() as db:

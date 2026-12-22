@@ -65,6 +65,13 @@ class AgentEvidenceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result['sources']), 30)
         self.assertEqual(result['sources'][-1]['document_id'], 4)
 
+    async def test_latest_large_grounded_answer_survives_followup(self):
+        sources = [dict(project_id=1, document_id=3, revision=1, ordinal=i) for i in range(30)]
+        result = await self.chat([], [], history=[dict(role='user', content='Summary'),
+            dict(role='assistant', content='Grounded answer', sources=sources)])
+        self.assertIn('Grounded answer', [m['content'] for m in self.prompts[0]])
+        self.assertEqual(len(result['sources']), 30)
+
     async def test_rejected_evidence_reports_failure(self):
         result = await self.chat([('recent_documents', {})] * 2, [
             httpx.Response(200, json={'results': [{'content': 'invalid preview'}]}),

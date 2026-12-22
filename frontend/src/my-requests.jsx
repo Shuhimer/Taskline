@@ -1,13 +1,15 @@
 import React from 'react'
 import { ClipboardList, Plus } from 'lucide-react'
+import { useTaskScreenDetails } from './task-screen'
 import { t } from './i18n'
 
 const statusLabel = { todo: t('Received', '접수됨', '受付済み'), doing: t('In progress'), done: t('Done'), rejected: t('Rejected', '반려', '却下') }
 
 // Requesters see only what they asked for: its state, who is working on it, and when it is due.
-export function MyRequests({ tasks, openTask, newTask, canCreate }) {
+export function MyRequests({ onScreenDetails, tasks, openTask, newTask, canCreate }) {
   const roots = tasks.filter(task => !task.parent_id || !tasks.some(other => other.id === task.parent_id))
   const rows = tasks.filter(task => task.is_leaf || roots.includes(task))
+  useTaskScreenDetails(onScreenDetails, { view: 'requests' }, rows)
   return <section className="my-requests" aria-label={t('My requests', '내 요청', '自分の依頼')}>
     <div className="my-requests-heading">
       <h2>{t('My requests', '내 요청', '自分の依頼')}</h2>

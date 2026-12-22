@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { taskScreenDetails } from '../src/task-screen.js'
+import { taskScreenDetails, screenRows } from '../src/task-screen.js'
 import { dayPosition, monthPosition, taskBarBounds } from '../src/wbs-period.js'
 
 test('screen snapshots retain row order and selected tasks outside the visible filters', () => {
@@ -40,4 +40,12 @@ test('WBS period membership matches visible bars, including overlapping and boun
     assert.deepEqual(snapshot.period_task_ids, [1, 3])
     assert.deepEqual(taskBarBounds(rows[0], start, end, position), { left: start, right: end })
   }
+})
+
+test('project and library context distinguish empty results from omitted and truncated rows', () => {
+  assert.deepEqual(screenRows('project', []), { visible_project_ids: [], visible_project_count: 0 })
+  const rows = Array.from({ length: 503 }, (_, i) => ({ id: i + 7, title: 'not sent' }))
+  assert.deepEqual(screenRows('document', rows), {
+    visible_document_ids: rows.slice(0, 500).map(row => row.id), visible_document_count: 503,
+  })
 })

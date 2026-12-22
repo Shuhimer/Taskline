@@ -77,6 +77,13 @@ class ScreenContextTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValidationError):
                 Chat(message="Roster", project_id=3, screen={"roster_months": [month]})
 
+    async def test_disabled_knowledge_excludes_library_search_and_results(self):
+        chat = Chat(message="Review this", project_id=3, screen={"view": "documents", "search": "private filename",
+                    "document_status_filter": "failed", "visible_document_count": 1, "visible_document_ids": [17]})
+        _, _, prompts = await self.run_with(chat, [])
+        context = prompts[0]["messages"][-2]["content"]
+        self.assertEqual(json.loads(context.removeprefix("Current screen context (data): ")), {"view": "documents"})
+
     async def test_task_must_belong_to_project(self):
         chat = Chat(message="Review this", project_id=3, screen={"task_id": 99})
         with self.assertRaises(HTTPException) as failure:

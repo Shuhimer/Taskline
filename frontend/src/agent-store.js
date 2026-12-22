@@ -21,7 +21,7 @@ const saved = path => { try { return JSON.parse(storage()?.getItem('taskline-age
 export function getState(path) {
   if (!states.has(path)) {
     const { message = '', autoApply = false, retry } = saved(path)
-    states.set(path, { ...empty, message: message || retry?.body.message || '', autoApply, retry, error: retry ? missingReply : '' })
+    states.set(path, { ...empty, message: message || (!retry?.body.answer_to && retry?.body.message) || '', autoApply, retry, error: retry ? missingReply : '' })
   }
   return states.get(path)
 }
@@ -29,10 +29,10 @@ export function getState(path) {
 export function update(path, patch) {
   const next = { ...getState(path), ...(typeof patch === 'function' ? patch(getState(path)) : patch) }
   states.set(path, next)
-  // A reload can interrupt the POST or the history check. Only persist the body, never callbacks.
+  // A reload can interrupt the POST or the history check. Persist the target label alongside the request, never callbacks.
   const { message, autoApply } = next
-  const body = requests.get(path)?.body ?? next.retry?.body
-  const retry = body && { body, access: next.access }
+  const active = requests.get(path) ?? next.retry
+  const retry = active && { body: active.body, access: next.access, target: active.target }
   try {
     if (message || autoApply || retry) storage()?.setItem('taskline-agent:' + path, JSON.stringify({ message, autoApply, retry }))
     else storage()?.removeItem('taskline-agent:' + path)
@@ -74,8 +74,8 @@ export function refreshHistory(path, access) {
     clearTimeout(polls.get(path))
     polls.delete(path)
     const retry = state.retry?.access === access ? state.retry : null
-    const message = !retry && state.retry?.body.message === state.message.trim() ? '' : state.message
-    update(path, { access, turns: [], ready: false, busy: false, message, retry, error: retry ? missingReply : '', loadError: '' })
+    const message = !retry && !state.retry?.body.answer_to && state.retry?.body.message === state.message.trim() ? '' : state.message
+    update(path, { access, answer: null, turns: [], ready: false, busy: false, message, retry, error: retry ? missingReply : '', loadError: '' })
   } else if (state.busy) return
   return loadHistory(path, { force: true })
 }
@@ -91,7 +91,7 @@ export async function loadHistory(path, { force = false } = {}) {
     const { retry, message } = getState(path)
     const found = retry && rows.some(row => row.role === 'assistant' && row.request_key === retry.body.request_key)
     update(path, { turns: rows.map(rowToTurn), ready: true, loadError: '',
-      ...(found ? { retry: null, error: '', message: message.trim() === retry.body.message ? '' : message } : {}) })
+      ...(found ? { retry: null, error: '', message: !retry.body.answer_to && message.trim() === retry.body.message ? '' : message } : {}) })
     schedulePoll(path)
   } catch (failure) {
     if (loads.get(path) !== load) return
@@ -102,8 +102,8 @@ export async function loadHistory(path, { force = false } = {}) {
 function recover(path, request, turns) {
   requests.delete(path)
   update(path, current => ({
-    turns, busy: false, error: missingReply, message: current.message || request.body.message,
-    retry: { body: request.body, access: current.access, onScreenAction: request.onScreenAction },
+    turns, busy: false, error: missingReply, message: current.message || (request.body.answer_to ? '' : request.body.message),
+    retry: { body: request.body, target: request.target, access: current.access, onScreenAction: request.onScreenAction },
   }))
 }
 
@@ -154,21 +154,38 @@ export function newKey() {
   return globalThis.crypto?.randomUUID?.() || Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('')
 }
 
-export async function send(path, { text, projectId, screen, applyChanges, onScreenAction, onChanged, failedScreenText }) {
+export async function dismissQuestion(path, id) {
+  const state = getState(path)
+  if (!id || state.busy || state.turns.at(-1)?.id !== id || !state.turns.at(-1).question) return
+  loads.delete(path)
+  update(path, { busy: true, error: '' })
+  try {
+    await api('/agent/history/' + id + '/dismiss', { method: 'POST' })
+    if (getState(path).access !== state.access) return
+    update(path, current => ({ busy: false, answer: null, turns: current.turns.map(turn => turn.id === id ? { ...turn, question: null } : turn) }))
+  } catch (failure) {
+    if (getState(path).access === state.access) update(path, { busy: false, error: failure.message })
+  }
+}
+
+export async function send(path, { text, projectId, screen, target, answerTo = null, retryOriginal = false,
+  applyChanges, onScreenAction, onChanged, failedScreenText }) {
   const question = text.trim()
   const state = getState(path)
   if (!question || state.busy || !state.ready) return
   // The server fingerprints the entire body. Keep the original intent even after navigation.
-  const retry = state.retry?.body.message === question ? state.retry : null
-  const { document_title, document_status, ...context } = screen || {}
-  const body = retry?.body ?? { message: question, screen: context, project_id: projectId, apply_changes: applyChanges, request_key: newKey() }
+  const retry = retryOriginal ? state.retry : null
+  if (retryOriginal && retry?.body.message !== question) return
+  if (!retry && answerTo && (state.turns.at(-1)?.id !== answerTo || !state.turns.at(-1).question)) return
+  const { document_title, document_filename, document_status, ...context } = screen || {}
+  const body = retry?.body ?? { message: question, screen: context, answer_to: answerTo, project_id: projectId, apply_changes: applyChanges, request_key: newKey() }
   const key = body.request_key
-  const request = { key, body, onScreenAction: retry ? retry.onScreenAction ?? (() => false) : onScreenAction,
+  const request = { key, body, target: retry ? retry.target : target, onScreenAction: retry ? retry.onScreenAction ?? (() => false) : onScreenAction,
     onChanged, failedScreenText, waiting: false, missing: 0 }
   loads.delete(path)
   requests.set(path, request)
   update(path, {
-    busy: true, error: '', retry: null, message: state.message.trim() === question ? '' : state.message,
+    busy: true, error: '', retry: null, message: !body.answer_to && state.message.trim() === question ? '' : state.message,
     turns: [...state.turns, { role: 'user', content: question, status: 'done' }, { role: 'assistant', content: '', status: 'pending', local: key }],
   })
   let answer
@@ -183,7 +200,7 @@ export async function send(path, { text, projectId, screen, applyChanges, onScre
       return
     }
     requests.delete(path)
-    update(path, current => ({ busy: false, retry, error: failure.message, message: current.message || question, turns: current.turns.filter(turn => turn.local !== key).slice(0, -1) }))
+    update(path, current => ({ busy: false, retry, error: failure.message, message: current.message || (body.answer_to ? '' : question), turns: current.turns.filter(turn => turn.local !== key).slice(0, -1) }))
     await loadHistory(path, { force: true })
     return
   }
@@ -206,7 +223,7 @@ export async function reset(path) {
   polls.delete(path)
   requests.delete(path)
   loads.delete(path)
-  update(path, { turns: [], error: '', loadError: '', busy: false, retry: null, message: '' })
+  update(path, { turns: [], answer: null, error: '', loadError: '', busy: false, retry: null, message: '' })
   return true
 }
 

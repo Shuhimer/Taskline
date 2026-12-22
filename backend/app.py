@@ -790,8 +790,17 @@ async def external_mcp(request: Request, user: Annotated[dict, Depends(api_token
 
 
 @app.get("/api/agent/status")
-def agent_status(user: User):
-    return agent.status()
+def agent_status(user: User, project_id: TaskId | None = None):
+    config = agent.status()
+    role = permissions = None
+    documents = False
+    if project_id is not None:
+        caps = project_capabilities(project_id, user)
+        role, permissions = caps["role"], caps["project"]
+        documents = bool(permissions["view_documents"] and caps["document_ai_enabled"])
+    offered = agent.catalog(app, user, project_id, role, permissions, document_mode=documents) if config["enabled"] else {}
+    return {**config, "document_access": bool(documents and config["enabled"]),
+            "tool_count": len(offered), "tools": sorted(offered)}
 
 
 # Re-exported for the agent_chat module, which reads them from this module.

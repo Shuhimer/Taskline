@@ -61,3 +61,10 @@ dialog:has(> .account-dialog) .dialog-heading { flex: none; margin-bottom: .35re
 .execution-list li { overflow-wrap: anywhere; padding: .65rem; border: 1px solid var(--border); border-radius: .5rem; }
 .execution-channel { font-size: .8rem; }
 .execution-pagination { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+
+.token-presets,
+.agent-connect-guide .form + div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}

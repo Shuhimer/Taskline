@@ -156,6 +156,15 @@ def router_for(main):
 
     router.include_router(agent_approval.router_for(main, authorized_entry))
 
+    @router.post("/api/agent/history/{entry_id}/dismiss", status_code=204)
+    def dismiss_question(entry_id: main.TaskId, user: main.User):
+        with main.connect() as db:
+            authorized_entry(db, entry_id, user)
+            db.execute("""UPDATE agent_history
+                SET payload = (payload - 'question' - 'screen') || '{"dismissed":true}'::jsonb
+                WHERE id=%s AND user_id=%s AND jsonb_typeof(payload->'question')='object'""",
+                (entry_id, user["id"]))
+
     class AgentApplied(BaseModel):
         index: int = Field(ge=0, lt=50)
 
@@ -180,7 +189,7 @@ def router_for(main):
         # Client history cannot establish completion, access or approval outcomes.
         with main.connect() as db:
             role, access = access_snapshot(db, user, data.project_id)
-            rows = db.execute("""SELECT role,content,sources,payload,request_key,
+            rows = db.execute("""SELECT h.id,role,content,sources,payload,request_key,
                     ARRAY(SELECT proposal_index FROM agent_approvals
                           WHERE entry_id=h.id AND status='done') AS approved
                 FROM agent_history h
@@ -207,7 +216,13 @@ def router_for(main):
             if len(history) + (2 if key else 1) > 12:
                 break
             payload = row['payload'] or {}
-            if not history and key and payload.get('question'):
+            if payload.get('dismissed'):
+                continue
+            if key and payload.get('question') and not history:
+                # Clients predating answer_to replied implicitly. New clients send
+                # null for a new request or the exact history ID for an answer.
+                if 'answer_to' in data.model_fields_set and data.answer_to != row['id']:
+                    continue
                 question = payload
             content = row['content']
             if row['role'] == 'assistant':
@@ -230,7 +245,7 @@ def router_for(main):
                 notice = ("[Screen changed or unavailable. The supplied screen belongs to "
                           "the original request. Confirm the target before changes.]\n")
                 chat.history[-1].content = (notice + chat.history[-1].content)[:6000]
-        return await run_stored_chat(request, chat, user, original=data, initial_access=access)
+        return await run_stored_chat(request, chat, user, original=data, initial_access=access, answering=bool(question))
 
 
     def agent_plain_text(result):
@@ -249,7 +264,7 @@ def router_for(main):
                 "sources": assistant["sources"], "applied": assistant["applied"], **payload}
 
 
-    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None, initial_access=None):
+    async def run_stored_chat(request: Request, data: main.agent.Chat, user, *, original=None, initial_access=None, answering=False):
         """Keyed requests persist both turns. Stateless requests share the same limits."""
         key = data.request_key
         # Hash the client input, never the changing server-side conversation.
@@ -286,6 +301,14 @@ def router_for(main):
                     entry_id = db.execute("""INSERT INTO agent_history(user_id,project_id,role,content,request_key,status,heartbeat_at,payload)
                         VALUES(%s,%s,'assistant','',%s,'pending',now(),%s::jsonb) RETURNING id""",
                         (user["id"], data.project_id, key, json.dumps({'access': access}))).fetchone()["id"]
+                if data.answer_to is not None:
+                    # Check after idempotent replay so a lost response can be retried.
+                    latest = db.execute("""SELECT id,jsonb_typeof(payload->'question')='object' AS active
+                        FROM agent_history WHERE user_id=%s AND project_id IS NOT DISTINCT FROM %s
+                        AND role='assistant' AND status='done' AND created_at >= now()-interval '30 days'
+                        ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE""", (user["id"], data.project_id)).fetchone()
+                    if not answering or not latest or latest["id"] != data.answer_to or not latest["active"]:
+                        raise HTTPException(409, "This question is no longer active. Refresh the conversation.")
                 busy = db.execute("""SELECT count(*) FILTER (WHERE heartbeat_at > now() - make_interval(secs => %s)) AS running,
                         count(*) FILTER (WHERE created_at > now() - interval '1 minute') AS recent
                     FROM agent_requests WHERE user_id=%s""", (AGENT_PENDING_SECONDS, user["id"])).fetchone()

@@ -84,6 +84,27 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(packet['error']['code'], -32602)
         self.assertEqual(await self.call('owner', 'delete_project', confirm=True, **arguments), {'ok': True})
 
+    async def test_schedule_partial_updates_match_rest_and_protect_against_stale_edits(self):
+        pid = (await self.call("owner", "create_project", body={"name": "Planning"}))["id"]
+        initial = {"planned_start": "2026-10-05", "due_date": "2026-10-10"}
+        tid = (await self.call("owner", "create_task", project_id=pid, body={"title": "Plan", **initial}))["id"]
+        target = {"project_id": pid, "task_id": tid}
+        due = {"due_date": "2026-10-13"}
+        updated = await self.call("owner", "schedule_task", **target, body=due)
+        self.assertEqual(updated, {**initial, **due})
+        for body, status in [({"due_date": "2026-10-01"}, 422),
+                             ({"planned_start": None, "has_base": True, "base_planned_start": initial["planned_start"],
+                               "base_due_date": initial["due_date"]}, 409)]:
+            error, result = await self.rpc("owner", "schedule_task", dict(target, body=body))
+            self.assertTrue(error)
+            self.assertEqual(result["status"], status)
+        result = await self.client.put(f"/api/projects/{pid}/tasks/{tid}/schedule",
+                                       headers={"Authorization": "Bearer " + self.tokens["owner"]},
+                                       json={"planned_start": None})
+        self.assertEqual(result.json(), {"planned_start": None, **due})
+        self.assertEqual(await self.call("owner", "schedule_task", **target, body={"due_date": None}),
+                         {"planned_start": None, "due_date": None})
+
     async def test_project_task_lifecycle_and_management(self):
         project = await self.call('owner', 'create_project', body={'name': 'MCP project', 'description': 'Keep this description', 'public_intake': True})
         pid = project['id']

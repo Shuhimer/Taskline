@@ -46,6 +46,7 @@ const labels = {
   link_document_task: tr('Link document to task', '태스크에 문서 연결', 'タスクに文書をリンク'),
   unlink_document_task: tr('Unlink document from task', '태스크와 문서 연결 해제', 'タスクと文書のリンクを解除'),
   create_document_version_markdown: tr('Upload new Markdown version', '새 마크다운 버전 등록', 'Markdown の新バージョンを登録'),
+  wiki_draft_metadata: tr('Check wiki draft version', '위키 초안 버전 확인', 'Wiki の下書きのバージョンを確認'),
   update_wiki_draft: tr('Replace wiki draft', '위키 초안 교체', 'Wiki の下書きを置換'),
   recent_documents: tr('View recent documents', '최근 문서 조회', '最近の文書を表示'),
   search_documents: tr('Search documents', '문서 검색', '文書を検索'),
@@ -199,7 +200,7 @@ function contextLabel(screen) {
       ready: tr('Searchable', '본문 검색 가능', '本文検索可能'), failed: tr('Extraction failed', '본문 추출 실패', '本文抽出に失敗'),
     }[screen.document_status]
     const passage = screen.passage_ordinal != null && tr('Passage', '본문 구간', '本文の区間') + ' ' + screen.passage_ordinal
-    return [screen.document_title || '#' + screen.document_id, version, passage, status].filter(Boolean).join(' · ')
+    return [screen.document_title || '#' + screen.document_id, screen.document_filename !== screen.document_title && screen.document_filename, version, passage, status].filter(Boolean).join(' · ')
   }
   if (screen.project_overview) return tr('Project overview', '프로젝트 개요', 'プロジェクト概要')
   if (screen.wiki_page_id) return [tr('Published wiki page', '게시된 위키 페이지', '公開済み Wiki ページ') + ' #' + screen.wiki_page_id, version].filter(Boolean).join(' · ')
@@ -207,7 +208,8 @@ function contextLabel(screen) {
   if (screen.view === 'roster') return screen.roster_months?.join(', ')
 }
 
-function starterPrompts(screen, project) {
+function starterPrompts(screen, project, documentAccess) {
+  if (screen.view === 'documents' && !documentAccess) return []
   if (screen.task_id) return [tr('Summarize this task.', '이 태스크를 요약해 줘.', 'このタスクを要約して。')]
   if (screen.view === 'wbs') return [tr('Which tasks are at risk in this period?', '이 기간에 일정 지연 위험이 있는 태스크를 알려줘.', 'この期間に遅延リスクがあるタスクを教えて。')]
   if (screen.view === 'roster') return [tr('Summarize the work schedule for the visible months.', '화면에 표시된 월의 근무표를 요약해 줘.', '表示中の月の勤務予定を要約してください。')]
@@ -217,6 +219,72 @@ function starterPrompts(screen, project) {
   if (screen.document_id && screen.document_status === 'ready') return [tr('Summarize this document and cite the relevant passages.', '이 문서를 요약하고 관련 본문을 인용해 줘.', 'この文書を要約し、関連する箇所を引用してください。')]
   if (screen.view === 'documents') return [tr('Which documents can I search?', '검색 가능한 문서를 알려 줘.', '検索できる文書を教えてください。')]
   return project ? [tr("Summarize work in progress by assignee."), tr("Show me upcoming deadlines.")] : [tr("Summarize the projects I can access.")]
+}
+
+function scopeLabel(screen) {
+  const details = []
+  const counts = [
+    [screen.visible_project_count, tr('Projects', '프로젝트', 'プロジェクト')],
+    [screen.visible_document_count, tr('Documents', '문서', '文書')],
+    [screen.visible_task_count, tr('Tasks', '태스크', 'タスク')],
+    [screen.done_count, tr('Done')],
+    [screen.rejected_count, tr('Rejected', '반려', '却下')],
+    [screen.period_task_count, tr('In period', '기간 내', '期間内')],
+    [screen.selected_task_count, tr('Selected', '선택', '選択中')],
+  ]
+  for (const [count, label] of counts) if (count != null) details.push(label + ' ' + count)
+  const filter = {
+    open: tr('Open tasks', '진행 대상 태스크', '未完了のタスク'), all: tr('All tasks', '모든 태스크', 'すべてのタスク'),
+    todo: tr('To do'), doing: tr('In progress'), done: tr('Done'), rejected: tr('Rejected', '반려', '却下'),
+    ready: tr('Searchable', '본문 검색 가능', '本文検索可能'), pending: tr('Processing', '처리 중', '処理中'),
+    failed: tr('Extraction failed', '본문 추출 실패', '本文抽出に失敗'),
+    storage_only: tr('File storage only', '파일 보관만 가능', 'ファイル保管のみ'),
+    recommendations: tr('Audience review', '공개 범위 검토', '公開範囲の確認'),
+  }[screen.document_status_filter || screen.status]
+  if (filter) details.push(filter)
+  if (screen.documents_has_more) details.push(tr('More results available', '결과 더 있음', '他にも結果あり'))
+  if (screen.period_start) details.push([screen.period_start, screen.period_end].filter(Boolean).join(' – '))
+  if (screen.scope_task_id) details.push('#' + screen.scope_task_id)
+  if (screen.mine_only) details.push(tr('Assigned to me', '내 담당', '自分の担当'))
+  if (screen.leaf_only) details.push(tr('Leaf tasks only', '최하위 태스크만', '末端タスクのみ'))
+  if (screen.include_closed) details.push(tr('Including closed tasks', '종료 태스크 포함', '終了タスクを含む'))
+  if (screen.search) details.push('“' + screen.search + '”')
+  const tags = screen.tag_ids || screen.project_label_ids
+  if (tags?.length) details.push(tr('Tags', '태그', 'タグ') + ' #' + tags.join(', #'))
+  return details.join(' · ')
+}
+
+function AgentScope({ config, target, refresh, failed }) {
+  return <details className="agent-scope">
+    <summary>{tr('Scope and tools', '범위 및 도구', '範囲とツール')} · {config
+      ? config.enabled ? tr('Available', '사용 가능', '利用可能') : tr('Unavailable', '사용 불가', '利用不可')
+      : failed ? tr('Check failed', '확인 실패', '確認失敗') : tr('Checking…', '확인 중…', '確認中…')}</summary>
+    <p>{target}</p>
+    {config?.enabled && <>
+      {config.model && <p>{tr('Model', '모델', 'モデル')} · {config.model}</p>}
+      <p>{config.document_access
+        ? tr('Document tools can access permitted documents.', '권한이 있는 문서에 문서 도구로 접근할 수 있습니다.', '権限のある文書に文書ツールでアクセスできます。')
+        : tr('Document tools are unavailable in this scope.', '이 범위에서는 문서 도구를 사용할 수 없습니다.', 'この範囲では文書ツールを利用できません。')}</p>
+      <details><summary>{tr('Available tools', '사용 가능한 도구', '利用可能なツール')} · {config.tool_count ?? config.tools?.length ?? 0}</summary>
+        <ul>{config.tools?.map(name => <li key={name}>{labels[name] || name}</li>)}</ul>
+      </details>
+    </>}
+    <button type="button" className="date-link" disabled={!config && !failed} onClick={refresh}>{tr('Refresh availability', '사용 가능 여부 새로고침', '利用状況を更新')}</button>
+  </details>
+}
+
+function Clarification({ turn, disabled, busy, answer, dismiss, text, setText }) {
+  return <form className="agent-clarification form" onSubmit={event => { event.preventDefault(); if (!disabled && text.trim()) answer(text) }}>
+    <small className="muted">{tr('Answers use the original request’s screen. Start a new request below to use this screen.', '답변은 원래 요청 화면을 기준으로 합니다. 현재 화면을 사용하려면 아래에서 새 요청을 보내세요.', '回答には元の依頼時の画面を使用します。現在の画面で依頼するには下から新規送信してください。')}</small>
+    {!!turn.question.options?.length && <div className="agent-options">
+      {turn.question.options.map((opt, j) => <button type="button" className="button secondary" key={j} disabled={disabled} onClick={() => answer(opt)}>{opt}</button>)}
+    </div>}
+    <label>{tr("Answer the question")}<textarea rows={2} maxLength={6000} value={text} disabled={busy} onChange={event => setText(event.target.value)} /></label>
+    <div className="agent-options">
+      <button className="button secondary" disabled={disabled || !text.trim()}>{tr('Send answer', '답변 보내기', '回答を送信')}</button>
+      <button type="button" className="date-link" disabled={busy} onClick={dismiss}>{tr('Dismiss question', '질문 닫기', '質問を閉じる')}</button>
+    </div>
+  </form>
 }
 
 export function Assistant({ navigate, access, project, applyScreenAction, screen, viewLabel, taskTitle, visible, close, changed, openToken, logout }) {
@@ -233,21 +301,31 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
   const historyRef = useRef(null)
   const inputRef = useRef(null)
   const pending = turns.at(-1)?.question
-  const retrying = state.retry?.body.message === message.trim()
+  const target = [project?.name, viewLabel, contextLabel(screen), screen.task_id && ['#' + screen.task_id, taskTitle].filter(Boolean).join(' '), scopeLabel(screen)].filter(Boolean).join(' › ')
+  const refreshStatus = () => setStatusAttempt(value => value + 1)
 
   useEffect(() => {
     const history = historyRef.current
     if (visible && history) history.scrollTop = history.scrollHeight
-  }, [turns, visible])
-  useEffect(() => { if (visible) inputRef.current?.focus({ preventScroll: true }) }, [visible])
+  }, [turns, visible, state.retry])
+  const composerReady = visible && historyReady && !!config?.enabled
   useEffect(() => {
+    if (composerReady && !inputRef.current?.closest('aside')?.contains(document.activeElement)) {
+      inputRef.current?.focus({ preventScroll: true })
+    }
+  }, [composerReady])
+  useEffect(() => {
+    if (!visible) return
     const controller = new AbortController()
+    setConfig(null)
     setStatusFailed(false)
-    api('/agent/status', { signal: controller.signal }).then(setConfig).catch(() => {
+    api('/agent/status' + (project?.id ? '?project_id=' + project.id : ''), { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setConfig(result)
+    }).catch(() => {
       if (!controller.signal.aborted) setStatusFailed(true)
     })
     return () => controller.abort()
-  }, [statusAttempt])
+  }, [statusAttempt, visible, project?.id, access])
   useLayoutEffect(() => {
     setCitation(null)
     if (visible) store.refreshHistory(historyPath, access)
@@ -260,8 +338,17 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
     else navigate(citationHref(source))
   }
 
+  function submitNew() {
+    if (state.retry?.body.message === message.trim() && !window.confirm(tr(
+      'Send a separate request on this screen? The original may still complete and changes could be applied twice.',
+      '현재 화면에서 별도 요청을 보낼까요? 원래 요청이 완료되면 변경 사항이 두 번 적용될 수 있습니다.',
+      'この画面で別のリクエストを送信しますか？元のリクエストも完了すると、変更が二重に適用される可能性があります。'
+    ))) return
+    send(message)
+  }
+
   const recordAction = content => store.recordAction(historyPath, content)
-  const send = text => { if (config?.enabled) store.send(historyPath, { text, projectId: project?.id, screen, applyChanges: autoApply, onScreenAction: applyScreenAction, onChanged: changed,
+  const send = (text, options = {}) => { if (config?.enabled) store.send(historyPath, { text, target, ...options, projectId: project?.id, screen, applyChanges: autoApply, onScreenAction: applyScreenAction, onChanged: changed,
     failedScreenText: tr('The requested view is unavailable on the current screen or with its active filters.', '현재 화면이나 필터에서는 요청한 캘린더 보기를 적용할 수 없습니다.', '現在の画面またはフィルターでは要求された表示を適用できません。') }) }
 
   return <aside id="task-agent-panel" className="agent-panel" hidden={!visible} aria-labelledby="agent-heading"
@@ -269,14 +356,15 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
     {visible && <AgentResizer />}
     <header><div><h2 id="agent-heading"><MessageSquare size={19} /> {tr("AI agent")}</h2>
       {elsewhere > 0 && <small className="muted" role="status">{tr('Another conversation is still answering.', '다른 대화에서 응답을 생성 중입니다.', '別の会話で回答を生成中です。')}</small>}
-      <small>{[project?.name, viewLabel, contextLabel(screen), screen.task_id && ('#' + screen.task_id + ' ' + taskTitle)].filter(Boolean).join(' › ')}</small></div>
+      <small className="agent-target" title={target}>{target}</small></div>
       <div className="agent-header-actions">
         <button type="button" className="button secondary" disabled={!turns.length || busy} onClick={() => { if (window.confirm(tr('Delete this conversation and start a new one?', '이 대화를 삭제하고 새 대화를 시작할까요?', 'この会話を削除して新しい会話を始めますか？'))) store.reset(historyPath) }}>
           <RotateCcw size={15} /> {tr('New conversation', '새 대화', '新しい会話')}</button>
         <button className="icon-button" onClick={close} aria-label={tr("Close AI panel")}><X size={19} /></button></div></header>
-    <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
-      {statusFailed && <p className="error" role="alert">{tr('Could not check AI availability.', 'AI 연결 상태를 확인하지 못했습니다.', 'AI の利用状況を確認できませんでした。')} <button type="button" className="date-link" onClick={() => setStatusAttempt(value => value + 1)}>{tr('Retry', '다시 시도', '再試行')}</button></p>}
+    <AgentScope config={config} target={target} refresh={refreshStatus} failed={statusFailed} />
+      {statusFailed && <p className="error" role="alert">{tr('Could not check AI availability.', 'AI 연결 상태를 확인하지 못했습니다.', 'AI の利用状況を確認できませんでした。')} <button type="button" className="date-link" onClick={refreshStatus}>{tr('Retry', '다시 시도', '再試行')}</button></p>}
       {config && !config.enabled && <p className="agent-unavailable" role="status">{tr("You can start a conversation once an administrator configures the AI connection.")}</p>}
+    <div className="agent-history" ref={historyRef} tabIndex={0} role="log" aria-label={tr("Conversation history")}>
       {historyError && <p role="alert" className="error">{historyError} <button type="button" className="date-link" onClick={() => store.loadHistory(historyPath, { force: true })}>{tr('Retry history', '대화 기록 다시 불러오기', '履歴を再読み込み')}</button></p>}
       {!historyReady && !historyError && <p role="status">{tr('Loading conversation history…', '대화 기록을 불러오는 중입니다…', '会話履歴を読み込み中…')}</p>}
       {historyReady && !turns.length && !state.retry && config?.enabled && <div className="agent-starters" aria-label={tr("Suggested prompts")}>
@@ -285,7 +373,7 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
           '프로젝트 진행 상황, 지연 업무, 담당자별 업무량과 임박한 마감 일정을 보고서로 정리해 줘.',
           '進捗、遅延、担当者別の作業量、直近の期限をまとめたプロジェクト状況レポートを作成してください。'
         ))}>{labels.project_report}</button>}
-        {starterPrompts(screen, project).map(prompt =>
+        {starterPrompts(screen, project, config.document_access).map(prompt =>
           <button key={prompt} className="button secondary" onClick={() => send(prompt)}>{prompt}</button>)}
       </div>}
       {turns.map((turn, i) => <section className={'agent-turn ' + turn.role} key={i}>
@@ -304,26 +392,33 @@ export function Assistant({ navigate, access, project, applyScreenAction, screen
         {turn.status === 'failed' && <p role="alert" className="error">{turn.failure || tr('The assistant could not answer this request. Ask again.', '요청에 답하지 못했습니다. 다시 질문해 주세요.', 'このリクエストには回答できませんでした。もう一度お試しください。')}</p>}
         {turn.proposals?.map((action, j) => <Proposal key={(turn.id || i) + ':' + j} action={action} changed={changed} openToken={openToken} logout={logout}
           record={recordAction} historyId={turn.id} historyIndex={action.history_index ?? j} applied={turn.applied?.includes(action.history_index ?? j)} onApplied={serverApplied => store.markApplied(historyPath, turn, action.history_index ?? j, serverApplied)} />)}
-        {turn.question && i === turns.length - 1 && <div className="agent-options">
-          {turn.question.options?.map((opt, j) => <button className="button secondary" key={j} onClick={() => send(opt)}>{opt}</button>)}
-        </div>}
+        {turn.question && turn.id && i === turns.length - 1 && !state.retry && <Clarification key={turn.id} turn={turn}
+          text={state.answer?.id === turn.id ? state.answer.text : ''}
+          setText={text => store.update(historyPath, { answer: { id: turn.id, text } })}
+          disabled={busy || !config?.enabled} busy={busy} answer={text => send(text, {
+            answerTo: turn.id, target: tr('Answer to', '답변 대상', '回答先') + ' #' + turn.id + ' · ' + turn.content,
+          })}
+          dismiss={() => store.dismissQuestion(historyPath, turn.id)} />}
       </section>)}
-      {state.retry && <section className="agent-turn" role="alert">
+      {state.retry && <section className="agent-turn agent-retry" role="alert">
         <p className="error">{error}</p>
         <p>{state.retry.body.message}</p>
-        <small>{[contextLabel(state.retry.body.screen) || state.retry.body.screen.view, state.retry.body.apply_changes ? tr('Automatic changes on', '자동 적용 켜짐', '自動適用オン') : tr('Automatic changes off', '자동 적용 꺼짐', '自動適用オフ')].filter(Boolean).join(' · ')}</small>
-        <div><button className="button secondary" disabled={!config?.enabled || !historyReady || busy} onClick={() => send(state.retry.body.message)}>{tr('Retry original request', '원래 요청 다시 시도', '元のリクエストを再試行')}</button>
+        <small>{tr('Original target', '원래 대상', '元の対象')} · {[state.retry.target || contextLabel(state.retry.body.screen) || state.retry.body.screen.view, state.retry.body.apply_changes ? tr('Automatic changes on', '자동 적용 켜짐', '自動適用オン') : tr('Automatic changes off', '자동 적용 꺼짐', '自動適用オフ')].filter(Boolean).join(' · ')}</small>
+        <div className="agent-options"><button className="button secondary" disabled={!config?.enabled || !historyReady || busy} onClick={() => send(state.retry.body.message, { retryOriginal: true })}>{tr('Retry original request', '원래 요청 다시 시도', '元のリクエストを再試行')}</button>
           <button className="date-link" onClick={() => store.update(historyPath, { retry: null, error: '' })}>{tr('Dismiss', '닫기', '閉じる')}</button></div>
       </section>}
       {citation && <WikiCitationDialog source={citation.source} trigger={citation.trigger} navigate={navigate} close={() => setCitation(null)} />}
     </div>
-    <form className="form agent-composer" onSubmit={e => { e.preventDefault(); send(message) }}>
+    <form className="form agent-composer" onSubmit={e => { e.preventDefault(); submitNew() }}>
       {error && !state.retry && <p role="alert" className="error">{error}</p>}
-      <label>{pending ? tr("Answer the question") : tr("Message")}<textarea ref={inputRef} disabled={config?.enabled === false || !historyReady} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
-        placeholder={pending ? tr("Enter your answer.") : tr("Ask about this project.")}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(message) } }} /></label>
-      <div className="agent-send"><label><input type="checkbox" checked={retrying ? state.retry.body.apply_changes : autoApply} disabled={retrying || busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />{tr("Apply changes automatically")}</label>
-        <button className="button primary" disabled={!config?.enabled || !historyReady || busy || !message.trim()}>{retrying ? tr('Retry', '다시 시도', '再試行') : tr("Send")}</button></div>
+      <label>{pending || state.retry ? tr('New request', '새 요청', '新しいリクエスト') : tr("Message")}<textarea ref={inputRef} disabled={!composerReady} maxLength={6000} rows={3} value={message} onChange={e => setMessage(e.target.value)}
+        placeholder={project ? tr("Ask about this project.") : tr('Ask about your projects.', '프로젝트에 대해 질문하세요.', 'プロジェクトについて質問してください。')}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submitNew() } }} /></label>
+      <div className="agent-send"><label><input type="checkbox" checked={autoApply} aria-describedby="agent-apply-help" disabled={busy || !config?.enabled} onChange={e => setAutoApply(e.target.checked)} />{tr("Apply changes automatically")}</label>
+        <button className="button primary" disabled={!config?.enabled || !historyReady || busy || !message.trim()}>{state.retry ? tr('Send as new', '새 요청으로 보내기', '新規送信') : tr("Send")}</button></div>
+      <small id="agent-apply-help" className="muted">{autoApply
+        ? tr('Eligible changes apply immediately. Sensitive changes still need approval.', '가능한 변경은 즉시 적용됩니다. 민감한 변경은 승인이 필요합니다.', '対象の変更は即時適用されます。重要な変更には承認が必要です。')
+        : tr('Review proposed changes before applying them.', '변경 제안을 검토한 후 적용하세요.', '変更案を確認してから適用します。')}</small>
     </form>
   </aside>
 }

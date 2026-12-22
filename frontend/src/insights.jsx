@@ -3,6 +3,7 @@ import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban,
 import { api } from './api'
 import './insights-summary.css'
 import { t as tr, locale } from './i18n'
+import { useProjectScreen } from './task-screen'
 import { filterIds, filterPeople, matchesLabels } from './project-labels'
 import { LabelList, ProjectLabelFilter, TagMenu, clearFilterLabel } from './project-label-controls'
 import { Empty } from './ui'
@@ -262,10 +263,11 @@ function DeveloperWork({projectIds, openDeadline, revision}) {
   </div>
 }
 
-export function Dashboard({ view, setView, projects, projectsFailed, retryProjects, labels, selected, setSelected, ...props }) {
+export function Dashboard({ reportProjects, view, setView, projects, projectsFailed, retryProjects, labels, selected, setSelected, ...props }) {
   const scope = (projects ?? []).filter(project => !project.archived_at && (view === 'projects' || project.role !== 'requester'))
   const matchingIds = filterIds(labels, selected)
   const shown = scope.filter(project => matchesLabels(project, matchingIds))
+  useProjectScreen(reportProjects, 'dashboard_' + view, projects && shown, matchingIds)
   // Wait for the project list, otherwise a remembered filter would first show every project.
   const waiting = !projects && !projectsFailed
   const projectIds = selected.length ? new Set(shown.map(project => project.id)) : null

@@ -187,6 +187,32 @@ class StoredChatLimitsTest(StoredChatTest):
             reply = asyncio.run(app.agent_chat(SimpleNamespace(headers={}), data, self.users[0]))
         return reply, model.call_args.args[1] if model.called else None
 
+    def test_explicit_answer_new_question_and_dismissal(self):
+        q = {'message': 'Which?', 'question': {'question': 'Which?'}}
+        first, _ = self.send_chat('choose-task', 'Which task?', {'task_id': 10}, q)
+        _, chat = self.send_chat('ask-another', 'Read this', {'task_id': 20}, answer_to=None)
+        self.assertEqual(chat.screen.task_id, 20)
+        self.assertFalse(chat.history)
+        with self.assertRaises(HTTPException) as stale:
+            self.send_chat('stale-answer', 'First', answer_to=first['history_id'])
+        self.assertEqual(stale.exception.status_code, 409)
+        second, _ = self.send_chat('ask-more', 'Choose', {'task_id': 20}, q)
+        result, chat = self.send_chat('reply-key', 'First', {'task_id': 30}, q,
+                                      answer_to=second['history_id'], apply_changes=True)
+        self.assertEqual(chat.screen.task_id, 20)
+        self.assertFalse(chat.apply_changes)
+        replay, _ = self.send_chat('reply-key', 'First', {'task_id': 30}, q,
+                                   answer_to=second['history_id'], apply_changes=True)
+        self.assertEqual(replay['history_id'], result['history_id'])
+        from backend.agent_chat import router_for
+        dismiss = next(r.endpoint for r in router_for(app).routes if getattr(r, 'path', '').endswith('/dismiss'))
+        with self.assertRaises(HTTPException):
+            dismiss(result['history_id'], self.users[1])
+        dismiss(result['history_id'], self.users[0])
+        self.assertIsNone(app.get_agent_history(self.users[0], self.project)[-1]['question'])
+        with self.assertRaises(HTTPException):
+            self.send_chat('dismissed-key', 'First', answer_to=result['history_id'])
+
     def test_clarification_retains_original_screen_and_requires_review_after_switch(self):
         question = {'message': 'Which?', 'question': {'question': 'Which?', 'options': ['A', 'B']}}
         for i, (original, current) in enumerate([

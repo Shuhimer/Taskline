@@ -50,3 +50,15 @@ export function generationHint(settings, documentsEnabled) {
   if (!settings.model_configured) return t('Ask a server administrator to configure the AI model.', '서버 관리자에게 AI 모델 설정을 요청하세요.', 'サーバー管理者に AI モデルの設定を依頼してください。')
   return ''
 }
+
+export function documentMcpStatus(settings, project, documents, projectPermission, needsRefresh) {
+  if (needsRefresh) return t('Status unknown. Retry to refresh the project.', '상태를 확인할 수 없습니다. 다시 시도하여 프로젝트를 새로고침하세요.', '状態が不明です。再試行してプロジェクトを更新してください。')
+  if (!project.documents_available) return t('Unavailable while server storage is off.', '서버 저장소가 꺼져 있어 사용할 수 없습니다.', 'サーバーストレージが無効なため利用できません。')
+  if (!settings.mcp_global_enabled) return t('Blocked globally. A system administrator can enable access in Home → Global permissions.', '전역 차단 중입니다. 전체 관리자가 홈 → 전역 권한 관리에서 접근을 허용할 수 있습니다.', '全体で停止中です。システム管理者がホーム → 全体権限管理で許可できます。')
+  const pending = projectPermission !== settings.document_mcp_enabled || documents !== !!project.documents_enabled
+  if (pending && documents && projectPermission) return t('Save to allow access for authorized tokens and documents.', '저장하면 토큰과 문서 권한 범위에서 접근이 허용됩니다.', '保存するとトークンと文書の権限の範囲でアクセスできます。')
+  if (pending && settings.mcp_enabled) return t('Access remains active until you save.', '저장할 때까지 접근이 허용됩니다.', '保存するまでアクセスは有効です。')
+  if (!documents) return t('Access off. Enable project documents first.', '접근 꺼짐. 프로젝트 문서를 먼저 켜세요.', 'アクセス無効。先にプロジェクト文書を有効にしてください。')
+  if (!pending && settings.mcp_enabled) return t('Active for authorized tokens and documents.', '토큰과 문서 권한 범위에서 접근할 수 있습니다.', 'トークンと文書の権限の範囲で利用できます。')
+  return t('Access is off for this project.', '이 프로젝트에서 접근이 꺼져 있습니다.', 'このプロジェクトでは無効です。')
+}

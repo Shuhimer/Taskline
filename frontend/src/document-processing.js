@@ -28,6 +28,7 @@ export function documentTarget(doc, revision = doc?.current_version?.revision) {
   return {
     document_id: doc?.id ?? null,
     document_title: doc?.title ?? null,
+    ...(version?.filename && { document_filename: version.filename }),
     document_revision: version?.revision ?? null,
     document_status: version && (version.processing_error === 'unsupported_format'
       || (version.filename && !supportsExtraction(version.filename))) ? 'storage_only' : version?.processing_status ?? null,

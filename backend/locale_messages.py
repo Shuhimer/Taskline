@@ -2,6 +2,10 @@
 import re
 
 KOREAN = {
+    'This question is no longer active. Refresh the conversation.': '이미 종료된 질문입니다. 대화를 새로고침하세요.',
+    'Send the issued API token.': '발급된 API 토큰을 보내세요.',
+    'This API token has expired or was replaced.': 'API 토큰이 만료되었거나 교체되었습니다.',
+    'Taskline MCP discovery failed.': 'Taskline MCP 도구 목록을 가져오지 못했습니다.',
     'Invalid wiki image reference.': '유효하지 않은 위키 이미지 참조입니다.',
     'Wiki images must be between 1 byte and 10 MB.': '위키 이미지는 1바이트 이상 10MB 이하여야 합니다.',
     'Unsupported or invalid wiki image.': '지원하지 않거나 유효하지 않은 위키 이미지입니다.',
@@ -147,6 +151,10 @@ KOREAN = {
 }
 
 JAPANESE = {
+    'This question is no longer active. Refresh the conversation.': 'この質問は終了しました。会話を再読み込みしてください。',
+    'Send the issued API token.': '発行された API トークンを送信してください。',
+    'This API token has expired or was replaced.': 'API トークンは期限切れか、再発行されています。',
+    'Taskline MCP discovery failed.': 'Taskline MCP のツール一覧を取得できませんでした。',
     'Invalid wiki image reference.': 'Wiki画像の参照が無効です。',
     'Wiki images must be between 1 byte and 10 MB.': 'Wiki画像は1バイト以上10MB以下にしてください。',
     'Unsupported or invalid wiki image.': 'サポートされていないか無効なWiki画像です。',

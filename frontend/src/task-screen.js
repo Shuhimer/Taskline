@@ -1,26 +1,43 @@
 import { useLayoutEffect } from 'react'
 
-const TASK_CONTEXT_LIMIT = 500
+const SCREEN_LIMIT = 500
+
+export function screenRows(kind, rows) {
+  return {
+    [`visible_${kind}_ids`]: rows.slice(0, SCREEN_LIMIT).map(row => row.id),
+    [`visible_${kind}_count`]: rows.length,
+  }
+}
+
+function useScreenSnapshot(report, details) {
+  // Parent renders can rebuild the lists without changing any reported IDs.
+  const snapshot = JSON.stringify(details)
+  useLayoutEffect(() => { report?.(JSON.parse(snapshot)) }, [report, snapshot])
+  useLayoutEffect(() => () => report?.(null), [report])
+}
+
+export function useProjectScreen(report, view, projects, labels, search) {
+  useScreenSnapshot(report, {
+    view, project_label_ids: labels.slice(0, SCREEN_LIMIT), search: search?.slice(0, 500),
+    ...(projects && screenRows('project', projects)),
+  })
+}
 
 export function taskScreenDetails(details, visibleTasks, { selectedIds, periodTasks } = {}) {
   return {
     ...details,
-    visible_task_ids: visibleTasks.slice(0, TASK_CONTEXT_LIMIT).map(task => task.id),
-    visible_task_count: visibleTasks.length,
+    ...screenRows('task', visibleTasks),
     ...(selectedIds && {
-      selected_task_ids: selectedIds.slice(0, TASK_CONTEXT_LIMIT),
+      selected_task_ids: selectedIds.slice(0, SCREEN_LIMIT),
       selected_task_count: selectedIds.length,
     }),
     ...(periodTasks && {
-      period_task_ids: periodTasks.slice(0, TASK_CONTEXT_LIMIT).map(task => task.id),
+      period_task_ids: periodTasks.slice(0, SCREEN_LIMIT).map(task => task.id),
       period_task_count: periodTasks.length,
     }),
   }
 }
 
 export function useTaskScreenDetails(report, details, visibleTasks, selection) {
-  // Parent renders can rebuild the task lists without changing any reported IDs.
-  const snapshot = JSON.stringify(taskScreenDetails(details, visibleTasks, selection))
-  useLayoutEffect(() => { report?.(JSON.parse(snapshot)) }, [report, snapshot])
-  useLayoutEffect(() => () => report?.(null), [report])
+  useScreenSnapshot(report, taskScreenDetails(details, visibleTasks, selection))
 }

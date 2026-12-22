@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aiChanges, generationHint } from '../src/project-ai.js'
+import { aiChanges, generationHint, documentMcpStatus } from '../src/project-ai.js'
 
 const enabled = {
   can_manage_document_ai: true,
@@ -35,4 +35,16 @@ test('project managers can change external MCP permissions separately from inter
   assert.deepEqual(aiChanges(settings, { document_mcp_enabled: false }), {})
   assert.deepEqual(aiChanges(null, draft), {})
   assert.equal(generationHint(settings, true), '')
+})
+
+test('external document status separates effective permissions from unsaved settings', () => {
+  const settings = { document_mcp_enabled: true, mcp_enabled: true, mcp_global_enabled: true }
+  const project = { documents_available: true, documents_enabled: true }
+  assert.match(documentMcpStatus(settings, project, true, true), /Active/)
+  assert.match(documentMcpStatus(settings, project, true, false), /until you save/)
+  assert.match(documentMcpStatus(settings, project, false, true), /until you save/)
+  assert.match(documentMcpStatus(settings, project, false, true, true), /unknown/)
+  assert.match(documentMcpStatus({ ...settings, mcp_global_enabled: false }, project, true, true), /Blocked/)
+  assert.match(documentMcpStatus({ ...settings, document_mcp_enabled: false, mcp_enabled: false }, project, true, true), /Save to allow/)
+  assert.match(documentMcpStatus(settings, { ...project, documents_available: false }, true, true), /storage/)
 })

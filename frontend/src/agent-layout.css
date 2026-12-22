@@ -17,3 +17,31 @@
   }
   .with-agent .workspace-navigation .view-tabs button { flex: none; }
 }
+
+.agent-panel > header > div:first-child { min-width: 0; }
+.agent-target {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.agent-scope {
+  padding: .5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  max-height: 28dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+.agent-scope summary { cursor: pointer; font-weight: 600; }
+.agent-scope p, .agent-scope ul { margin: .4rem 0; }
+.agent-scope button { margin-top: .5rem; }
+.agent-panel .agent-clarification { gap: .5rem; margin-top: .5rem; }
+.agent-panel .agent-options .button, .agent-panel .agent-retry { white-space: normal; overflow-wrap: anywhere; }
+.agent-panel .agent-send { flex-wrap: wrap; }
+.agent-panel .agent-composer { gap: .5rem; }
+@media (max-height: 600px) {
+  .agent-panel:not([hidden]) { overflow-y: auto; }
+  .agent-panel .agent-history { min-height: 9rem; }
+  .agent-scope { flex-shrink: 0; }
+}

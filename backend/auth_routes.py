@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 from fastapi import APIRouter
+import httpx
 
 EXPORTS = ['auth_config', 'health', 'issue_token', 'login', 'logout', 'me', 'register', 'revoke_token', 'sso_callback', 'sso_start', 'token_status']
 
@@ -154,10 +155,15 @@ def router_for(main):
         allowed_tools = list(dict.fromkeys(data.allowed_tools)) if data.allowed_tools is not None else None
         if allowed_tools is not None:
             tools = main.available_tools(request.app, user)
-            if any(name not in tools or (data.scope == "read" and tools[name][1] != "GET") for name in allowed_tools):
-                raise HTTPException(422, "Choose available tools that match the token scope.")
         token = "tl_" + secrets.token_urlsafe(32)
         with main.connect() as db:
+            if allowed_tools is not None:
+                current = db.execute("SELECT scope,allowed_tools FROM api_tokens WHERE user_id=%s AND expires_at>now()",
+                                     (user["id"],)).fetchone()
+                previous = set(current["allowed_tools"] or []) if current and current["scope"] == data.scope else set()
+                if any(name not in previous and (name not in tools or (data.scope == "read" and tools[name][1] != "GET"))
+                       for name in allowed_tools):
+                    raise HTTPException(422, "Choose available tools that match the token scope.")
             saved = db.execute(
                 """INSERT INTO api_tokens (user_id, token_hash, scope, allowed_tools) VALUES (%s, %s, %s, %s)
                 ON CONFLICT (user_id) DO UPDATE SET
@@ -168,6 +174,29 @@ def router_for(main):
             ).fetchone()
         response.headers["Cache-Control"] = "no-store"
         return {"token": token, **saved}
+
+
+    @router.post("/api/auth/token/test")
+    async def test_token(user: main.SessionUser, response: Response, request: Request):
+        token = request.headers.get("x-taskline-test-token", "")
+        if not re.fullmatch(r"Bearer tl_[A-Za-z0-9_-]{43}", token):
+            raise HTTPException(400, "Send the issued API token.")
+        with main.connect() as db:
+            owner = db.execute("SELECT 1 FROM api_tokens WHERE user_id=%s AND token_hash=%s AND expires_at>now()",
+                               (user["id"], main.token_digest(token[7:]))).fetchone()
+        if not owner:
+            raise HTTPException(403, "This API token has expired or was replaced.")
+        headers = {"Authorization": token, "Accept-Language": request.headers.get("accept-language", "en")}
+        transport = httpx.ASGITransport(app=request.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://taskline", headers=headers) as client:
+            result = await client.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        if not result.is_success:
+            raise HTTPException(502, "Taskline MCP discovery failed.")
+        tools = result.json().get("result", {}).get("tools")
+        if not isinstance(tools, list):
+            raise HTTPException(502, "Taskline MCP discovery failed.")
+        response.headers["Cache-Control"] = "no-store"
+        return {"tools": [item["name"] for item in tools]}
 
 
     @router.delete("/api/auth/token", status_code=204)

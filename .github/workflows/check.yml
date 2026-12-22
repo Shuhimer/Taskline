@@ -73,6 +73,7 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$TASKLINE_BROWSER_BASE_URL" -o /dev/null
           python frontend/browser-tests/project_features.py
+          python frontend/browser-tests/token_lifecycle.py
 
   vector-integration:
     runs-on: ubuntu-latest

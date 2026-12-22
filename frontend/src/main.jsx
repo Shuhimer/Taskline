@@ -11,6 +11,7 @@ import {
 import { textMatcher } from './search'
 import { api } from './api'
 import { Dashboard, ProjectInsight, TagFilters, tagMatches } from './insights'
+import { useProjectScreen } from './task-screen'
 import { MyRequests } from './my-requests'
 import { resetAgentStore } from './agent-store'
 import { ActionMenu, AgentButton, Brand, Dialog, Empty, IncludeClosed, isClosed } from './ui'
@@ -188,7 +189,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   const current = dialog?.kind === 'detail' ? byId.get(dialog.id) : null
   const view = deadline ? dashboardView : tab
   const screen = { view, task_id: current?.id ?? null }
-  if (!deadline && data && tab !== 'insight' && tab !== 'roster') {
+  if (!deadline && data && tab !== 'insight' && tab !== 'roster' && tab !== 'documents') {
     screen.tag_ids = selectedTags
     screen.include_closed = tab === 'tasks' ? ['done', 'rejected', 'all'].includes(taskFilter) : tab !== 'board' && includeClosed
     if (tab === 'board') screen.leaf_only = true
@@ -297,7 +298,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {tab === 'insight' && <ProjectInsight path={path} data={data} openTask={openTask} />}
           {tab === 'board' && <Board onScreenDetails={setScreenDetails} tasks={matches.direct} byId={byId} user={actor} onAction={onAction} busyId={busyId} openTask={openTask} newTask={newTask} openTasks={openTasks} />}
           {tab === 'tree' && <Tree onScreenDetails={setScreenDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} newTask={guest ? null : newTask} />}
-          {tab === 'requests' && <MyRequests tasks={visibleTasks} openTask={openTask} newTask={newTask} canCreate={!viewerRole} />}
+          {tab === 'requests' && <MyRequests onScreenDetails={setScreenDetails} tasks={visibleTasks} openTask={openTask} newTask={newTask} canCreate={!viewerRole} />}
           {tab === 'wbs' && <Wbs screenCommand={screenCommand} onScreenDetails={setWbsDetails} move={guest ? null : move} filters={closedFilter} tasks={visibleTasks} info={info} openTask={openTask} />}
           {tab === 'tasks' && <TaskList user={user} onScreenDetails={setScreenDetails} tags={data.tags} selectedTags={selectedTags} setTagIds={setTagIds} clearTags={() => setTagIds([])} tasks={matches.direct} byId={byId} filter={taskFilter} setFilter={setTaskFilter}
             busyId={busyId} onAction={guest ? null : onAction} onTransfer={guest ? null : setTransferIds} onBulk={canEditTasks ? setBulkIds : null} transferRevision={transferRevision} leafOnly={leafOnly} setLeafOnly={setLeafOnly} openTask={openTask} newTask={newTask} />}
@@ -310,7 +311,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
               initialPassage={locationParams.get('passage')} wikiRevision={locationParams.get('wiki_revision')}
               initialPageId={Number(locationParams.get('wiki_page')) || null} initialPageRevision={locationParams.get('wiki_page_revision')} />
           </React.Suspense>}
-          {tab === 'team' && <Team filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
+          {tab === 'team' && <Team onScreenDetails={setScreenDetails} filters={closedFilter} tasks={matches.direct.filter(t=>includeClosed || !isClosed(t))} members={data.members} user={user} openTask={openTask} />}
           {taskDialogs}
         </>}
       </div>
@@ -322,11 +323,12 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   )
 }
 
-function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
+function ProjectHome({ reportProjects, admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
   const [search, setSearch] = useState('')
   const matchesText = textMatcher(search)
   const matchingIds = filterIds(labels, selected)
   const matches = projects?.filter(project => matchesLabels(project, matchingIds) && matchesText(project.name, project.description))
+  useProjectScreen(reportProjects, 'home', matches, matchingIds, search)
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
@@ -382,6 +384,7 @@ function SignedIn({ user, onExpired }) {
     setSavedFilter(saved)
     writeFilter(user.id, saved)
   }
+  const [projectScreen, reportProjects] = useState(null)
   const [workspaceScreen, reportScreen] = useState(null)
   const [dashboardRevision, setDashboardRevision] = useState(0)
   const [permissions, setPermissions] = useState(false)
@@ -473,7 +476,8 @@ function SignedIn({ user, onExpired }) {
     projects?.map(item => [item.id, item.role]).sort((a, b) => a[0] - b[0])])
   const globalView = dashboard ? 'dashboard_' + dashboardView : 'home'
   const agentContext = agentProject && workspaceScreen?.projectId === agentProject.id ? workspaceScreen : null
-  const screen = agentContext?.screen ?? { view: project ? 'board' : globalView }
+  const screen = agentContext?.screen ?? (!agentProject && projectScreen?.view === globalView
+    ? projectScreen : { view: project ? 'board' : globalView })
   // Discard delayed commands after navigation or a change to the originating WBS view.
   const screenSnapshot = JSON.stringify(screen)
   const screenOrigin = useMemo(() => ({}), [agentProject?.id, linkRevision, screenSnapshot])
@@ -492,7 +496,7 @@ function SignedIn({ user, onExpired }) {
     return true
   }
   const viewLabel = tabItems.find(item => item.id === screen.view)?.label ?? ({
-    documents: t('Documents', '문서', '文書'), roster: t("Work schedule"), home: t("Project home"), dashboard_projects: t("Projects","프로젝트별 현황","プロジェクト別状況"),
+    requests: t('My requests', '내 요청', '自分の依頼'), documents: t('Documents', '문서', '文書'), roster: t("Work schedule"), home: t("Project home"), dashboard_projects: t("Projects","프로젝트별 현황","プロジェクト別状況"),
     dashboard_developers: t("Developer workload"),
   })[screen.view]
   function selectProject(id, showDashboard = false) {
@@ -568,10 +572,10 @@ function SignedIn({ user, onExpired }) {
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard projects={projects} retryProjects={() => load({ fresh: true })} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+          <div className="workspace"><Dashboard reportProjects={reportProjects} projects={projects} retryProjects={() => load({ fresh: true })} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace wikiNavigation={wikiNavigation} reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
-        <ProjectHome labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
+        <ProjectHome reportProjects={reportProjects} labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
       {creating && <NewProject suggestions={labels.map(label => label.name)} close={() => setCreating(false)} onCreate={onCreate} />}

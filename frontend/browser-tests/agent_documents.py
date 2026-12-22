@@ -146,6 +146,7 @@ def exercise(url, backend):
         actions.get_by_role("button", name="태스크 제안").click()
         agent_input = page.locator(".agent-composer textarea")
         expect(agent_input).to_have_value(re.compile(".*revision=2.*"))
+        expect(agent_input).to_be_enabled()
         agent_input.press("Enter")
         proposal = page.locator(".agent-proposal")
         expect(proposal).to_contain_text("Agent follow-up", timeout=10000)
@@ -239,6 +240,38 @@ def exercise(url, backend):
             else:
                 assert len(roster["members"][0]["working_days"]) == 21
         external.dispose()
+
+        # A fresh request and an answer to a follow-up use independent controls.
+        composer.fill("Ask for a choice")
+        composer.press("Enter")
+        clarification = page.locator(".agent-clarification")
+        expect(clarification).to_be_visible()
+        with page.expect_request("**/api/agent/chat") as answer:
+            clarification.get_by_role("button", name="First option").click()
+        assert answer.value.post_data_json["answer_to"] > 0
+        expect(page.get_by_text("Option accepted", exact=True)).to_be_visible()
+        composer.fill("Ask for a choice")
+        composer.press("Enter")
+        expect(clarification).to_be_visible()
+        clarification.get_by_role("button", name="Dismiss question").click()
+        expect(clarification).to_have_count(0)
+        assert client.get("/api/agent/history", params={"project_id": pid}).json()[-1]["question"] is None
+        page.locator(".agent-scope > summary").click()
+        expect(page.locator(".agent-scope")).to_contain_text("Available tools")
+        page.locator(".agent-scope > summary").click()
+
+        # Verify the real server preserves an allowlist across rotation and discovery.
+        page.locator(".account-trigger").click()
+        page.locator(".account-menu").get_by_text("API token", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.locator(".token-tool-toggle input")).to_be_checked()
+        with page.expect_response("**/api/auth/token") as rotated:
+            dialog.get_by_role("button", name="Reissue token").click()
+        assert rotated.value.json()["allowed_tools"] == ["monthly_roster"]
+        with page.expect_response("**/api/auth/token/test") as discovery:
+            dialog.get_by_role("button", name="Test Taskline connection").click()
+        assert discovery.value.json() == {"tools": ["monthly_roster"]}
+        page.keyboard.press("Escape")
 
         # A guest must not see even the pinned title. A member sees the publication only.
         overview = client.get(base + "/wiki").json()["page"]
@@ -339,7 +372,12 @@ def run():
                     "name": "taskline_probe", "arguments": json.dumps({"value": "ready"}),
                 },
             }]}}]}
-        if "tools" not in data:
+        if messages[-1].get("content") == "Ask for a choice":
+            message = {"tool_calls": [{"type": "function", "id": "choice", "function": {
+                "name": "ask_user", "arguments": json.dumps({"question": "Which option?", "options": ["First option"]})}}]}
+        elif messages[-1].get("content") == "First option":
+            message = {"content": "Option accepted"}
+        elif "tools" not in data:
             prompt = messages[0]["content"]
             language = next(lang for lang in ("Korean", "English", "Japanese") if f"in {lang}" in prompt)
             api.state.overview_languages.append(language)

@@ -358,21 +358,26 @@ def router_for(main):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
             main.get_task(db, project_id, task_id)
-            if getattr(data, 'has_base', False):
-                current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
-                has_children = main.has_children(db, project_id, task_id)
-                if current["planned_start"] != data.base_planned_start or (not has_children and current["due_date"] != data.base_due_date):
-                    raise HTTPException(409, "Someone else changed this task first.")
-            if main.has_children(db, project_id, task_id):
+            current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
+            has_children = main.has_children(db, project_id, task_id)
+            if getattr(data, "has_base", False) and (current["planned_start"] != data.base_planned_start or
+                                  (not has_children and current["due_date"] != data.base_due_date)):
+                raise HTTPException(409, "Someone else changed this task first.")
+            # Merge under the row lock. An omitted date is different from explicit JSON null.
+            start = data.planned_start if "planned_start" in data.model_fields_set else current["planned_start"]
+            due = data.due_date if "due_date" in data.model_fields_set and not has_children else current["due_date"]
+            if not has_children and start and due and start > due:
+                raise HTTPException(422, "The due date must be on or after the planned start date.")
+            if (start, due) == (current["planned_start"], current["due_date"]):
+                return current
+            if has_children:
                 return db.execute(
                     "UPDATE tasks SET planned_start = %s WHERE id = %s RETURNING planned_start, due_date",
-                    (data.planned_start, task_id),
+                    (start, task_id),
                 ).fetchone()
-            if data.planned_start and data.due_date and data.planned_start > data.due_date:
-                raise HTTPException(422, "The due date must be on or after the planned start date.")
             result = db.execute(
                 "UPDATE tasks SET planned_start = %s, due_date = %s WHERE id = %s RETURNING planned_start, due_date",
-                (data.planned_start, data.due_date, task_id),
+                (start, due, task_id),
             ).fetchone()
             main.refresh_due_dates(db, project_id)
             return result

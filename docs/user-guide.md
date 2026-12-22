@@ -339,6 +339,8 @@ With local sign-in, a system administrator can create a password reset link unde
 
 ## AI agent
 
+Expand **Scope and tools** to check the active view, filters and tools. Home and dashboard summaries default to the filtered projects (up to 500 IDs). Ask explicitly for all accessible projects to broaden the search. When the agent asks a question, answer it or dismiss it to start a different request. If delivery is uncertain, check the original target before retrying. Sending as new uses the current screen and may repeat a change.
+
 After uploading a readable document, check its name, version and indexing status in the assistant header. Wait for **Searchable** before asking for a summary. **Project settings → Features** shows the configured model status, the document MCP setting, the last worker check-in and indexing counts. **Model configured** means a model name is set. Under **AI service status**, select **Test model connection** to send a short prompt without project data. Check the response time or the failure message.
 
 If the assistant asks a follow-up question and you change screens, it keeps the original target and turns off automatic changes for that reply. Review the proposal before applying it. If delivery is uncertain, **Retry original request** resends the same request with its original target and automatic-apply setting. Check those details before retrying.
@@ -362,6 +364,8 @@ The agent looks up information using tools and asks follow-up questions when nee
 In a new project conversation, select **Project status report** to review visible leaf tasks, overdue work, assignments and upcoming deadlines. To save the report, ask for a Markdown document or an unpublished wiki draft. With project documents and the AI integration enabled, developers and admins can review the text and select **Apply**. Documents created by admins start as admin-only. Developer-created documents start at developer access. Publishing a wiki page is a separate step.
 
 ## Connecting external tools and agents
+
+Reissuing a token starts with its existing scope and tool selection. Check any expansion before confirming. Test the issued token in Taskline, then run `tools/list` from your client to verify network access. Project settings control document access separately for the built-in assistant and external MCP clients.
 
 Choose **Read only** for reporting. Select **Read and write** for changes. To narrow access further, limit the token to selected tools such as `project_report`. These restrictions also apply to REST. In **Execution history**, filter the last 30 days of dispatched tool calls by AI agent or MCP. System administrators can select **All users**. The log excludes prompts, document text and response bodies.
 
