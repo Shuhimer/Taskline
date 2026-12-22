@@ -1,5 +1,5 @@
 import { locale, t } from './i18n'
-import { labelOptions, matchesLabels, readFilter, writeFilter } from './project-labels'
+import { filterIds, labelOptions, matchesLabels, readFilter, visibleFilter, writeFilter } from './project-labels'
 import { LabelList, ProjectLabelFilter, clearFilterLabel } from './project-label-controls'
 import { useWikiNavigation, WikiLeavePrompt } from './wiki-navigation'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -325,7 +325,8 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
 function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
   const [search, setSearch] = useState('')
   const matchesText = textMatcher(search)
-  const matches = projects?.filter(project => matchesLabels(project, selected) && matchesText(project.name, project.description))
+  const matchingIds = filterIds(labels, selected)
+  const matches = projects?.filter(project => matchesLabels(project, matchingIds) && matchesText(project.name, project.description))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
@@ -374,11 +375,12 @@ function SignedIn({ user, onExpired }) {
   const [savedFilter, setSavedFilter] = useState(() => readFilter(user.id))
   const labels = useMemo(() => labelOptions(projects, locale), [projects])
   // Deleted or no longer visible tags drop out, so a remembered filter cannot hide everything.
-  const labelFilter = savedFilter.filter(id => labels.some(label => label.id === id))
+  const labelFilter = projects ? visibleFilter(labels, savedFilter) : savedFilter
   function setLabelFilter(next) {
     const ids = typeof next === 'function' ? next(labelFilter) : next
-    setSavedFilter(ids)
-    writeFilter(user.id, ids)
+    const saved = filterIds(labels, ids)
+    setSavedFilter(saved)
+    writeFilter(user.id, saved)
   }
   const [workspaceScreen, reportScreen] = useState(null)
   const [dashboardRevision, setDashboardRevision] = useState(0)
@@ -410,11 +412,14 @@ function SignedIn({ user, onExpired }) {
     return () => clearTimeout(timer)
   }, [transferMessage])
 
-  const load = useCallback(async ({ throwOnError } = {}) => {
+  const load = useCallback(async ({ fresh, throwOnError } = {}) => {
     const request = ++projectLoad.current
     try {
-      const rows = await api('/projects')
-      if (request !== projectLoad.current) return
+      const rows = await api('/projects', { fresh })
+      if (request !== projectLoad.current) {
+        if (throwOnError) throw new Error(t('Refresh interrupted. Try again.', '새로고침이 중단되었습니다. 다시 시도하세요.', '更新が中断されました。もう一度お試しください。'))
+        return
+      }
       setProjects(rows)
       setError('')
     } catch (failure) {
@@ -557,13 +562,13 @@ function SignedIn({ user, onExpired }) {
       <Sidebar openLink={openLink} dashboard={dashboard} openDashboard={() => selectProject(null, true)} projects={projects} projectId={project?.id ?? null} selectProject={selectProject} openHome={openHome}
         openProject={user.is_admin || user.can_create ? openProject : null} openToken={openToken} openStatus={() => setStatusOpen(true)} openTwoStep={() => setTwoStepOpen(true)} user={user} logout={() => requestLeave(logout)}
         mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} />
-      {error && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
+      {error && !(dashboard && !projects && labelFilter.length) && <div className="toast toast-error" role="alert"><span>{error}</span><button className="button secondary" onClick={load}>{t("Try again")}</button></div>}
       {transferMessage && <div className="toast" role="status"><span>{transferMessage}</span><button className="icon-button" onClick={() => setTransferMessage('')} aria-label={t('Close', '닫기', '閉じる')}><X size={17} /></button></div>}
       {project ? <Workspace key={project.id + ':' + linkRevision} wikiNavigation={wikiNavigation} screenCommand={calendarCommand?.origin === screenOrigin ? calendarCommand.action : null} reportScreen={reportScreen} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} project={project} user={user} openHome={openHome}
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard projects={projects} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+          <div className="workspace"><Dashboard projects={projects} retryProjects={() => load({ fresh: true })} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace wikiNavigation={wikiNavigation} reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
         <ProjectHome labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}

@@ -171,7 +171,8 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
   const [fieldsDirty, setDirty] = useState(false)
   const [labelDraft, setLabelDraft] = useState(null)
   const labelsDirty = labelDraft !== null && [...labelDraft].sort().join('\n') !== [...labels].sort().join('\n')
-  const dirty = fieldsDirty || labelsDirty
+  const [generalNeedsRefresh, setGeneralNeedsRefresh] = useState(false)
+  const dirty = fieldsDirty || labelsDirty || generalNeedsRefresh
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const [directoryOpen, setDirectoryOpen] = useState(false)
@@ -179,7 +180,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
   const generalForm = useRef(null)
   const documentsInput = useRef(null)
   const [accessKey, setAccessKey] = useState(0)
-  const [labelKey, setLabelKey] = useState(0)
+  const [savedLabels, setSavedLabels] = useState(null)
   const [needsRefresh, setNeedsRefresh] = useState(false)
   const [rosterOverride, setRoster] = useState(null)
   const [documentsOverride, setDocuments] = useState(null)
@@ -225,6 +226,8 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     setAccessKey(value => value + 1)
     setDirty(false)
     setLabelDraft(null)
+    setGeneralNeedsRefresh(false)
+    setSavedLabels(null)
     setNeedsRefresh(false)
     setRoster(null)
     setDocuments(null)
@@ -254,22 +257,46 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     if (!form.reportValidity()) return false
     const values = Object.fromEntries(new FormData(form))
     setSaving(true)
+    let fieldsSaved = false
     try {
       if (fieldsDirty) {
-        await request('/settings', 'PUT', {...values, public_intake: values.public_intake === 'true'})
+        await api(path + '/settings', { method: 'PUT', body: {...values, public_intake: values.public_intake === 'true'} })
         form.elements.name.value = values.name.trim()
         form.elements.description.value = values.description.trim()
         setDirty(false)
+        fieldsSaved = true
       }
       if (labelsDirty) {
-        await request('/labels', 'PUT', { names: labelDraft })
+        const saved = await api(path + '/labels', { method: 'PUT', body: { names: labelDraft } })
+        setSavedLabels(saved.map(label => label.name))
         setLabelDraft(null)
-        setLabelKey(value => value + 1)
       }
+      // Retry reads only. Show the canonical names from the PUT until both reads succeed.
+      try {
+        await refresh({ fresh: true, throwOnError: true })
+      } catch (failure) {
+        setGeneralNeedsRefresh(true)
+        setNotice({error:true, text:tr(
+          'General settings were saved. Retry to reload the project and its tags.',
+          '일반 설정이 저장되었습니다. 다시 시도하여 프로젝트와 태그를 새로고침하세요.',
+          '一般設定を保存しました。再試行してプロジェクトとタグを再読み込みしてください。'
+        ) + ' ' + failure.message})
+        return false
+      }
+      setGeneralNeedsRefresh(false)
+      setSavedLabels(null)
+      setAccessKey(value => value + 1)
       setNotice({text:tr("General settings saved.")})
       return true
     } catch (error) {
-      setNotice({text:error.message, error:true})
+      // A failed tag request must leave only the tag draft pending.
+      if (fieldsSaved) await refresh()
+      const prefix = fieldsSaved ? tr(
+        'Project details were saved. Save again to retry the tags.',
+        '프로젝트 정보가 저장되었습니다. 다시 저장하여 태그를 적용하세요.',
+        'プロジェクト情報を保存しました。もう一度保存してタグの更新を再試行してください。'
+      ) : ''
+      setNotice({text:[prefix, error.message].filter(Boolean).join(' '), error:true})
       return false
     } finally { setSaving(false) }
   }
@@ -328,11 +355,11 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
     <section hidden={section !== 'general'}>
       <div className="general-settings-grid">
     <form id="project-general-settings" ref={generalForm} className="form" onChange={updateDirty} onSubmit={saveGeneral}>
-      <fieldset disabled={saving} className="general-fields">
+      <fieldset disabled={saving || generalNeedsRefresh} className="general-fields">
       <label>{tr("Project name")}<input name="name" required maxLength={120} defaultValue={project.name}/></label>
       <label>{tr("Description")}<textarea aria-label={tr("Description")} placeholder={tr("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect key={accessKey} value={project.public_intake} />
-      <LabelInput key={accessKey + ':' + labelKey} initial={labels} suggestions={labelSuggestions} onChange={names => { setLabelDraft(names); setNotice(null) }} />
+      <LabelInput key={accessKey + ':' + (savedLabels !== null)} initial={savedLabels ?? labels} suggestions={labelSuggestions} onChange={names => { setLabelDraft(names); setNotice(null) }} />
       </fieldset>
     </form>
     <section className="general-tags" aria-label={tr("Task tags")}>
@@ -441,7 +468,7 @@ export function MemberSettings({ labels, labelSuggestions, lifecycle, close, clo
       {notice && <span role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'muted'}>{notice.text}</span>}
       {section === 'features' && <button type="submit" form="project-feature-settings" className="button primary" disabled={!featureDirty || saving}>{needsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save feature settings")}</button>}
       {section === 'general' && <>
-        <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? tr("Saving…") : tr("Save")}</button>
+        <button type="submit" form="project-general-settings" className="button primary" disabled={!dirty || saving}>{saving ? tr("Saving…") : generalNeedsRefresh ? tr('Retry', '다시 시도', '再試行') : tr("Save")}</button>
       </>}
       <button type="button" className="button secondary" disabled={saving} onClick={() => navigate('close')}>{tr("Close")}</button>
     </footer>

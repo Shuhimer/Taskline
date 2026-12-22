@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addLabel, filterPeople, labelOptions, matchesLabels, readFilter, writeFilter } from '../src/project-labels.js'
+import { addLabel, filterIds, visibleFilter, filterPeople, labelOptions, matchesLabels, readFilter, writeFilter } from '../src/project-labels.js'
 
 const web = { id: 1, name: 'Web' }, ops = { id: 2, name: 'Ops' }
 
@@ -47,4 +47,18 @@ test('the last filter is kept per user and damaged or blocked storage means no f
   writeFilter(7, [1])
   assert.deepEqual(readFilter(7), [])
   delete globalThis.localStorage
+})
+
+test('private tags with matching names filter together only while visible', () => {
+  const privateTag = { id: 9, name: 'WEB' }
+  const projects = [{ labels: [privateTag] }, { labels: [web] }, { labels: [ops] }]
+  const options = labelOptions(projects, 'en')
+  assert.equal(options.length, 2)
+  const selected = visibleFilter(options, [9])
+  const ids = filterIds(options, selected)
+  assert.deepEqual(projects.map(project => matchesLabels(project, ids)), [true, true, false])
+  const remaining = labelOptions(projects.slice(0, 1), 'en')
+  assert.deepEqual(remaining, [privateTag])
+  assert.deepEqual(visibleFilter(remaining, ids), [9])
+  assert.deepEqual(visibleFilter(remaining, [1]), [])
 })

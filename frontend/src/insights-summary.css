@@ -82,3 +82,4 @@
     visibility: hidden;
   }
 }
+.filter-recovery { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }

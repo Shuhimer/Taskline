@@ -3,7 +3,7 @@ import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban,
 import { api } from './api'
 import './insights-summary.css'
 import { t as tr, locale } from './i18n'
-import { filterPeople, matchesLabels } from './project-labels'
+import { filterIds, filterPeople, matchesLabels } from './project-labels'
 import { LabelList, ProjectLabelFilter, TagMenu, clearFilterLabel } from './project-label-controls'
 import { Empty } from './ui'
 const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
@@ -262,9 +262,10 @@ function DeveloperWork({projectIds, openDeadline, revision}) {
   </div>
 }
 
-export function Dashboard({ view, setView, projects, projectsFailed, labels, selected, setSelected, ...props }) {
+export function Dashboard({ view, setView, projects, projectsFailed, retryProjects, labels, selected, setSelected, ...props }) {
   const scope = (projects ?? []).filter(project => !project.archived_at && (view === 'projects' || project.role !== 'requester'))
-  const shown = scope.filter(project => matchesLabels(project, selected))
+  const matchingIds = filterIds(labels, selected)
+  const shown = scope.filter(project => matchesLabels(project, matchingIds))
   // Wait for the project list, otherwise a remembered filter would first show every project.
   const waiting = !projects && !projectsFailed
   const projectIds = selected.length ? new Set(shown.map(project => project.id)) : null
@@ -275,6 +276,13 @@ export function Dashboard({ view, setView, projects, projectsFailed, labels, sel
     </nav>
     {!!labels.length && <div className="dashboard-filter"><ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={shown.length} total={scope.length} /></div>}
     {waiting ? <p role="status">{tr("Loading project status.")}</p>
+      : !projects && projectIds ? <Empty icon={FolderKanban}
+        title={tr("Could not load your saved project filter.", "저장된 프로젝트 필터를 불러오지 못했습니다.", "保存したプロジェクトフィルターを読み込めませんでした。")}
+        text={tr("Try again to keep your selection, or clear the filter to see all accessible projects.", "다시 시도하면 선택한 태그가 유지됩니다. 필터를 해제하면 접근 가능한 모든 프로젝트를 표시합니다.", "再試行すると選択したタグを保持できます。フィルターを解除するとアクセス可能な全プロジェクトを表示します。")}
+        action={<div className="filter-recovery">
+          <button type="button" className="button primary" onClick={retryProjects}>{tr("Try again")}</button>
+          <button type="button" className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>
+        </div>} />
       : projectIds && !shown.length ? <Empty icon={FolderKanban} title={tr("No projects match the selected tags.", "선택한 태그에 해당하는 프로젝트가 없습니다.", "選択したタグに一致するプロジェクトはありません。")}
         action={<button type="button" className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>} />
       : view==='projects' ? <ProjectDashboard projects={projects} projectIds={projectIds} {...props}/> : <DeveloperWork projectIds={projectIds} {...props}/>}

@@ -21,10 +21,25 @@ export function writeFilter(userId, ids) {
 }
 
 export function labelOptions(projects, locale) {
-  const found = new Map()
-  for (const project of projects ?? []) for (const label of project.labels ?? []) found.set(label.id, label)
-  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, locale) || a.id - b.id)
+  // Independently created private tags can become visible together after a membership change.
+  const groups = new Map()
+  for (const project of projects ?? []) for (const label of project.labels ?? []) {
+    const key = label.name.toLowerCase()
+    if (!groups.has(key)) groups.set(key, new Map())
+    groups.get(key).set(label.id, label)
+  }
+  return [...groups.values()].map(group => {
+    const ids = [...group.keys()].sort((a, b) => a - b)
+    const first = group.get(ids[0])
+    return ids.length > 1 ? { ...first, ids } : first
+  }).sort((a, b) => a.name.localeCompare(b.name, locale) || a.id - b.id)
 }
+
+export const filterIds = (options, selected) =>
+  options.filter(label => selected.includes(label.id)).flatMap(label => label.ids ?? [label.id])
+
+export const visibleFilter = (options, saved) =>
+  options.filter(label => (label.ids ?? [label.id]).some(id => saved.includes(id))).map(label => label.id)
 
 // Match any selected label; no selection means every project.
 export const matchesLabels = (project, selected) =>
