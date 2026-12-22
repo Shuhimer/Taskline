@@ -162,6 +162,8 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
 ```
 
+Indexing work is kept in the database and retried until it succeeds, so documents uploaded while the embedding provider is unavailable are added to semantic search once it is back. During an outage the worker pauses for 1 to 15 minutes between attempts; an affected document is retried at least hourly, and one the provider keeps refusing at least daily. **System status** shows waiting and failed documents, and with metrics enabled `taskline_semantic_jobs_failed` counts them. Run `reindex` after changing the model or dimensions, to retry everything right away, and once after upgrading from a version without automatic retries, because earlier failures were not recorded. It exits with an error while documents are still missing.
+
 For external PostgreSQL add `-f compose.external.yaml` after `docker compose`. Use a database role with extension and schema privileges for initialization; provision the extension separately if your managed database requires it. Document content sent for embedding leaves the server for the configured provider.
 
 Archived documents are retained for 30 days by default; `TASKLINE_DOCUMENT_RETENTION_DAYS` changes that period (minimum one day). The worker schedules and retries deletion of archived records and their objects after the retention period. Keep the worker running for cleanup; storage-provider versioning and backups have their own retention policies.

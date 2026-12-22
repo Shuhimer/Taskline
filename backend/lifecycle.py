@@ -8,6 +8,11 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+if __package__:
+    from . import document_semantic
+else:
+    import document_semantic
+
 
 def spreadsheet_safe(value):
     text = "" if value is None else str(value)
@@ -35,7 +40,10 @@ def document_queues(db):
         FROM project_wiki_jobs j JOIN projects p ON p.id=j.project_id
         WHERE p.archived_at IS NULL AND p.documents_enabled
     """).fetchone()
-    return {"indexing": indexing, "overviews": overviews}
+    queues = {"indexing": indexing, "overviews": overviews}
+    if document_semantic.wanted():
+        queues["semantic"] = document_semantic.queue_status(db)
+    return queues
 
 
 def router_for(main):
@@ -153,11 +161,13 @@ def router_for(main):
             pending = db.execute("SELECT count(*) AS n FROM agent_history WHERE status='pending' AND coalesce(heartbeat_at,created_at) > now() - interval '2 minutes'").fetchone()["n"]
             jobs = db.execute("SELECT count(*) AS n FROM document_jobs WHERE status IN ('pending','processing')").fetchone()["n"] if db.execute("SELECT to_regclass('document_jobs') AS t").fetchone()["t"] else 0
             failed = db.execute("""SELECT count(*) AS n FROM document_jobs WHERE status='failed' AND updated_at > now() - interval '24 hours'""").fetchone()["n"]
+            semantic = document_semantic.queue_status(db)
             background = ops.job_status(db)
             problems = ops.background_problems(db)
         return Response(ops.metrics.render([
             ("taskline_agent_replies_pending", pending), ("taskline_document_jobs_queued", jobs),
             ("taskline_document_jobs_failed_24h", failed),
+            ("taskline_semantic_jobs_pending", semantic["pending"] + semantic["running"]), ("taskline_semantic_jobs_failed", semantic["failed"]),
             ("taskline_job_ok", {name: int(job["ok"]) for name, job in background.items()}),
             ("taskline_job_last_success_age_seconds", {name: job["age_seconds"] for name, job in background.items() if job["age_seconds"] is not None}),
             ("taskline_notification_deliveries_pending", problems["deliveries"]["pending"]),

@@ -146,6 +146,8 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
 ```
 
+색인 작업은 DB에 남아 성공할 때까지 다시 시도하므로, 임베딩 공급자가 멈춘 동안 올린 문서도 공급자가 복구되면 의미 검색에 추가됩니다. 장애 중에는 워커가 1~15분 간격으로 확인하며, 실패한 문서는 적어도 1시간마다, 공급자가 계속 거부하는 문서는 적어도 하루마다 다시 시도합니다. **시스템 상태**에서 대기·실패 문서 수를 볼 수 있고, 모니터링에서는 `taskline_semantic_jobs_failed`로 확인할 수 있습니다. 모델이나 차원을 바꿨을 때, 전체를 바로 다시 시도할 때, 그리고 자동 재시도가 없던 버전에서 업그레이드한 뒤 한 번은 `reindex`를 실행하세요. 이전 버전의 실패는 기록되어 있지 않기 때문입니다. 색인되지 않은 문서가 남아 있으면 오류로 종료합니다.
+
 외부 PostgreSQL에는 `docker compose` 뒤에 `-f compose.external.yaml`을 추가하세요. 초기화에는 확장과 스키마 권한이 필요하며 관리형 DB에서 요구하면 확장을 미리 설치합니다. 임베딩할 문서 내용은 설정한 외부 공급자에게 전송됩니다.
 
 보관 처리된 문서는 기본 30일 동안 유지되며 `TASKLINE_DOCUMENT_RETENTION_DAYS`로 기간을 바꿀 수 있습니다(최소 1일). 워커가 기간이 지난 문서 기록과 객체의 삭제를 예약하고 재시도하므로 정리를 위해 워커를 계속 실행하세요. 저장소의 버전 관리와 백업 보존 정책은 별도로 적용됩니다.

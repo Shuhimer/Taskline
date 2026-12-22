@@ -49,6 +49,8 @@ dialog:has(> .system-status) .dialog-heading .button { margin-inline-start: auto
 .system-status thead th:first-child { width: 35%; }
 .system-status thead th:last-child { width: 29%; }
 .system-status .document-queues :is(td, th):not(:first-child, :last-child) { text-align: center; }
+.document-queues th small { font-size: .75rem; font-weight: 400; }
+.document-queues th small,
 .system-jobs td small { display: block; margin-top: .25rem; }
 .system-jobs .status-starting { color: var(--c-t-345780); }
 .system-jobs strong {

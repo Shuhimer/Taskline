@@ -23,6 +23,7 @@ function DocumentQueues({ queues }) {
   const labels = {
     indexing: t('Document indexing', '문서 색인', '文書のインデックス登録'),
     overviews: t('Project overviews', '프로젝트 개요', 'プロジェクト概要'),
+    semantic: t('Semantic search indexing', '의미 검색 색인', '意味検索のインデックス登録'),
   }
   return <table className="document-queues">
     <caption>{t('Current jobs in active projects', '활성 프로젝트의 현재 작업', '有効なプロジェクトの現在のジョブ')}</caption>
@@ -33,10 +34,10 @@ function DocumentQueues({ queues }) {
       <th scope="col">{t('Failed', '실패', '失敗')}</th>
       <th scope="col">{t('Last success', '최근 성공', '最終成功')}</th>
     </tr></thead>
-    <tbody>{Object.entries(labels).map(([key, label]) => {
+    <tbody>{Object.entries(labels).filter(([key]) => queues[key]).map(([key, label]) => {
       const job = queues[key]
       return <tr key={key}>
-        <th scope="row">{label}</th>
+        <th scope="row">{label}{key === 'semantic' && job.failed > 0 && <small className="muted">{t('Auto-retry', '자동 재시도', '自動再試行')}</small>}</th>
         <td>{job.pending}</td><td>{job.running}</td>
         <td>{job.failed ? <strong className="status-bad">{job.failed}</strong> : 0}</td>
         <td>{job.last_success_at ? <time dateTime={job.last_success_at}>{new Date(job.last_success_at).toLocaleString(locale, {dateStyle: 'short', timeStyle: 'short'})}</time> : '—'}</td>

@@ -304,6 +304,7 @@ class DocumentSearchVisibilityTest(unittest.TestCase):
         with app.connect() as db:
             db.execute("UPDATE projects SET archived_at=now() WHERE id=%s", (self.project,))
         queues = self.client.get('/api/admin/system').json()['document_queues']
+        self.assertNotIn("semantic", queues)  # only shown when semantic search is configured
         for row in queues.values():
             self.assertEqual(row, dict(pending=0, running=0, failed=0, last_success_at=None))
 

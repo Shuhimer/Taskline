@@ -115,6 +115,11 @@ def finish_job(job, passages=None, retry=False, error_code="invalid_document"):
                             [(job['version_id'], p['ordinal'], p['page'], p['content']) for p in passages])
         db.execute("""UPDATE document_jobs SET status='ready', claim_token=NULL, lease_until=NULL,
                    error=NULL, updated_at=now() WHERE version_id=%s""", (job['version_id'],))
+        if __package__:
+            from . import document_semantic
+        else:
+            import document_semantic
+        document_semantic.enqueue(db, job['version_id'])
         try:
             if __package__:
                 from . import document_wiki
@@ -155,17 +160,7 @@ def process_one():
         log.warning('Document extraction failed for version %s', job['version_id'])
         finish_job(job, error_code='invalid_document')
         return True
-    if finish_job(job, passages):
-        try:
-            if __package__:
-                from . import document_semantic
-            else:
-                import document_semantic
-            document_semantic.embed_passages(job['version_id'], passages, connect)
-        except ImportError:
-            pass
-        except Exception:
-            log.exception('Optional semantic indexing failed for version %s', job['version_id'])
+    finish_job(job, passages)
     return True
 
 
@@ -269,6 +264,18 @@ def worker(once=False):
                 log.exception('Wiki indexing failed')
                 if once:
                     raise
+        if _stop:
+            return
+        try:
+            if __package__:
+                from . import document_semantic
+            else:
+                import document_semantic
+            processed = document_semantic.process_one(connect) or processed
+        except Exception:
+            log.exception('Semantic indexing failed')
+            if once:
+                raise
         if _stop:
             return
         try:

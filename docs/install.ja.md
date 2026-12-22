@@ -143,6 +143,8 @@ docker compose --profile documents run --rm --no-deps document-worker python doc
 docker compose --profile documents run --rm --no-deps document-worker python document_semantic.py reindex
 ```
 
+インデックス作業は DB に残り、成功するまで再試行されます。埋め込みプロバイダーの停止中にアップロードした文書も、復旧後に意味検索へ追加されます。障害中、ワーカーは 1〜15 分間隔で確認し、失敗した文書は少なくとも 1 時間ごと、プロバイダーが拒否し続ける文書は少なくとも 1 日ごとに再試行します。**システム状態** で待機中と失敗の件数を確認でき、監視では `taskline_semantic_jobs_failed` を利用できます。モデルや次元数を変更したとき、すべてをすぐに再試行したいとき、また自動再試行のないバージョンからアップグレードした後に一度、`reindex` を実行してください。以前の失敗は記録されていないためです。未処理の文書が残っている場合はエラーで終了します。
+
 外部 PostgreSQL の場合は `docker compose` の後に `-f compose.external.yaml` を追加します。初期化には拡張とスキーマの権限が必要です。管理 DB の要件に応じて拡張を事前に用意してください。埋め込み対象の文書内容は設定したプロバイダーに送信されます。
 
 アーカイブした文書の保持期間は既定で 30 日です。`TASKLINE_DOCUMENT_RETENTION_DAYS` で変更でき、最小は 1 日です。ワーカーが期限後の文書レコードとオブジェクトの削除を予約・再試行するため、クリーンアップにはワーカーを稼働させてください。ストレージのバージョン管理とバックアップには別の保持ポリシーが適用されます。

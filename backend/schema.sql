@@ -443,6 +443,18 @@ CREATE TABLE IF NOT EXISTS document_passages (
   content text NOT NULL,
   PRIMARY KEY (version_id, ordinal)
 );
+-- Embedding work left after text extraction. It stays until it succeeds, so an unavailable provider loses nothing.
+CREATE TABLE IF NOT EXISTS document_semantic_jobs (
+  version_id bigint PRIMARY KEY REFERENCES document_versions(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','done')),
+  attempts integer NOT NULL DEFAULT 0,
+  claim_token text,
+  -- When to try next; while processing, when another worker may take over.
+  available_at timestamptz NOT NULL DEFAULT now(),
+  error text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS document_semantic_jobs_open ON document_semantic_jobs(available_at) WHERE status<>'done';
 CREATE INDEX IF NOT EXISTS document_passages_search ON document_passages USING gin (to_tsvector('simple', content));
 
 -- External PostgreSQL services may not allow installing optional extensions.
