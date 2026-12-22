@@ -5,7 +5,7 @@ channel; a background worker sends them with retries. Nothing is sent unless the
 (`TASKLINE_NOTIFY_WEBHOOKS`, `TASKLINE_SMTP_HOST`)."""
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import ipaddress
 import json
 import logging
@@ -26,7 +26,7 @@ RETRY_SECONDS = (60, 300, 1800, 7200)   # delays after the 1st..4th failed attem
 LEASE_SECONDS = 180
 POLL_SECONDS = 15
 BATCH = 20
-PER_CHANNEL = 3   # at most this many per pass, so one slow address cannot fill a batch or outlast the lease
+PER_CHANNEL = 3   # at most this many per pass, so one slow address cannot fill a batch
 SENDERS = 5
 STOP_WAIT_SECONDS = 8   # Docker allows ten seconds before it kills the process
 TEST_INTERVAL_SECONDS = 10
@@ -94,7 +94,7 @@ def resolve_target(url):
     return parts.scheme, parts.hostname, port, path, addresses[0]
 
 
-def post_webhook(url, payload, timeout=5):
+def post_webhook(url, payload, timeout=5, *, delivery_key=None):
     """POST JSON without following redirects, connecting to the address that was validated."""
     scheme, host, port, path, ip = resolve_target(url)
     body = json.dumps(payload).encode()
@@ -104,8 +104,9 @@ def post_webhook(url, payload, timeout=5):
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
         sock.settimeout(timeout)
         host_header = host if port in (80, 443) else f"{host}:{port}"
+        key_header = f"Idempotency-Key: {delivery_key}\r\n" if delivery_key else ""
         sock.sendall((f"POST {path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\n"
-                      f"Content-Length: {len(body)}\r\nConnection: close\r\nUser-Agent: Taskline\r\n\r\n").encode() + body)
+                      f"{key_header}Content-Length: {len(body)}\r\nConnection: close\r\nUser-Agent: Taskline\r\n\r\n").encode() + body)
         status_line = b""
         deadline = time.monotonic() + 2 * timeout
         while b"\r\n" not in status_line and len(status_line) < 512:
@@ -125,7 +126,7 @@ def post_webhook(url, payload, timeout=5):
         raise RuntimeError(f"The webhook answered HTTP {status}.")
 
 
-def send_email(to, subject, text):
+def send_email(to, subject, text, *, delivery_key=None):
     host = os.environ["TASKLINE_SMTP_HOST"]
     security = os.getenv("TASKLINE_SMTP_SECURITY", "starttls").lower()
     port = int(os.getenv("TASKLINE_SMTP_PORT", "465" if security == "ssl" else "587"))
@@ -133,6 +134,8 @@ def send_email(to, subject, text):
     message["From"] = os.getenv("TASKLINE_SMTP_FROM") or os.getenv("TASKLINE_SMTP_USER") or "taskline@localhost"
     message["To"] = to
     message["Subject"] = subject
+    if delivery_key:
+        message["Message-ID"] = f"<{delivery_key}@taskline.invalid>"
     message.set_content(text)
     client = smtplib.SMTP_SSL(host, port, timeout=10) if security == "ssl" else smtplib.SMTP(host, port, timeout=10)
     with client:
@@ -160,11 +163,11 @@ def deliver(channel, user_email, notification):
     if channel["kind"] == "webhook":
         if not webhooks_enabled():
             raise RuntimeError("Webhook delivery is disabled.")
-        post_webhook(channel["target"], {"text": text})
+        post_webhook(channel["target"], {"text": text}, delivery_key=notification.get("delivery_key"))
     else:
         if not email_enabled():
             raise RuntimeError("E-mail delivery is disabled.")
-        send_email(user_email, subject, text)
+        send_email(user_email, subject, text, delivery_key=notification.get("delivery_key"))
 
 
 # ---- queue worker ----------------------------------------------------------------------------------------------
@@ -177,19 +180,35 @@ def claim(db):
                 SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY channel_id ORDER BY next_attempt_at, id) AS place
                     FROM notification_deliveries WHERE status='pending' AND next_attempt_at <= now()) ranked WHERE place <= %s)
             ORDER BY next_attempt_at, id LIMIT %s FOR UPDATE SKIP LOCKED)
-        UPDATE notification_deliveries d SET attempts=d.attempts+1, next_attempt_at=now()+make_interval(secs=>%s)
+        UPDATE notification_deliveries d SET attempts=d.attempts+1, claim_token=gen_random_uuid(),
+            delivery_key=coalesce(d.delivery_key,gen_random_uuid()), next_attempt_at=now()+make_interval(secs=>%s)
         FROM due WHERE d.id=due.id
-        RETURNING d.id, d.attempts, d.notification_id, d.channel_id""", (PER_CHANNEL, BATCH, LEASE_SECONDS)).fetchall()
+        RETURNING d.id, d.attempts, d.claim_token, d.notification_id, d.channel_id""", (PER_CHANNEL, BATCH, LEASE_SECONDS)).fetchall()
+
+
+def renew(connect, items):
+    """Keep slow sends and queued items leased. A completed or reclaimed row has a different token."""
+    with connect() as db:
+        db.execute("""UPDATE notification_deliveries SET next_attempt_at=clock_timestamp()+make_interval(secs=>%s)
+            WHERE id=ANY(%s) AND claim_token=ANY(%s) AND status='pending' AND next_attempt_at>clock_timestamp()""",
+                   (LEASE_SECONDS, [item["id"] for item in items], [item["claim_token"] for item in items]))
 
 
 def process(connect, item):
     """Send one claimed delivery. No database connection is held while the network call runs."""
     with connect() as db:
-        row = db.execute("""SELECT n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, c.enabled, u.email
-            FROM notifications n JOIN notification_channels c ON c.id=%s JOIN users u ON u.id=c.user_id
-            WHERE n.id=%s""", (item["channel_id"], item["notification_id"])).fetchone()
+        # Check ownership again just before sending. A stalled worker can resume
+        # after another instance has already reclaimed and delivered the message.
+        row = db.execute("""UPDATE notification_deliveries d SET next_attempt_at=clock_timestamp()+make_interval(secs=>%s)
+            FROM notifications n, notification_channels c JOIN users u ON u.id=c.user_id
+            WHERE d.id=%s AND d.claim_token=%s AND d.attempts=%s AND d.status='pending' AND d.next_attempt_at>clock_timestamp()
+                AND d.notification_id=n.id AND d.channel_id=c.id
+            RETURNING d.delivery_key,n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, c.enabled, u.email""",
+            (LEASE_SECONDS, item["id"], item["claim_token"], item["attempts"])).fetchone()
+    if row is None:
+        return
     status, error, delay = "sent", None, 0
-    if row is None or not row["enabled"]:
+    if not row["enabled"]:
         status = "skipped"
     else:
         try:
@@ -201,17 +220,18 @@ def process(connect, item):
             else:
                 status, delay = "pending", RETRY_SECONDS[item["attempts"] - 1]
     with connect() as db:
-        # `attempts` identifies this claim: ignore the result if the lease ran out and someone else took over.
-        db.execute("""UPDATE notification_deliveries SET status=%s, last_error=%s, next_attempt_at=now()+make_interval(secs=>%s)
-            WHERE id=%s AND attempts=%s AND status='pending'""", (status, error, delay, item["id"], item["attempts"]))
+        db.execute("""UPDATE notification_deliveries SET status=%s, last_error=%s, next_attempt_at=now()+make_interval(secs=>%s),
+                claim_token=NULL, failed_at=CASE WHEN %s THEN now() END
+            WHERE id=%s AND claim_token=%s AND attempts=%s AND status='pending'""",
+            (status, error, delay, status == "failed", item["id"], item["claim_token"], item["attempts"]))
 
 
 def release(connect, items):
     """Hand back claimed deliveries that were never tried, without using up an attempt."""
     with connect() as db:
         for item in items:
-            db.execute("""UPDATE notification_deliveries SET attempts=attempts-1, next_attempt_at=now()
-                WHERE id=%s AND attempts=%s AND status='pending'""", (item["id"], item["attempts"]))
+            db.execute("""UPDATE notification_deliveries SET attempts=attempts-1, next_attempt_at=now(), claim_token=NULL
+                WHERE id=%s AND claim_token=%s AND status='pending'""", (item["id"], item["claim_token"]))
 
 
 def run_once(connect, stopping=None):
@@ -223,6 +243,8 @@ def run_once(connect, stopping=None):
     for item in sorted(items, key=lambda item: item["id"]):
         channels.setdefault(item["channel_id"], []).append(item)
 
+    failed = threading.Event()
+
     def send(queue):
         for index, item in enumerate(queue):
             if stopping is not None and stopping.is_set():
@@ -231,17 +253,28 @@ def run_once(connect, stopping=None):
             try:
                 process(connect, item)
             except Exception:  # the lease brings it back; other deliveries continue
+                failed.set()
                 logging.getLogger(__name__).exception("Could not process notification delivery %s", item["id"])
 
     # One channel is handled by one sender, in order; different channels do not wait for each other.
     if channels:
         with ThreadPoolExecutor(max_workers=min(SENDERS, len(channels)), thread_name_prefix="notify") as senders:
-            list(senders.map(send, channels.values()))
+            futures = [senders.submit(send, queue) for queue in channels.values()]
+            while wait(futures, timeout=LEASE_SECONDS / 3).not_done:
+                try:
+                    renew(connect, items)
+                except Exception:
+                    failed.set()
+                    logging.getLogger(__name__).exception("Could not renew notification leases")
+            for future in futures:
+                future.result()
+    if failed.is_set():
+        raise RuntimeError("Notification processing failed")
     return len(items)
 
 
 def purge(db):
-    db.execute("DELETE FROM notification_deliveries WHERE status<>'pending' AND created_at < now() - interval '14 days'")
+    db.execute("DELETE FROM notification_deliveries WHERE status<>'pending' AND coalesce(failed_at,created_at) < now() - interval '14 days'")
 
 
 async def delivery_loop(connect, beat=None):

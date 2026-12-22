@@ -16,10 +16,12 @@ from backend import app, external_notifications as ext
 
 class Receiver(BaseHTTPRequestHandler):
     received = []
+    keys = []
     status = 200
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        Receiver.keys.append(self.headers.get("Idempotency-Key"))
         Receiver.received.append((self.path, self.headers.get('Host'), body))
         self.send_response(Receiver.status)
         self.end_headers()
@@ -55,7 +57,7 @@ class DeliveryTest(unittest.TestCase):
         self.url = os.environ['TASKLINE_TEST_DATABASE_URL']
         self.server = HTTPServer(('127.0.0.1', 0), Receiver)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        Receiver.received, Receiver.status = [], 200
+        Receiver.received, Receiver.status, Receiver.keys = [], 200, []
         self.hook = f'http://127.0.0.1:{self.server.server_port}/hook/secret1234'
         self.env = mock.patch.dict(os.environ, {'DATABASE_URL': self.url, 'PGOPTIONS': f'-c search_path={self.schema}',
                                                 'TASKLINE_NOTIFY_WEBHOOKS': 'true', 'TASKLINE_WEBHOOK_ALLOW_PRIVATE': 'true',
@@ -120,6 +122,8 @@ class DeliveryTest(unittest.TestCase):
         state, attempts, error = self.statuses()[0]
         self.assertEqual((state, attempts), ('failed', 5))
         self.assertIn('HTTP 500', error)
+        self.assertTrue(Receiver.keys[0])
+        self.assertEqual(Receiver.keys, [Receiver.keys[0]] * 5)
         with app.connect() as db:
             db.execute("UPDATE notification_deliveries SET next_attempt_at=now()")
         self.assertEqual(ext.run_once(app.connect), 0)
@@ -146,7 +150,7 @@ class DeliveryTest(unittest.TestCase):
         self.notify()
         order, connections = [], []
 
-        def post(url, payload):
+        def post(url, payload, **kwargs):
             if 'slow' in url:
                 with psycopg.connect(self.url, autocommit=True) as db:  # nobody may hold a transaction while sending
                     connections.extend(db.execute("""SELECT state FROM pg_stat_activity WHERE state LIKE 'idle in transaction%%'
@@ -162,7 +166,7 @@ class DeliveryTest(unittest.TestCase):
     def test_stopping_hands_back_unsent_deliveries(self):
         self.slow_channel()
         stopping = threading.Event()
-        with mock.patch.object(ext, 'post_webhook', side_effect=lambda *_: stopping.set()) as post:
+        with mock.patch.object(ext, 'post_webhook', side_effect=lambda *_, **kwargs: stopping.set()) as post:
             ext.run_once(app.connect, stopping)
         post.assert_called_once()
         self.assertEqual(sorted(set(self.statuses())), [('pending', 0, None), ('sent', 1, None)])
@@ -172,10 +176,95 @@ class DeliveryTest(unittest.TestCase):
         self.notify()
         with app.connect() as db:
             item, = ext.claim(db)
-            db.execute('UPDATE notification_deliveries SET attempts=attempts+1')
-        Receiver.status = 500
-        ext.process(app.connect, item)
+
+        def reclaim(*args, **kwargs):
+            with app.connect() as db:
+                db.execute('UPDATE notification_deliveries SET next_attempt_at=now()')
+                ext.claim(db)
+
+        with mock.patch.object(ext, 'post_webhook', reclaim):
+            ext.process(app.connect, item)
         self.assertEqual(self.statuses(), [('pending', 2, None)])
+
+    def test_released_claim_cannot_send_or_release_another_claim_with_same_attempt(self):
+        self.save()
+        self.notify()
+        with app.connect() as db:
+            old, = ext.claim(db)
+        ext.release(app.connect, [old])
+        with app.connect() as db:
+            current, = ext.claim(db)
+        self.assertEqual(old['attempts'], current['attempts'])
+        ext.process(app.connect, old)
+        ext.release(app.connect, [old])
+        self.assertEqual(Receiver.received, [])
+        ext.process(app.connect, current)
+        self.assertEqual(self.statuses(), [('sent', 1, None)])
+
+    def test_expired_claim_does_not_send(self):
+        self.save()
+        self.notify()
+        with app.connect() as db:
+            item, = ext.claim(db)
+            db.execute('UPDATE notification_deliveries SET next_attempt_at=now()')
+        ext.renew(app.connect, [item])
+        ext.process(app.connect, item)
+        self.assertEqual(Receiver.received, [])
+        self.assertEqual(ext.run_once(app.connect), 1)
+        self.assertEqual(len(Receiver.received), 1)
+
+    def test_slow_send_renews_both_running_and_waiting_leases(self):
+        self.save()
+        self.notify()
+        self.notify()
+        claims = []
+
+        def slow(*args, **kwargs):
+            if not claims:
+                time.sleep(1.3)
+                with app.connect() as db:
+                    claims.append(ext.claim(db))
+
+        with mock.patch.object(ext, 'LEASE_SECONDS', 1), mock.patch.object(ext, 'post_webhook', slow):
+            ext.run_once(app.connect)
+        self.assertEqual(claims, [[]])
+        self.assertEqual(self.statuses(), [('sent', 1, None)] * 2)
+
+    def test_failed_pass_reports_infrastructure_errors_and_continues(self):
+        self.save()
+        self.notify()
+        self.notify()
+        with mock.patch.object(ext, 'process', wraps=ext.process, side_effect=[RuntimeError(), mock.DEFAULT]), \
+                self.assertLogs(ext.__name__, 'ERROR'), self.assertRaisesRegex(RuntimeError, 'processing failed'):
+            ext.run_once(app.connect)
+        self.assertEqual(self.statuses(), [('pending', 1, None), ('sent', 1, None)])
+
+    def test_failure_window_starts_at_last_attempt(self):
+        self.save()
+        self.notify()
+        Receiver.status = 500
+        with app.connect() as db:
+            db.execute("UPDATE notification_deliveries SET attempts=4, created_at=now()-interval '20 days'")
+        ext.run_once(app.connect)
+        with app.connect() as db:
+            app.ops.purge(db)
+            self.assertEqual(app.ops.background_problems(db)['deliveries']['failed_24h'], 1)
+            db.execute("UPDATE notification_deliveries SET failed_at=now()-interval '25 hours'")
+            self.assertEqual(app.ops.background_problems(db)['deliveries']['failed_24h'], 0)
+
+    def test_email_retries_have_the_same_message_id(self):
+        self.save('email')
+        self.notify()
+        with mock.patch.dict(os.environ, {'TASKLINE_SMTP_SECURITY': 'starttls'}), mock.patch.object(ext.smtplib, 'SMTP') as smtp:
+            send = smtp.return_value.send_message
+            send.side_effect = [TimeoutError(), None]
+            ext.run_once(app.connect)
+            with app.connect() as db:
+                db.execute('UPDATE notification_deliveries SET next_attempt_at=now()')
+            ext.run_once(app.connect)
+            first, second = [call.args[0]['Message-ID'] for call in send.call_args_list]
+            self.assertTrue(first)
+            self.assertEqual(first, second)
 
     def test_email_goes_through_smtp(self):
         self.save('email')

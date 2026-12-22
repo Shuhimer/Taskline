@@ -1016,3 +1016,8 @@ CREATE INDEX IF NOT EXISTS tasks_knowledge_refs ON tasks USING gin (taskline_kno
 CREATE INDEX IF NOT EXISTS documents_knowledge_refs ON project_documents USING gin (taskline_knowledge_refs(description));
 CREATE INDEX IF NOT EXISTS passages_knowledge_refs ON document_passages USING gin (taskline_knowledge_refs(content));
 CREATE INDEX IF NOT EXISTS wiki_knowledge_refs ON wiki_pages USING gin (taskline_knowledge_refs(published_body));
+
+-- A fresh token fences each lease. The delivery key survives retries and restarts.
+ALTER TABLE notification_deliveries ADD COLUMN IF NOT EXISTS claim_token uuid;
+ALTER TABLE notification_deliveries ADD COLUMN IF NOT EXISTS delivery_key uuid;
+ALTER TABLE notification_deliveries ADD COLUMN IF NOT EXISTS failed_at timestamptz;

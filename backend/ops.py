@@ -83,7 +83,7 @@ def optional_jobs():
 
 def job_status(db):
     """Per job: seconds since the last success and whether that is overdue (three intervals, at least five minutes)."""
-    rows = {r["name"]: r for r in db.execute("SELECT name,interval_seconds,last_error,last_error_at,"
+    rows = {r["name"]: r for r in db.execute("SELECT name,interval_seconds,last_error,last_error_at,last_success_at,details,"
                                              "extract(epoch FROM now()-last_success_at) AS age FROM job_heartbeats").fetchall()}
     result = {}
     optional = optional_jobs()
@@ -97,16 +97,23 @@ def job_status(db):
         else:
             age = float(row["age"])
             ok = age <= limit or (name in JOBS and uptime < RESTART_GRACE_SECONDS)
+        if name == "backup" and row and row["last_error"]:
+            ok = False  # A failed run needs attention even if the previous snapshot is recent.
         result[name] = {"ok": ok, "critical": name not in optional, "age_seconds": None if age is None else round(age), "interval_seconds": interval,
                         "last_error": row["last_error"] if row else None,
                         "last_error_at": row["last_error_at"] if row else None}
+        if name == "backup" and row:
+            result[name].update(last_success_at=row["last_success_at"], details=row["details"])
     return result
 
 
 def background_problems(db):
     """Backlogs and failures shown in the status panel and exported as metrics."""
     deliveries = db.execute("""SELECT count(*) FILTER (WHERE status='pending') AS pending,
-        count(*) FILTER (WHERE status='failed' AND created_at > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
+        count(*) FILTER (WHERE status='pending' AND claim_token IS NOT NULL AND next_attempt_at>now()) AS leased,
+        count(*) FILTER (WHERE status='pending' AND attempts>0 AND claim_token IS NULL) AS retrying,
+        extract(epoch FROM now()-min(created_at) FILTER (WHERE status='pending'))::bigint AS oldest_seconds,
+        count(*) FILTER (WHERE status='failed' AND coalesce(failed_at,created_at) > now() - interval '24 hours') AS failed_24h FROM notification_deliveries""").fetchone()
     # Waiting for an open task or an archived project is intended, not an error.
     rules = db.execute("""SELECT count(*) AS n FROM recurring_rules WHERE last_error NOT IN ('previous_open','project_archived')
         AND (enabled OR last_error='schedule_invalid')""").fetchone()["n"]
@@ -161,7 +168,7 @@ def retention_days(name, default, minimum):
 def purge(db):
     db.execute("DELETE FROM auth_attempts WHERE created_at < now() - interval '1 day'")
     db.execute("DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'")
-    db.execute("DELETE FROM notification_deliveries WHERE status<>'pending' AND created_at < now() - interval '14 days'")
+    db.execute("DELETE FROM notification_deliveries WHERE status<>'pending' AND coalesce(failed_at,created_at) < now() - interval '14 days'")
     db.execute("DELETE FROM notifications WHERE created_at < now() - make_interval(days=>%s)", (retention_days("TASKLINE_NOTIFICATION_RETENTION_DAYS", 90, 1),))
     db.execute("DELETE FROM audit_log WHERE created_at < now() - make_interval(days=>%s)", (retention_days("TASKLINE_AUDIT_RETENTION_DAYS", 730, 30),))
     db.execute("DELETE FROM project_revisions r WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=r.project_id)")

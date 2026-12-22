@@ -77,6 +77,17 @@ class StatusTest(unittest.TestCase):
         ops.beat(app.connect, 'cleanup', 3600)  # within a minute of the previous write: skipped
         self.assertGreaterEqual(self.jobs()['cleanup']['age_seconds'], 3600)
 
+    @mock.patch.dict(os.environ, {"TASKLINE_BACKUP_ENABLED": "true"})
+    def test_failed_backup_keeps_last_verified_details_but_warns_immediately(self):
+        with app.connect() as db:
+            db.execute("""INSERT INTO job_heartbeats(name,interval_seconds,last_success_at,details,last_error,last_error_at)
+                VALUES('backup',86400,now()-interval '1 hour','{"version":2,"document_count":3}','backup failed',now())""")
+        job = self.jobs()["backup"]
+        self.assertFalse(job["ok"])
+        self.assertFalse(job["critical"])
+        self.assertEqual(job["details"]["document_count"], 3)
+        self.assertIsNotNone(job["last_success_at"])
+
     def test_ready_endpoint_and_admin_panel(self):
         route = next(r for r in app.auth_routes.router_for(app).routes if r.path == '/api/health/ready')
         self.assertEqual(route.endpoint()['status'], 'ok')
