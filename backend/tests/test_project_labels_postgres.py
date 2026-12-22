@@ -78,6 +78,50 @@ class ProjectLabelTest(unittest.TestCase):
         first = next(p for p in self.call('owner', 'GET', '/projects').json() if p['id'] == self.first)
         self.assertIn(first['labels'][0], shared)
 
+    def test_hidden_labels_do_not_determine_spelling_or_identity(self):
+        hidden = self.put('owner', self.first, ['Confidential']).json()[0]
+        other = self.call('other', 'POST', '/projects', json={'name': 'Private', 'labels': ['confidential']}).json()
+        own = other['labels'][0]
+        self.assertNotEqual(hidden['id'], own['id'])
+        self.assertEqual(own['name'], 'confidential')
+        self.assertEqual(self.put('other', other['id'], ['CONFIDENTIAL']).json(), [own])
+        self.assertEqual(self.names('other'), {other['id']: ['confidential']})
+        self.assertEqual(self.names('owner')[self.first], ['Confidential'])
+
+    def test_reuse_stops_after_access_is_revoked(self):
+        hidden = self.put('owner', self.first, ['Internal']).json()[0]
+        other = self.call('other', 'POST', '/projects', json={'name': 'Other'}).json()['id']
+        with app.connect() as db:
+            db.execute("INSERT INTO project_members(project_id,user_id,role) VALUES (%s,%s,'developer')",
+                       (self.first, self.users['other']['id']))
+        self.assertEqual(self.put('other', other, ['internal']).json(), [hidden])
+        self.put('other', other, [])
+        with app.connect() as db:
+            db.execute('DELETE FROM project_members WHERE project_id=%s AND user_id=%s',
+                       (self.first, self.users['other']['id']))
+        own = self.put('other', other, ['internal']).json()[0]
+        self.assertNotEqual(hidden['id'], own['id'])
+        self.assertEqual(self.names('other'), {other: ['internal']})
+
+    def test_deleting_project_removes_only_last_use(self):
+        self.put('owner', self.first, ['Backend', 'Private'])
+        self.put('owner', self.second, ['Backend'])
+        self.assertEqual(self.call('owner', 'PUT', f'/projects/{self.first}/archive').status_code, 204)
+        self.assertEqual(self.call('owner', 'DELETE', f'/projects/{self.first}?confirm_name=First').status_code, 204)
+        with app.connect() as db:
+            self.assertEqual([row['name'] for row in db.execute('SELECT name FROM project_labels')], ['Backend'])
+
+    def test_upgrade_preserves_links_and_prunes_orphans(self):
+        before = self.put('owner', self.first, ['Backend']).json()
+        with app.connect() as db:
+            db.execute('CREATE UNIQUE INDEX project_labels_name ON project_labels (lower(name))')
+            db.execute("INSERT INTO project_labels(name) VALUES ('Unused')")
+            app.migrate(db)
+            app.migrate(db)
+            self.assertEqual([row['name'] for row in db.execute('SELECT name FROM project_labels')], ['Backend'])
+            self.assertIsNone(db.execute("SELECT to_regclass('project_labels_name') AS idx").fetchone()['idx'])
+        self.assertEqual(self.put('owner', self.first, ['BACKEND']).json(), before)
+
     def test_unused_labels_are_removed_but_shared_ones_stay(self):
         self.put('owner', self.second, ['Backend', 'Temp'])
         self.assertEqual(self.put('owner', self.second, []).json(), [])

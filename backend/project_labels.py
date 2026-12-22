@@ -30,16 +30,32 @@ def project_labels(db, project_id):
         WHERE x.project_id=%s ORDER BY lower(l.name),l.id""", (project_id,)).fetchall()
 
 
-def replace_labels(db, project_id, names):
-    """Attach exactly these labels. Existing names are reused regardless of case; unused labels are removed."""
-    # One writer at a time, so a label is never removed as unused while another project attaches it.
+def replace_labels(db, project_id, names, user_id):
+    """Reuse names only from accessible projects. Prefer this project's existing IDs."""
+    # Serialize removal of the last link with reuse by another project.
     db.execute("SELECT pg_advisory_xact_lock(78516434)")
-    db.execute("INSERT INTO project_labels(name) SELECT unnest(%s::text[]) ON CONFLICT (lower(name)) DO NOTHING", (names,))
-    db.execute("""DELETE FROM project_label_links x USING project_labels l WHERE l.id=x.label_id AND x.project_id=%s
-        AND NOT lower(l.name)=ANY(SELECT lower(n) FROM unnest(%s::text[]) n)""", (project_id, names))
-    db.execute("""INSERT INTO project_label_links(project_id,label_id) SELECT %s,l.id FROM project_labels l
-        WHERE lower(l.name)=ANY(SELECT lower(n) FROM unnest(%s::text[]) n) ON CONFLICT DO NOTHING""", (project_id, names))
-    db.execute("DELETE FROM project_labels l WHERE NOT EXISTS (SELECT 1 FROM project_label_links x WHERE x.label_id=l.id)")
+    if names:
+        db.execute("""WITH requested AS (
+                SELECT DISTINCT ON (lower(name)) name FROM unnest(%s::text[]) AS n(name)
+            ), matched AS (
+                SELECT n.name, existing.id FROM requested n LEFT JOIN LATERAL (
+                    SELECT l.id FROM project_labels l JOIN project_label_links x ON x.label_id=l.id
+                    WHERE lower(l.name)=lower(n.name) AND taskline_project_role(x.project_id,%s) IS NOT NULL
+                    ORDER BY (x.project_id=%s) DESC,l.id LIMIT 1
+                ) existing ON true
+            ), created AS (
+                INSERT INTO project_labels(name) SELECT name FROM matched WHERE id IS NULL RETURNING id
+            )
+            INSERT INTO project_label_links(project_id,label_id)
+            SELECT %s,id FROM (SELECT id FROM matched WHERE id IS NOT NULL UNION ALL SELECT id FROM created) ids
+            ON CONFLICT DO NOTHING""", (names, user_id, project_id, project_id))
+    removed = db.execute("""DELETE FROM project_label_links x USING project_labels l
+        WHERE l.id=x.label_id AND x.project_id=%s
+        AND NOT lower(l.name)=ANY(SELECT lower(n) FROM unnest(%s::text[]) n)
+        RETURNING x.label_id""", (project_id, names)).fetchall()
+    if removed:
+        db.execute("""DELETE FROM project_labels l WHERE l.id=ANY(%s) AND NOT EXISTS
+            (SELECT FROM project_label_links x WHERE x.label_id=l.id)""", ([row["label_id"] for row in removed],))
     return project_labels(db, project_id)
 
 
@@ -51,7 +67,7 @@ def router_for(main):
         with main.connect() as db:
             main.require_manager(db, project_id, user)
             before = project_labels(db, project_id)
-            labels = replace_labels(db, project_id, data.names)
+            labels = replace_labels(db, project_id, data.names, user["id"])
             if labels != before:
                 main.ops.audit(db, user["id"], "project_labels_changed", project_id=project_id,
                                labels=[label["name"] for label in labels])

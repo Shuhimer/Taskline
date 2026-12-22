@@ -9,9 +9,9 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 if __package__:
-    from . import document_semantic
+    from . import document_semantic, project_labels
 else:
-    import document_semantic
+    import document_semantic, project_labels
 
 
 def spreadsheet_safe(value):
@@ -92,6 +92,7 @@ def router_for(main):
             if confirm_name != project["name"]:
                 raise HTTPException(422, "Type the project name to confirm deletion.")
             ops.audit(db, user["id"], "project_deleted", name=project["name"], project_id_deleted=project_id)
+            project_labels.replace_labels(db, project_id, [], user["id"])
             db.execute("DELETE FROM projects WHERE id=%s", (project_id,))
 
     @router.get("/api/projects/{project_id}/export/tasks.csv", tags=["Projects"])

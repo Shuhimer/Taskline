@@ -128,7 +128,7 @@ def router_for(main):
                 (data.name, data.description, user["id"], data.public_intake),
             ).fetchone()
             db.execute("INSERT INTO project_members (project_id,user_id,role) VALUES (%s, %s, 'admin')", (project["id"], user["id"]))
-            project["labels"] = replace_labels(db, project["id"], data.labels) if data.labels else []
+            project["labels"] = replace_labels(db, project["id"], data.labels, user["id"]) if data.labels else []
             return project
 
 
