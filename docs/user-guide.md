@@ -170,7 +170,8 @@ Shortcuts work when you are not typing in a field or in a dialog: `/` searches t
 
 Project tags group projects across Taskline. They are separate from the **task tags** inside one project.
 
-- Project owners and administrators add up to 10 tags per project under **Project settings → General**, or when creating a project. Pick an existing tag or type a new one. Tags that differ only in letter case are the same tag, and a tag no project uses is removed.
+- Project owners and administrators add up to 10 tags per project under **Project settings → General**, or when creating a project. Pick an existing tag or type a new one. Suggestions come from projects you can open. The filter groups matching names regardless of capitalization, even if the tags were created independently. Removing the last use of a tag or deleting its last project removes the tag.
+- If a save succeeds but the project cannot reload, choose **Retry** to refresh without saving again. If Dashboard cannot load a saved filter, choose **Try again** to reload projects or **Clear all tag filters** to see unfiltered totals.
 - On **Home** and **Dashboard**, open **Project tags** to filter. Projects with any selected tag are shown, and every dashboard number and list, including **Developer workload**, is calculated from those projects only.
 - Home and Dashboard share one filter. This browser remembers your last selection. Remove tags one at a time or select **Clear all tag filters** to see every project again.
 - The project list in the sidebar is never filtered. You only see tags of projects you can open.
@@ -381,3 +382,11 @@ Turn it on from the account menu (click your name at the bottom of the sidebar) 
 ## Dark mode
 
 Taskline follows your device's light or dark setting. To choose yourself, use the **Color theme** menu in the account menu at the bottom of the sidebar (or on the sign-in page): System, Light or Dark. The choice is remembered in this browser only.
+
+## Operational safeguards
+
+System administrators can open **System status** to see pending deliveries, retries and failures over 24 hours. **Last verified backup** retains the previous successful report when a new attempt fails. The size covers the database and local files. Check the bucket separately for S3.
+
+![Example of a verified backup and worker status in System status](images/user-guide/en/system-status.png)
+
+The assistant and MCP check tool inputs including nested fields and list items. Manage project tags in **Project settings**. For an invalid input, refresh the tool list and use only the advertised fields.

@@ -64,6 +64,10 @@ docker compose exec api python grant_admin.py admin@example.com
 
 Refresh the page to create your first project. The interface supports English, Korean, and Japanese. It starts in the browser’s preferred language when supported and remembers the language you select.
 
+## Operational safeguards
+
+The backup service verifies the database dump and local files before rotation. Protect S3 separately. See the [installation guide](docs/install.md#backup-and-restore) for restore checks and legacy snapshots.
+
 ## Documentation
 
 - [Installation guide](docs/install.md) · [한국어](docs/install.ko.md) — deployment settings, first administrator, and development without containers.

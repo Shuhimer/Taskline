@@ -214,8 +214,12 @@ A failed backup is retried every 15 minutes and never removes earlier ones. **Sy
 ```sh
 scripts/backup                              # back up now, for example before an upgrade
 scripts/restore                             # list the backups
-scripts/restore taskline-20260101-180000Z   # restore one (a single .dump file also works)
+scripts/restore taskline-20260101-180000Z
 ```
+
+Version 2 stores counts and sizes in `manifest.json` and SHA-256 digests of that manifest, the dump and every local file in `SHA256SUMS`. Use the same `TASKLINE_DOCUMENT_STORAGE` mode for restore. Filesystem backups verify references from the dump snapshot and check them again before switching databases. Back up and restore S3 objects independently. Checksums detect corruption but cannot establish the origin of a backup.
+
+If a copy fails or an existing file differs, inspect the volume and recover a matching object from a trusted copy before retrying. A failed restore can leave additional complete files. Keep the live files intact. Older backup directories and standalone dumps require `scripts/restore --allow-legacy <name-or-file>`. Verify their files independently on an isolated instance first.
 
 `scripts/restore` checks the backup and asks for confirmation, stops the API, document worker and backup service, and starts those that were running again afterwards. It loads the backup into a new database and swaps the two only when that succeeded, so a failed restore leaves the current data in place. The previous database is kept as `taskline_before_restore` until the next restore; remove it with `docker compose exec db dropdb -U taskline taskline_before_restore` once you no longer need it. Missing document files are added and existing ones are not changed. Startup applies the schema migration only when `TASKLINE_AUTO_MIGRATE` is enabled.
 
@@ -242,3 +246,7 @@ Users in local-account mode can protect their sign-in with an authenticator app 
 Deploy only a commit whose GitHub Actions `release-ready` job passed. It requires successful backend, frontend, Chromium, and pgvector checks. To block merging without it, configure `release-ready` as a required status check in the repository rules. The job does not deploy the application.
 
 In Project settings → Features, **Test model connection** checks for a basic reply, and **Test tool calling** checks automatic tool selection. Neither sends project data or executes a returned tool call. Verify the full document search and task approval flow against the configured model in staging.
+
+### Operational safeguards
+
+Migrate before restarting the API, workers and backup service together. Existing linked tags are preserved and orphaned tags are removed. The migration adds delivery leases, failure timestamps and backup reports. Historical delivery failures without a recorded timestamp use creation time for the 24-hour metric. Deduplicate webhook retries by `Idempotency-Key`. Email retries reuse `Message-ID`. Ambiguous network failures can still cause duplicate delivery.
