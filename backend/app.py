@@ -24,13 +24,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 # Modules such as identities and document_access are reached by the router modules through `main`.
 if __package__:
-    from . import bulk, jobs, totp, recurring, task_routes, project_admin, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
+    from . import bulk, jobs, totp, recurring, task_routes, project_admin, project_labels, auth_routes, task_updates, agent_chat, task_files, roster, dashboards, account_recovery, directory_provider, document_access, document_storage, external_notifications, identities, lifecycle, notifications, ops, permissions, sso
     from .migrate import migrate
 else:
     import account_recovery
     import recurring
     import task_routes
     import project_admin
+    import project_labels
     import auth_routes
     import task_updates
     import agent_chat
@@ -833,6 +834,7 @@ app.include_router(agent_chat.router_for(sys.modules[__name__]))
 app.include_router(task_updates.router_for(sys.modules[__name__]))
 app.include_router(auth_routes.router_for(sys.modules[__name__]))
 app.include_router(project_admin.router_for(sys.modules[__name__]))
+app.include_router(project_labels.router_for(sys.modules[__name__]))
 app.include_router(task_routes.router_for(sys.modules[__name__]))
 app.include_router(recurring.router_for(sys.modules[__name__]))
 app.include_router(bulk.router_for(sys.modules[__name__]))

@@ -108,7 +108,7 @@ def router_for(main):
             main.require_task_editor(db,project_id,user)
             main.get_task(db,project_id,task_id)
             if not db.execute("SELECT 1 FROM project_tags WHERE project_id=%s AND id=%s",(project_id,tag_id)).fetchone():
-                raise HTTPException(404,"Project tag not found.")
+                raise HTTPException(404,"Task tag not found.")
             db.execute("INSERT INTO task_tags VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(project_id,task_id,tag_id))
 
 
@@ -138,7 +138,7 @@ def router_for(main):
     def tag_in(db, project_id, task_id, tag_id, user, remove=False):
         main.get_task(db,project_id,task_id)
         if not db.execute("SELECT 1 FROM project_tags WHERE project_id=%s AND id=%s",(project_id,tag_id)).fetchone():
-            raise HTTPException(404,"Project tag not found.")
+            raise HTTPException(404,"Task tag not found.")
         if remove:
             db.execute("DELETE FROM task_tags WHERE project_id=%s AND task_id=%s AND tag_id=%s",(project_id,task_id,tag_id))
         else:

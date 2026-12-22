@@ -24,7 +24,7 @@ class BulkInput(BaseModel):
         if self.action == "assign" and self.user_id is None:
             raise ValueError("Select a member assigned to the project.")
         if self.action in ("tag", "untag") and self.tag_id is None:
-            raise ValueError("Select a project tag.")
+            raise ValueError("Select a task tag.")
         self.task_ids = list(dict.fromkeys(self.task_ids))
         return self
 

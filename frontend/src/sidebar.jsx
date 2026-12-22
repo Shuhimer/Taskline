@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { t } from './i18n'
 import { AccessSelect } from './access-select'
+import { LabelInput } from './project-label-controls'
 import { ThemePicker } from './theme-picker'
 import { Home, BarChart3, Plus, ChevronRight, ChevronUp, KeyRound, ShieldCheck, Activity, CircleHelp, LogOut } from 'lucide-react'
 import { NotificationButton } from './notifications'
 import { LanguagePicker } from './language-picker'
 import { Avatar, Brand, Dialog } from './ui'
 
-export function NewProject({ close, onCreate }) {
+export function NewProject({ suggestions, close, onCreate }) {
+  const [labels, setLabels] = useState([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   async function submit(event) {
     event.preventDefault()
-    const body = Object.fromEntries(new FormData(event.currentTarget))
+    const body = { ...Object.fromEntries(new FormData(event.currentTarget)), labels }
     setBusy(true)
     setError('')
     try {
@@ -31,6 +33,7 @@ export function NewProject({ close, onCreate }) {
         <AccessSelect />
         <label>{t("Project name")}<input name="name" required maxLength="120" placeholder={t("e.g. Customer portal redesign")} autoFocus /></label>
         <label><span>{t("Description ")}<span className="muted">{t("(optional)")}</span></span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength="2000" rows="3" /></label>
+        <LabelInput initial={[]} suggestions={suggestions} onChange={setLabels} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={close} disabled={busy}>{t("Cancel")}</button>

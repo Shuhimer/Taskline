@@ -66,7 +66,7 @@ Card search covers title, description, assignee name, and task number. Enable **
 
 Use **All tasks** in the project menu to see parents and leaf tasks together. Search by title, description, assignee name, or task number. Choose a status or enable **Leaf tasks only** to narrow the list, then select a title to open details. Tasks appear one per row, newest registrations first.
 
-The **Tags** column shows each task’s project tags. Select a tag in a row to filter the list to that single tag, replacing any existing tag selection. Use **Clear tag filter** beside the project tag selector to remove it. The project’s **Tags** filter above the views also supports selecting multiple tags; tasks matching any selected tag appear.
+The **Tags** column shows each task’s task tags. Select a tag in a row to filter the list to that single tag, replacing any existing tag selection. Use **Clear tag filter** beside the task tag selector to remove it. The project’s **Tags** filter above the views also supports selecting multiple tags; tasks matching any selected tag appear.
 
 ![Status filters and list in All tasks](images/user-guide/en/tasks.webp)
 
@@ -132,7 +132,7 @@ Move one task or select multiple tasks for a bulk move to another project. Each 
 
 In the tree and WBS, drag a row above or below a sibling to save its order. With a row focused, Alt plus the up or down arrow also moves it. Use **Task relationships** in details to move it to another parent.
 
-Owners and administrators can save a project's name, description, and visibility, and add or rename project tags in **Project settings**. Deleting a tag also removes it from existing tasks. Developers can select multiple project tags in task details and when creating a task below priority. Select multiple tags in the filter to find tasks matching any of them. The tree also shows matching tasks' ancestor paths and children. Enable the relevant option to include done and rejected items.
+Owners and administrators can save a project's name, description, and visibility, and add or rename task tags in **Project settings**. Deleting a tag also removes it from existing tasks. Developers can select multiple task tags in task details and when creating a task below priority. Select multiple tags in the filter to find tasks matching any of them. The tree also shows matching tasks' ancestor paths and children. Enable the relevant option to include done and rejected items.
 
 If you change the general settings or feature switches and then close settings or switch sections, choose whether to save, keep editing, or discard your changes.
 
@@ -165,6 +165,16 @@ Bookmark or share the URL to return to the same tab and tag filters. In **All ta
 Shortcuts work when you are not typing in a field or in a dialog: `/` searches tasks, `n` creates a task, `g` then `b`, `l`, `t` or `w` jumps to the board, All tasks, tree or Gantt chart, and `?` lists them.
 
 ## Working across projects
+
+### Project tags and filters
+
+Project tags group projects across Taskline. They are separate from the **task tags** inside one project.
+
+- Project owners and administrators add up to 10 tags per project under **Project settings → General**, or when creating a project. Pick an existing tag or type a new one. Tags that differ only in letter case are the same tag, and a tag no project uses is removed.
+- On **Home** and **Dashboard**, open **Project tags** to filter. Projects with any selected tag are shown, and every dashboard number and list, including **Developer workload**, is calculated from those projects only.
+- Home and Dashboard share one filter. This browser remembers your last selection. Remove tags one at a time or select **Clear all tag filters** to see every project again.
+- The project list in the sidebar is never filtered. You only see tags of projects you can open.
+
 
 - In **Dashboard → My tasks**, review your incomplete tasks in due-date order, with undated tasks last. Select a title to open details.
 - Use the copy-link icon at the upper right of task details to share a direct URL. The recipient's project permissions apply after sign-in. If the clipboard is unavailable, copy the displayed URL manually.

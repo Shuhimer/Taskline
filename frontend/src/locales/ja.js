@@ -317,7 +317,7 @@ export default {
   "Project settings sections": "プロジェクト設定項目",
   "Project summary": "プロジェクトの概要",
   "Project summary · Progress ": "プロジェクト概要・進捗率 ",
-  "Project tags": "プロジェクトタグ",
+  "Task tags": "タスクタグ",
   "Project views": "プロジェクト表示",
   "Project visibility": "プロジェクトの公開範囲",
   "Projects with overdue tasks: ": "期限超過のあるプロジェクト: ",

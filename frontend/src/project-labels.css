@@ -1,0 +1,14 @@
+.label-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.label-chip { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; padding: .1rem .45rem; border: 1px solid var(--border); border-radius: 1rem; font-size: .78rem; line-height: 1.5; color: var(--c-t-435166); background: var(--c-b-f0f3f7); overflow-wrap: anywhere; }
+.label-chip button { display: inline-grid; place-items: center; min-width: 1.5rem; min-height: 1.5rem; margin-right: -.35rem; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.label-chip.selected { color: var(--c-t-833418); border-color: var(--c-o-d9b59e); background: var(--c-b-fff5ed); }
+.home-project-text .label-chip { color: var(--c-t-435166); font-size: .78rem; }
+.label-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; min-width: 0; }
+.label-filter .nav-tag-options { right: auto; left: 0; }
+.label-clear { padding: .3rem .65rem; min-height: 0; font-size: .82rem; }
+.dashboard-filter { margin-block: 1rem; }
+.home-toolbar { flex-wrap: wrap; align-items: center; gap: .6rem; }
+.label-field { display: grid; gap: .4rem; }
+.label-entry { display: flex; gap: .5rem; }
+.label-entry input { flex: 1; min-width: 0; }
+.nav-tag-options:focus { outline: none; }

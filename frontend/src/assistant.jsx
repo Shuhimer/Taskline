@@ -23,7 +23,7 @@ const labels = {
   order_task: tr("Change task order", "태스크 순서 변경", "タスク順序を変更"),
   create_tag: tr("Create tag", "태그 추가", "タグを追加"),
   rename_tag: tr("Rename tag", "태그 이름 변경", "タグ名を変更"),
-  delete_project_tag: tr("Delete project tag", "프로젝트 태그 삭제", "プロジェクトタグを削除"),
+  delete_project_tag: tr("Delete task tag", "작업 태그 삭제", "タスクタグを削除"),
   tag_task: tr("Add task tag", "태스크 태그 추가", "タスクにタグを追加"),
   untag_task: tr("Remove task tag", "태스크 태그 해제", "タスクのタグを解除"),
   reassign_task: tr("Change assignee", "담당자 변경", "担当者を変更"),

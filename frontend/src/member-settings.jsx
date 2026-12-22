@@ -4,6 +4,7 @@ import { aiChanges, generationHint, useProjectAI } from './project-ai'
 import { api } from './api'
 import { locale, t as tr } from './i18n'
 import { AccessSelect } from './access-select'
+import { LabelInput } from './project-label-controls'
 import { ProjectLifecycle } from './project-lifecycle'
 import { SaveForm, roleLabel } from './settings-form'
 import './ai-settings.css'
@@ -165,9 +166,12 @@ function AIStatus({ settings, path }) {
   </div>
 }
 
-export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh, openGlobalMcp, initialSection = 'general' }) {
+export function MemberSettings({ labels, labelSuggestions, lifecycle, close, closeGuardRef, confirmDisableDocuments, tags, user, path, project, members, refresh, openGlobalMcp, initialSection = 'general' }) {
   const [section, setSection] = useState(initialSection)
-  const [dirty, setDirty] = useState(false)
+  const [fieldsDirty, setDirty] = useState(false)
+  const [labelDraft, setLabelDraft] = useState(null)
+  const labelsDirty = labelDraft !== null && [...labelDraft].sort().join('\n') !== [...labels].sort().join('\n')
+  const dirty = fieldsDirty || labelsDirty
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState(null)
   const [directoryOpen, setDirectoryOpen] = useState(false)
@@ -175,6 +179,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
   const generalForm = useRef(null)
   const documentsInput = useRef(null)
   const [accessKey, setAccessKey] = useState(0)
+  const [labelKey, setLabelKey] = useState(0)
   const [needsRefresh, setNeedsRefresh] = useState(false)
   const [rosterOverride, setRoster] = useState(null)
   const [documentsOverride, setDocuments] = useState(null)
@@ -219,6 +224,7 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     generalForm.current?.reset()
     setAccessKey(value => value + 1)
     setDirty(false)
+    setLabelDraft(null)
     setNeedsRefresh(false)
     setRoster(null)
     setDocuments(null)
@@ -249,10 +255,17 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
     const values = Object.fromEntries(new FormData(form))
     setSaving(true)
     try {
-      await request('/settings', 'PUT', {...values, public_intake: values.public_intake === 'true'})
-      form.elements.name.value = values.name.trim()
-      form.elements.description.value = values.description.trim()
-      setDirty(false)
+      if (fieldsDirty) {
+        await request('/settings', 'PUT', {...values, public_intake: values.public_intake === 'true'})
+        form.elements.name.value = values.name.trim()
+        form.elements.description.value = values.description.trim()
+        setDirty(false)
+      }
+      if (labelsDirty) {
+        await request('/labels', 'PUT', { names: labelDraft })
+        setLabelDraft(null)
+        setLabelKey(value => value + 1)
+      }
       setNotice({text:tr("General settings saved.")})
       return true
     } catch (error) {
@@ -319,10 +332,11 @@ export function MemberSettings({ lifecycle, close, closeGuardRef, confirmDisable
       <label>{tr("Project name")}<input name="name" required maxLength={120} defaultValue={project.name}/></label>
       <label>{tr("Description")}<textarea aria-label={tr("Description")} placeholder={tr("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" maxLength={2000} defaultValue={project.description}/></label>
       <AccessSelect key={accessKey} value={project.public_intake} />
+      <LabelInput key={accessKey + ':' + labelKey} initial={labels} suggestions={labelSuggestions} onChange={names => { setLabelDraft(names); setNotice(null) }} />
       </fieldset>
     </form>
-    <section className="general-tags" aria-label={tr("Project tags")}>
-    <h3>{tr("Project tags")} <small>{tags.length}{tr("","개","件")}</small></h3>
+    <section className="general-tags" aria-label={tr("Task tags")}>
+    <h3>{tr("Task tags")} <small>{tags.length}{tr("","개","件")}</small></h3>
     <SaveForm button={tr("Add tag")} submit={v=>request('/tags','POST',v)}><label>{tr("New tag name")}<input name="name" required maxLength={50}/></label></SaveForm>
     {tags.map(tag=><details key={tag.id}><summary>{tag.name}</summary>
       <SaveForm button={tr("Save tag name")} submit={v=>request('/tags/'+tag.id,'PUT',v)}><input aria-label={tr("Tag name")} name="name" required maxLength={50} defaultValue={tag.name}/></SaveForm>

@@ -3,6 +3,9 @@ import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban,
 import { api } from './api'
 import './insights-summary.css'
 import { t as tr, locale } from './i18n'
+import { filterPeople, matchesLabels } from './project-labels'
+import { LabelList, ProjectLabelFilter, TagMenu, clearFilterLabel } from './project-label-controls'
+import { Empty } from './ui'
 const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
 function Description(props) { return <React.Suspense fallback={null}><DescriptionView {...props} /></React.Suspense> }
 
@@ -54,26 +57,7 @@ export function TagFilters({ tags, selected, setSelected }) {
     trigger.current.focus()
   }
   return <div className="project-tag-filter">
-    <details className="nav-tags" onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
-    }} onKeyDown={event => {
-      if (event.key === 'Escape') {
-        event.currentTarget.open = false
-        trigger.current.focus()
-      }
-    }}>
-      <summary ref={trigger} data-active={active.length > 0} title={active.map(tag => tag.name).join(', ')}>
-        {tr("Tags")}{active.length > 0 && <> · <span className="nav-tag-name">{active[0].name}</span>{active.length > 1 && ' +' + (active.length - 1)}</>}
-      </summary>
-      <div className="nav-tag-options">
-        <small>{tr("Match any selected tag", "선택한 태그 중 하나라도 일치", "選択したタグのいずれかに一致")}</small>
-        {tags.map(tag => <label key={tag.id}>
-          <input type="checkbox" checked={selected.includes(tag.id)} onChange={() =>
-            setSelected(prev => prev.includes(tag.id) ? prev.filter(id => id !== tag.id) : [...prev, tag.id])} />
-          <span>{tag.name}</span>
-        </label>)}
-      </div>
-    </details>
+    <TagMenu trigger={trigger} label={tr("Tags")} tags={tags} selected={selected} setSelected={setSelected} />
     {active.length > 0 && <button type="button" className="clear-tag-filter" title={clearLabel} aria-label={clearLabel} onClick={clearTags}><X size={15}/></button>}
   </div>
 }
@@ -258,10 +242,11 @@ function DeveloperCard({person, maxLoad, openDeadline}) {
   </article>
 }
 
-function DeveloperWork({openDeadline, revision}) {
-  const {rows:people, error, loading, retry} = useRows('/dashboard/developers', revision)
+function DeveloperWork({projectIds, openDeadline, revision}) {
+  const {rows, error, loading, retry} = useRows('/dashboard/developers', revision)
   if (error) return <LoadError error={error} retry={retry}/>
   if (loading) return <p role="status">{tr("Loading developer workloads.")}</p>
+  const people = filterPeople(rows, projectIds)
   const metrics = [
     [FolderKanban,tr("Developer"),people.length,tr("","명","人")],
     [Clock3,tr("Developers working"),people.filter(person=>person.tasks.length).length,tr("","명","人")],
@@ -277,22 +262,34 @@ function DeveloperWork({openDeadline, revision}) {
   </div>
 }
 
-export function Dashboard({ view, setView, ...props }) {
+export function Dashboard({ view, setView, projects, projectsFailed, labels, selected, setSelected, ...props }) {
+  const scope = (projects ?? []).filter(project => !project.archived_at && (view === 'projects' || project.role !== 'requester'))
+  const shown = scope.filter(project => matchesLabels(project, selected))
+  // Wait for the project list, otherwise a remembered filter would first show every project.
+  const waiting = !projects && !projectsFailed
+  const projectIds = selected.length ? new Set(shown.map(project => project.id)) : null
   return <>
     <nav className="view-tabs" aria-label={tr("Dashboard view")}>
       <button aria-current={view==='projects'?'page':undefined} onClick={()=>setView('projects')}>{tr("Projects","프로젝트별 현황","プロジェクト別状況")}</button>
       <button aria-current={view==='developers'?'page':undefined} onClick={()=>setView('developers')}>{tr("Developer workload")}</button>
     </nav>
-    {view==='projects' ? <ProjectDashboard {...props}/> : <DeveloperWork {...props}/>}
+    {!!labels.length && <div className="dashboard-filter"><ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={shown.length} total={scope.length} /></div>}
+    {waiting ? <p role="status">{tr("Loading project status.")}</p>
+      : projectIds && !shown.length ? <Empty icon={FolderKanban} title={tr("No projects match the selected tags.", "선택한 태그에 해당하는 프로젝트가 없습니다.", "選択したタグに一致するプロジェクトはありません。")}
+        action={<button type="button" className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>} />
+      : view==='projects' ? <ProjectDashboard projects={projects} projectIds={projectIds} {...props}/> : <DeveloperWork projectIds={projectIds} {...props}/>}
   </>
 }
 
-function ProjectDashboard({selectProject, openDeadline, revision}) {
+function ProjectDashboard({projects: listed, projectIds, selectProject, openDeadline, revision}) {
   const [sort, setSort] = useState('deadline')
   const [showAllMine, setShowAllMine] = useState(false)
-  const {rows, error, loading, retry} = useRows('/dashboard', revision)
+  const {rows: allRows, error, loading, retry} = useRows('/dashboard', revision)
   if (error) return <LoadError error={error} retry={retry} />
   if (loading) return <p role="status">{tr("Loading project status.")}</p>
+  // Every number below is derived from these rows, so filtering here keeps them consistent.
+  const rows = projectIds ? allRows.filter(project => projectIds.has(project.id)) : allRows
+  const labels = new Map(listed?.map(project => [project.id, project.labels]))
   if (!rows.length) return <p>{tr("No accessible projects.")}</p>
 
   const sum = key => rows.reduce((total, project) => total + project[key], 0)
@@ -323,6 +320,7 @@ function ProjectDashboard({selectProject, openDeadline, revision}) {
       <tbody>{projects.map(p=>{
         const Weather = p.overdue ? CloudRain : p.soon ? Cloud : Sun
         return <tr key={p.id}><td><button className="card-title" onClick={()=>selectProject(p.id)}>{p.name}</button>
+          <LabelList labels={labels.get(p.id)} />
           {p.description && <Description className="dashboard-description">{p.description}</Description>}</td>
           <td><span className={'dashboard-weather '+(p.overdue?'late':p.soon?'soon':'clear')}><Weather size={16}/>
             {p.overdue?tr("Overdue: ")+p.overdue+tr("","건","件"):p.soon?tr("Due soon"):tr("On track")}</span>{p.soon>0 && <small>{tr("Due within 7 days")} {p.soon}{tr("","건","件")}</small>}</td>

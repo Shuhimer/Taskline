@@ -1,4 +1,6 @@
-import { t } from './i18n'
+import { locale, t } from './i18n'
+import { labelOptions, matchesLabels, readFilter, writeFilter } from './project-labels'
+import { LabelList, ProjectLabelFilter, clearFilterLabel } from './project-label-controls'
 import { useWikiNavigation, WikiLeavePrompt } from './wiki-navigation'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -229,7 +231,7 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
           {dialog && ['new', 'import'].includes(dialog.kind) && <TaskForm tags={data.tags} key={dialog.kind + ':' + dialog.parentId} tasks={data.tasks} allowParent={!guest} kind={dialog.kind} initialParent={dialog.parentId}
             close={closeDialog} onSubmit={submitTask} />}
           {dialog?.kind === 'recurring' && <RecurringDialog path={path} tasks={data.tasks} close={closeDialog} onChanged={refresh} />}
-          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings initialSection={dialog.section} openGlobalMcp={user.is_admin ? () => setDialog({ kind: 'global-mcp' }) : undefined} close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
+          {dialog?.kind === 'members' && data.project.role === 'admin' && <Dialog title={t("Project settings")} close={() => settingsCloseGuard.current ? settingsCloseGuard.current() : closeDialog()}><MemberSettings labels={(projects?.find(item => item.id === project.id)?.labels ?? []).map(label => label.name)} labelSuggestions={labelOptions(projects, locale).map(label => label.name)} initialSection={dialog.section} openGlobalMcp={user.is_admin ? () => setDialog({ kind: 'global-mcp' }) : undefined} close={closeDialog} confirmDisableDocuments={wikiNavigation.confirmLeave} closeGuardRef={settingsCloseGuard} lifecycle={{ goHome: openHome }} tags={data.tags} user={user} path={path} project={data.project} members={data.members} refresh={async options => { await refresh(options); await reloadProjects(options) }} /></Dialog>}
           {dialog?.kind === 'global-mcp' && user.is_admin && <Dialog title={t("Global permissions")} close={() => setDialog({ kind: 'members', section: 'features' })}>
             <CreationSettings documentMcpOnly />
           </Dialog>}
@@ -320,10 +322,10 @@ function Workspace({ wikiNavigation, screenCommand, reportScreen, dashboardView,
   )
 }
 
-function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error }) {
+function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, selectProject, openProject, openNavigation, missingProject, error, labels, selected, setSelected }) {
   const [search, setSearch] = useState('')
   const matchesText = textMatcher(search)
-  const matches = projects?.filter(project => matchesText(project.name, project.description))
+  const matches = projects?.filter(project => matchesLabels(project, selected) && matchesText(project.name, project.description))
   return <main id="workspace-content" className="main-area" tabIndex={-1}>
     <header className="topbar">
       <button className="icon-button mobile-nav-toggle" onClick={openNavigation} aria-label={t("Open project navigation")}><Menu size={20} /></button>
@@ -331,8 +333,11 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
       <div className="project-actions"><AgentButton expanded={agentOpen} openAgent={openAgent} />{openPermissions && <button className="button secondary" onClick={openPermissions}>{t("Global permissions")}</button>}{openProject && <button className="button primary" disabled={!projects} onClick={openProject}><Plus size={19} />{t(" New project")}</button>}</div>
     </header>
     <div className="workspace home-workspace">
-      {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label={t("Search projects")} placeholder={t("Search name or description")} value={search} onChange={e => setSearch(e.target.value)} /></label></div>}
-      {!!projects?.length && !matches.length && <Empty icon={Search} title={t("No projects match.")} action={<button className="button secondary" onClick={() => setSearch('')}>{t("Clear search")}</button>} />}
+      {!!projects?.length && <div className="home-toolbar"><label className="search"><Search size={17} /><input type="search" aria-label={t("Search projects")} placeholder={t("Search name or description")} value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <ProjectLabelFilter options={labels} selected={selected} setSelected={setSelected} shown={matches.length} total={projects.length} /></div>}
+      {!!projects?.length && !matches.length && <Empty icon={Search} title={t("No projects match.")} action={<div className="label-filter">
+        {search && <button className="button secondary" onClick={() => setSearch('')}>{t("Clear search")}</button>}
+        {selected.length > 0 && <button className="button secondary" onClick={() => setSelected([])}>{clearFilterLabel()}</button>}</div>} />}
       {missingProject && <p className="error home-error" role="alert">{t("Project not found. Choose one below.")}</p>}
       {projects?.length === 0 && <Empty icon={FolderOpen} title={t("No projects yet.")} text={openProject ? t("Create a project to get started.") : t("Ask a project administrator to add you.")} />}
       {!projects && !error && <p role="status" className="muted">{t("Loading projects.")}</p>}
@@ -341,7 +346,7 @@ function ProjectHome({ admin, agentOpen, openAgent, openPermissions, projects, s
           <button key={project.id} className="home-project" onClick={() => selectProject(project.id)}>
             <span className={'project-emblem tone-' + (project.id % 6)}><Folder size={22} /></span>
             <span className="home-project-text"><strong>{project.name}{project.archived_at && <em className="badge-archived"> {t('Archived', '보관됨', 'アーカイブ済み')}</em>}</strong><small>{t("Leaf tasks: ")}{project.leaf_count ?? 0}{t(" items")}</small>
-              <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span>{project.description && <Description preview>{project.description}</Description>}</span>
+              <span className="home-work-counts"><b>{t("Unclaimed: ")}{project.todo ?? 0}{t(" items")}</b><b>{t("In progress ")}{project.doing ?? 0}{t(" items")}</b></span><LabelList labels={project.labels} />{project.description && <Description preview>{project.description}</Description>}</span>
             <ChevronRight size={17} className="home-project-arrow" />
           </button>
         ))}
@@ -366,6 +371,15 @@ function SignedIn({ user, onExpired }) {
   const [dashboard, setDashboard] = useState(() => location.pathname === '/dashboard')
   const [deadline, setDeadline] = useState(null)
   const [dashboardView, setDashboardView] = useState('projects')
+  const [savedFilter, setSavedFilter] = useState(() => readFilter(user.id))
+  const labels = useMemo(() => labelOptions(projects, locale), [projects])
+  // Deleted or no longer visible tags drop out, so a remembered filter cannot hide everything.
+  const labelFilter = savedFilter.filter(id => labels.some(label => label.id === id))
+  function setLabelFilter(next) {
+    const ids = typeof next === 'function' ? next(labelFilter) : next
+    setSavedFilter(ids)
+    writeFilter(user.id, ids)
+  }
   const [workspaceScreen, reportScreen] = useState(null)
   const [dashboardRevision, setDashboardRevision] = useState(0)
   const [permissions, setPermissions] = useState(false)
@@ -549,13 +563,13 @@ function SignedIn({ user, onExpired }) {
         openNavigation={() => setMobileOpen(true)} onExpired={onExpired} /> :
         dashboard ? <main id="workspace-content" className="main-area" tabIndex={-1}>
           <header className="topbar"><button className="icon-button mobile-nav-toggle" onClick={()=>setMobileOpen(true)} aria-label={t("Open project navigation")}><Menu size={20}/></button><BarChart3 size={17}/><h1>{t("Dashboard")}</h1><div className="project-actions"><AgentButton expanded={agentOpen} openAgent={()=>setAgentOpen(open=>!open)}/></div></header>
-          <div className="workspace"><Dashboard view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
+          <div className="workspace"><Dashboard projects={projects} projectsFailed={!!error} labels={labels} selected={labelFilter} setSelected={setLabelFilter} view={dashboardView} setView={setDashboardView} selectProject={selectProject} revision={dashboardRevision} openDeadline={setDeadline}/>
             {deadline && <Workspace wikiNavigation={wikiNavigation} reportScreen={reportScreen} dashboardView={globalView} key={deadline.id} deadline={deadline} project={deadline.project} projects={projects} reloadProjects={load} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} onTransferComplete={message => { setTransferMessage(message); load(); window.dispatchEvent(new Event('taskline-change')) }} user={user} onExpired={onExpired}
               closeDeadline={() => { setDeadline(null); setDashboardRevision(v => v + 1) }} />}</div></main> :
-        <ProjectHome admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
+        <ProjectHome labels={labels} selected={labelFilter} setSelected={setLabelFilter} admin={user.is_admin} agentOpen={agentOpen} openAgent={() => setAgentOpen(open => !open)} openPermissions={user.is_admin ? () => setPermissions(true) : null} projects={projects} selectProject={selectProject} openProject={user.is_admin || user.can_create ? openProject : null} openNavigation={() => setMobileOpen(true)}
           missingProject={active !== null && !!projects} error={error} />}
       {permissions && <Dialog title={t("Global permissions")} close={() => setPermissions(false)}><CreationSettings user={user} close={() => setPermissions(false)} /></Dialog>}
-      {creating && <NewProject close={() => setCreating(false)} onCreate={onCreate} />}
+      {creating && <NewProject suggestions={labels.map(label => label.name)} close={() => setCreating(false)} onCreate={onCreate} />}
       {agentOpen !== null && <React.Suspense fallback={null}><Assistant access={agentAccess} navigate={openLink} applyScreenAction={applyScreenAction} project={agentProject} screen={screen} viewLabel={viewLabel} taskTitle={agentContext?.taskTitle} visible={agentOpen}
         close={() => { setAgentOpen(false); document.querySelector('.agent-launch')?.focus() }}
         logout={() => requestLeave(logout)} openToken={openToken} changed={() => { load(); window.dispatchEvent(new Event('taskline-change')) }} /></React.Suspense>}

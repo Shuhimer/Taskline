@@ -1,7 +1,7 @@
 """Shared tool contracts for the built-in assistant and external MCP clients."""
 import json
 
-EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset"})
+EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset", "set_project_labels"})
 KNOWLEDGE_WRITES = frozenset({
     "create_markdown_document", "create_wiki_draft", "create_document_version_markdown", "update_wiki_draft",
     "create_task_from_document", "link_document_task", "unlink_document_task", "regenerate_wiki", "retry_document_index",
@@ -63,7 +63,7 @@ DESCRIPTIONS = {
     "reassign_task": "Project administrator: reassign an in-progress leaf task to a project member.",
     "delete_task": "Project administrator: permanently delete a completed or rejected leaf task.",
     "set_progress": "Update progress for an in-progress leaf task in increments of ten; parent progress is derived.",
-    "delete_project_tag": "Project administrator: delete a project tag and remove it from every linked task.",
+    "delete_project_tag": "Project administrator: delete a task tag and remove it from every linked task.",
     "reset_roster_month": "Set every day in the specified month inactive for the member across their projects. The month query is required.",
     "roster_membership": "Enable or disable work schedule management for this person across projects.",
     "toggle_roster_batch": "Toggle each selected member and day's availability. Repeating this operation reverses it.",

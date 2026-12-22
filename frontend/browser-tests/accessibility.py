@@ -34,7 +34,8 @@ def seed(request, backend):
     with backend.connect() as db:
         db.execute("UPDATE users SET is_admin=true WHERE email='admin@example.test'")
     assert request.post("/api/auth/login", data={"email": "admin@example.test", "password": PASSWORD}).ok
-    project = request.post("/api/projects", data={"name": "Launch plan", "description": "Accessibility fixture"}).json()["id"]
+    project = request.post("/api/projects", data={"name": "Launch plan", "description": "Accessibility fixture",
+                                                     "labels": ["Web", "Q1", "Customer", "Core"]}).json()["id"]
     base = f"/api/projects/{project}"
     assert request.post(base + "/members", data={"email": "dev@example.test", "role": "developer"}).ok
     tag = request.post(base + "/tags", data={"name": "frontend"}).json()["id"]
@@ -57,7 +58,7 @@ def seed(request, backend):
             response = request.patch(f"{base}/tasks/{task_id}", data={"action": action})
             assert response.ok, (action, response.text())
     assert request.post(f"{base}/tasks/{doing}/comments", data={"body": "Started on the layout."}).ok
-    archived = request.post("/api/projects", data={"name": "Last year", "description": ""}).json()["id"]
+    archived = request.post("/api/projects", data={"name": "Last year", "description": "", "labels": ["Legacy"]}).json()["id"]
     assert request.put(f"/api/projects/{archived}/archive").ok
     assert request.put(base + "/features", data={"documents_enabled": True, "roster_enabled": False}).ok
     document = request.post(base + "/documents", multipart={
@@ -117,6 +118,12 @@ def screens(project, task, archived, document):
         tab("API token")(page)
         page.wait_for_selector(".token-scope")
 
+    def filter_projects(page):
+        page.locator(".label-filter summary").click()
+        page.locator(".nav-tag-options").get_by_text("Web", exact=True).click()
+        page.wait_for_selector(".label-filter .label-chip.selected")
+        page.evaluate("Object.keys(localStorage).filter(k => k.startsWith('taskline.project-filter')).forEach(k => localStorage.removeItem(k))")
+
     def features(page):
         settings(page)
         tab("Features")(page)
@@ -129,6 +136,9 @@ def screens(project, task, archived, document):
 
     return [
         ("home", "/", None),
+        ("home filtered by tag", "/", filter_projects),
+        ("dashboard", "/dashboard", None),
+        ("dashboard filtered by tag", "/dashboard", filter_projects),
         ("board", f"/projects/{project}", None),
         ("overview", f"/projects/{project}", tab("Overview")),
         ("tree", f"/projects/{project}", tab("Task tree")),
@@ -184,6 +194,58 @@ def check_workspace_layout(page, project):
     assert page.locator(".trend").evaluate("e => e.scrollWidth <= e.clientWidth")
 
 
+def check_project_filter(page, project):
+    """Tag a project, then filter home and both dashboard tabs with one remembered filter."""
+    page.set_default_timeout(8000)
+    def cards():
+        return page.locator(".home-project strong").all_inner_texts()
+
+    page.goto(f"/projects/{project}")
+    page.get_by_role("button", name="Project settings", exact=True).click()
+    save = page.locator('button[form="project-general-settings"], #project-general-settings button[type=submit]').first
+    field = page.locator("#project-general-settings").get_by_label("Project tags", exact=True)
+    field.fill("mobile")
+    field.press("Enter")
+    page.get_by_role("button", name="Remove tag mobile").wait_for()
+    field.fill("typed only")  # never added explicitly, but still saved
+    save.click()
+    page.get_by_role("button", name="Remove tag typed only").wait_for()
+    page.get_by_role("button", name="Remove tag mobile").click()
+    save.click()
+    page.get_by_text("General settings saved.").wait_for()
+
+    page.goto("/")
+    page.wait_for_selector(".home-project")
+    assert len(cards()) == 2
+    page.locator(".label-filter summary").click()
+    options = page.locator(".nav-tag-options label").all_inner_texts()
+    assert "typed only" in options and "mobile" not in options, options
+    page.locator(".nav-tag-options").get_by_text("Legacy", exact=True).click()
+    page.get_by_text("1 of 2 projects").wait_for()
+    assert "Last year" in cards()[0]
+    page.locator(".nav-tag-options").get_by_text("Web", exact=True).click()  # the menu stays open; any tag matches
+    page.get_by_text("2 of 2 projects").wait_for()
+    page.get_by_role("button", name="Remove filter Web").click()
+    page.reload()
+    page.get_by_text("1 of 2 projects").wait_for()
+    assert len(cards()) == 1
+    assert page.locator(".project-nav .project-link").count() == 2  # navigation is never filtered
+
+    page.goto("/dashboard")  # the archived project is not on the dashboard, so nothing matches
+    page.get_by_text("No projects match the selected tags.").wait_for()
+    page.locator(".empty, .empty-state, .workspace").get_by_role("button", name="Clear all tag filters").last.click()
+    page.wait_for_selector(".dashboard-table-wrap tbody tr")
+    page.reload()
+    page.wait_for_selector(".dashboard-table-wrap tbody tr")
+    assert page.locator(".label-chip.selected").count() == 0
+    page.locator(".label-filter summary").click()
+    page.locator(".nav-tag-options").get_by_text("Legacy", exact=True).click()
+    page.get_by_role("button", name="Developer workload").click()
+    page.get_by_text("No projects match the selected tags.").wait_for()
+    page.locator(".label-clear").click()
+    page.wait_for_selector(".developer-card")
+
+
 def exercise(url, backend):
     failures = []
     with sync_playwright() as pw:
@@ -192,6 +254,7 @@ def exercise(url, backend):
         project, task, archived, document = seed(setup.request, backend)
         state = setup.storage_state()
         check_workspace_layout(setup.new_page(), project)
+        check_project_filter(setup.new_page(), project)
         setup.close()
         for theme in ("light", "dark"):
             for viewport_name, viewport in VIEWPORTS.items():
@@ -241,6 +304,7 @@ def run():
     for name in ("mark.svg", "theme.js"):
         api.add_api_route("/" + name, lambda name=name: FileResponse(dist / name), include_in_schema=False)
     api.add_api_route("/", lambda: FileResponse(dist / "index.html"), include_in_schema=False)
+    api.add_api_route("/dashboard", lambda: FileResponse(dist / "index.html"), include_in_schema=False)
     api.add_api_route("/projects/{project_id}", lambda project_id: FileResponse(dist / "index.html"), include_in_schema=False)
 
     with socket.socket() as sock:

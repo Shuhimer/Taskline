@@ -5,12 +5,23 @@ from fastapi import Request
 from pydantic import ValidationError
 from typing import Annotated
 from fastapi import APIRouter
+from pydantic.json_schema import SkipJsonSchema
+
+try:
+    from .project_labels import LabelNames, replace_labels
+except ImportError:
+    from project_labels import LabelNames, replace_labels
 
 EXPORTS = ['administrator_permission', 'assign_member', 'create_project', 'creation_permission', 'list_creators', 'project_access', 'project_capabilities', 'project_settings', 'projects', 'remove_member', 'search_directory', 'transfer_destinations', 'update_project_fields', 'viewer_permission']
 
 
 def router_for(main):
     router = APIRouter()
+
+    class NewProjectInput(main.ProjectInput):
+        # Left out of the schema so the assistant's create_project tool does not offer it.
+        labels: SkipJsonSchema[LabelNames] = []
+
     @router.get("/api/admin/project-creation")
     def list_creators(user: main.User):
         if not user["is_admin"]:
@@ -72,7 +83,7 @@ def router_for(main):
     def projects(user: main.User):
         with main.connect() as db:
             return db.execute("""SELECT p.id, p.name, p.description, p.owner_id, p.public_intake, p.archived_at,
-                r.role, counts.leaf_count, counts.todo, counts.doing
+                r.role, counts.leaf_count, counts.todo, counts.doing, labels.labels
                 FROM projects p LEFT JOIN project_visits v ON v.project_id=p.id AND v.user_id=%s
                 CROSS JOIN LATERAL (SELECT taskline_project_role(p.id,%s) AS role) r
                 CROSS JOIN LATERAL (
@@ -82,6 +93,10 @@ def router_for(main):
                         (SELECT 1 FROM tasks c WHERE c.project_id=p.id AND c.parent_id=t.id)
                         AND (r.role<>'requester' OR taskline_requester_can_see(p.id,t.id,%s))
                 ) counts
+                CROSS JOIN LATERAL (
+                    SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'name',l.name) ORDER BY lower(l.name),l.id),'[]') AS labels
+                    FROM project_label_links x JOIN project_labels l ON l.id=x.label_id WHERE x.project_id=p.id
+                ) labels
                 WHERE r.role IS NOT NULL
                 ORDER BY v.visited_at DESC NULLS LAST,p.id""", (user["id"], user["id"], user["id"])).fetchall()
 
@@ -104,7 +119,7 @@ def router_for(main):
 
 
     @router.post("/api/projects", status_code=201)
-    def create_project(data: main.ProjectInput, user: main.User):
+    def create_project(data: NewProjectInput, user: main.User):
         if not (user["is_admin"] or user["can_create"]):
             raise HTTPException(403, "Permission to create projects is required.")
         with main.connect() as db:
@@ -113,6 +128,7 @@ def router_for(main):
                 (data.name, data.description, user["id"], data.public_intake),
             ).fetchone()
             db.execute("INSERT INTO project_members (project_id,user_id,role) VALUES (%s, %s, 'admin')", (project["id"], user["id"]))
+            project["labels"] = replace_labels(db, project["id"], data.labels) if data.labels else []
             return project
 
 

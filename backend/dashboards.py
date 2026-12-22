@@ -79,7 +79,8 @@ def router_for(main):
                 })
                 person["overdue"] += int(row["overdue"])
         for person in people.values():
-            person["project_count"] = len(participation[person["id"]])
+            person["project_ids"] = sorted(participation[person["id"]])
+            person["project_count"] = len(person["project_ids"])
         return sorted(people.values(), key=lambda person: (-person["overdue"], -len(person["tasks"]), person["name"], person["id"]))
 
 

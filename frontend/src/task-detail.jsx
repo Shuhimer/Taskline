@@ -372,7 +372,7 @@ export function TransferDialog({ projects, sourceId, taskIds, tasksById, close, 
     <form className="form" onSubmit={submit}>
       <p>{t('Selected tasks: ', '선택한 태스크: ', '選択したタスク: ')}{taskIds.length}</p>
       <ul>{taskIds.map(id => <li key={id}>{tasksById.get(id)?.title || taskCode(id)}</li>)}</ul>
-      <p>{t('Selected tasks and all their descendants will move. Project tags are mapped to the destination; links to tasks outside the moved set are removed. Active tasks whose assignees are unavailable in the destination return to the queue.', '선택한 태스크와 모든 하위 태스크가 이동합니다. 프로젝트 태그는 대상 프로젝트에 맞게 연결되며, 이동 범위 밖 태스크와의 연관 관계는 삭제됩니다. 대상 프로젝트에 없는 담당자의 진행 중 태스크는 대기열로 돌아갑니다.', '選択したタスクとそのすべての子タスクが移動します。プロジェクトタグは移動先に対応付けられ、移動範囲外のタスクとの関連は解除されます。移動先にいない担当者の進行中タスクは待機列に戻ります。')}</p>
+      <p>{t('Selected tasks and all their descendants will move. Task tags are mapped to the destination; links to tasks outside the moved set are removed. Active tasks whose assignees are unavailable in the destination return to the queue.', '선택한 태스크와 모든 하위 태스크가 이동합니다. 작업 태그는 대상 프로젝트에 맞게 연결되며, 이동 범위 밖 태스크와의 연관 관계는 삭제됩니다. 대상 프로젝트에 없는 담당자의 진행 중 태스크는 대기열로 돌아갑니다.', '選択したタスクとそのすべての子タスクが移動します。タスクタグは移動先に対応付けられ、移動範囲外のタスクとの関連は解除されます。移動先にいない担当者の進行中タスクは待機列に戻ります。')}</p>
       <label>{t('Destination project', '이동할 프로젝트', '移動先プロジェクト')}<select required value={destination} onChange={e => setDestination(e.target.value)} disabled={busy}>
         <option value="">{t('Choose a project', '프로젝트 선택', 'プロジェクトを選択')}</option>
         {choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

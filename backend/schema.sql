@@ -177,6 +177,18 @@ CREATE TABLE IF NOT EXISTS task_tags (
     FOREIGN KEY(project_id,task_id) REFERENCES tasks(project_id,id) ON DELETE CASCADE,
     FOREIGN KEY(project_id,tag_id) REFERENCES project_tags(project_id,id) ON DELETE CASCADE
 );
+-- Workspace-wide labels that group projects. project_tags above are the task tags inside one project.
+CREATE TABLE IF NOT EXISTS project_labels (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_labels_name ON project_labels (lower(name));
+CREATE TABLE IF NOT EXISTS project_label_links (
+    project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    label_id bigint NOT NULL REFERENCES project_labels(id) ON DELETE CASCADE,
+    PRIMARY KEY(project_id,label_id)
+);
+CREATE INDEX IF NOT EXISTS project_label_links_label ON project_label_links (label_id);
 CREATE TABLE IF NOT EXISTS project_visits (
     user_id bigint REFERENCES users(id) ON DELETE CASCADE,
     project_id bigint REFERENCES projects(id) ON DELETE CASCADE,
