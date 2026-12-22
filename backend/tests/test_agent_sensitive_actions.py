@@ -41,6 +41,15 @@ class SensitiveActionTest(unittest.IsolatedAsyncioTestCase):
                                     {"id": 1, "is_admin": True, "can_create": True})
         return result, local_requests, provider_payloads
 
+    async def test_unlisted_and_nested_fields_are_not_proposed_or_applied(self):
+        result, requests, _ = await self.run_actions([
+            ("create_project", {"body": {"name": "Demo", "labels": ["Private"]}}),
+            ("import_tasks", {"project_id": 3, "body": {"tasks": [{"title": "T", "unlisted": True}]}}),
+        ])
+        self.assertFalse(requests)
+        self.assertFalse(result["proposals"])
+        self.assertFalse(result["receipts"])
+
     async def test_project_sensitive_actions_and_csv_stay_with_the_client(self):
         result, requests, payloads = await self.run_actions([
             ("delete_project", {"project_id": 3, "confirm_name": "Project"}),

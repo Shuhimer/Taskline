@@ -162,6 +162,19 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result["isError"])
                 self.assertEqual(json.loads(result["content"][0]["text"])["status"], 404)
 
+    async def test_nested_contract_is_enforced_before_dispatch(self):
+        with patch("backend.mcp_service.dispatch") as dispatch:
+            for name, args in [
+                ("create_project", {"body": {"name": "P", "labels": ["Secret"]}}),
+                ("import_tasks", {"project_id": 3, "body": {"tasks": [{"title": "T", "extra": "Secret"}]}}),
+                ("create_task", {"project_id": 3, "body": {"tag_ids": ["Secret"], "title": "T"}}),
+            ]:
+                with self.subTest(name=name):
+                    response = await self.rpc("tools/call", {"name": name, "arguments": args})
+                    self.assertEqual(response.json()["error"]["code"], -32602)
+                    self.assertNotIn("Secret", response.text)
+            dispatch.assert_not_awaited()
+
     async def test_unknown_tool_and_invalid_arguments_fail(self):
         for name, arguments in (("no_such_tool", {}), ("add_comment", {"project_id": "bad", "task_id": 4, "body": {"body": "hello"}})):
             response = await self.rpc("tools/call", {"name": name, "arguments": arguments})

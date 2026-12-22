@@ -13,3 +13,4 @@ boto3==1.44.18
 markdown-it-py==3.0.0
 tzdata
 cryptography>=44
+jsonschema==4.25.1

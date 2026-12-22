@@ -1,6 +1,8 @@
 """Shared tool contracts for the built-in assistant and external MCP clients."""
 import json
 
+from jsonschema import Draft202012Validator
+
 EXCLUDED_TOOLS = frozenset({"issue_reset", "totp_reset", "set_project_labels"})
 KNOWLEDGE_WRITES = frozenset({
     "create_markdown_document", "create_wiki_draft", "create_document_version_markdown", "update_wiki_draft",
@@ -85,6 +87,12 @@ def resolve_call(entry, arguments):
         raise ValueError("Unknown or invalid tool arguments.")
     if set(schema["required"]) - arguments.keys():
         raise ValueError("Missing required tool arguments.")
+    # Validate the exact catalog entry, including role-specific omissions and array items.
+    # Never echo the input or the validator's exception (it may include private text).
+    error = next(Draft202012Validator(schema).iter_errors(arguments), None)
+    if error is not None:
+        location = ".".join(map(str, error.absolute_path)) or "arguments"
+        raise ValueError(f"Invalid tool input at {location} ({error.validator}).")
     query = dict(arguments)
     for part in path.split("/"):
         if part.startswith("{") and part.endswith("}"):

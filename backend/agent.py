@@ -120,7 +120,11 @@ def expand(schema, components):
         return schema
     if "$ref" in schema:
         return expand(components[schema["$ref"].split("/")[-1]], components)
-    return {key: expand(value, components) for key, value in schema.items()}
+    expanded = {key: expand(value, components) for key, value in schema.items()}
+    # A field omitted from the advertised contract must also be rejected at dispatch.
+    if expanded.get("type") == "object" and "properties" in expanded:
+        expanded["additionalProperties"] = False
+    return expanded
 
 
 def role_allows_action(role, name, method):
