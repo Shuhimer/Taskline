@@ -203,7 +203,15 @@ def process(connect, item):
             FROM notifications n, notification_channels c JOIN users u ON u.id=c.user_id
             WHERE d.id=%s AND d.claim_token=%s AND d.attempts=%s AND d.status='pending' AND d.next_attempt_at>clock_timestamp()
                 AND d.notification_id=n.id AND d.channel_id=c.id
-            RETURNING d.delivery_key,n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, c.enabled, u.email""",
+            RETURNING d.delivery_key,n.kind,n.title,n.project_id,n.task_id, c.kind AS channel_kind, c.target, u.email,
+                c.enabled AND (n.kind NOT IN ('overdue','due_soon') OR EXISTS (
+                    SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id AND p.archived_at IS NULL
+                    WHERE t.id=n.task_id AND t.project_id=n.project_id AND t.task_kind='task'
+                      AND t.assignee_id=n.user_id AND t.status='doing'
+                      AND NOT EXISTS (SELECT 1 FROM tasks child WHERE child.parent_id=t.id)
+                      AND ((n.kind='overdue' AND t.due_date<current_date) OR
+                           (n.kind='due_soon' AND t.due_date BETWEEN current_date AND current_date+1))
+                )) AS enabled""",
             (LEASE_SECONDS, item["id"], item["claim_token"], item["attempts"])).fetchone()
     if row is None:
         return

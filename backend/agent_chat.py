@@ -90,8 +90,11 @@ def router_for(main):
             name = item.get("name")
             if not main.agent.role_allows_action(role, name, item.get("method", "")):
                 continue
-            if role == "requester" and name in ("create_task", "import_tasks") and (item.get("body") or {}).get("parent_id"):
-                continue
+            if role == "requester" and name in ("create_task", "import_tasks"):
+                body = item.get("body") or {}
+                tasks = body.get("tasks", []) if name == "import_tasks" else [body]
+                if body.get("parent_id") or any(task.get("task_kind") == "group" for task in tasks):
+                    continue
             # Applied markers refer to the original, unfiltered array.
             proposals.append(item if index == len(proposals) else {**item, "history_index": index})
         return {"proposals": proposals, "question": payload.get("question"), "tools": payload.get("tools") or [],

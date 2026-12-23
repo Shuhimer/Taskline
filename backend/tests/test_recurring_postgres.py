@@ -93,6 +93,41 @@ class RecurringTest(unittest.TestCase):
         self.assertEqual(rows['Install']['planned_start'], date(2026, 6, 2))
         self.assertEqual(rows['Account']['due_date'], date(2026, 6, 5))
 
+    def test_group_template_preserves_kind_dates_and_only_repeats_work(self):
+        self.as_user('dev')
+        root = self.client.post(self.base + '/tasks', json={'title': 'Folder', 'task_kind': 'group'}).json()['id']
+        self.client.post(self.base + '/tasks', json={'title': 'Work', 'parent_id': root,
+                         'planned_start': '2026-02-01', 'due_date': '2026-02-04'}).raise_for_status()
+        made = self.client.post(self.base + '/templates/from-task', json={'task_id': root, 'name': 'Plan'})
+        self.assertEqual(made.status_code, 201, made.text)
+        tid = made.json()['id']
+        response = self.client.post(f'{self.base}/templates/{tid}/apply', json={'start_date': '2026-06-01'})
+        self.assertEqual(response.status_code, 201, response.text)
+        folder, work = self.sql('SELECT * FROM tasks WHERE id >= %s ORDER BY id', (response.json()['ids'][0],))
+        self.assertEqual((folder['task_kind'], folder['planned_start'], folder['due_date']), ('group', None, None))
+        self.assertEqual((work['parent_id'], work['due_date']), (folder['id'], date(2026, 6, 4)))
+        rule = self.make_rule(template_id=tid, skip_if_open=True)
+        self.make_due(rule)
+        recurring.run_due(app)
+        rows = self.sql('SELECT title FROM tasks WHERE recurring_rule_id=%s', (rule,))
+        self.assertEqual([r['title'] for r in rows], ['Work'])
+        self.make_due(rule)
+        recurring.run_due(app)
+        self.assertEqual(self.titles().count('Work'), 3)
+        self.sql("UPDATE tasks SET status='done',assignee_id=%s WHERE recurring_rule_id=%s", (self.users['dev'], rule))
+        self.make_due(rule)
+        recurring.run_due(app)
+        self.assertEqual(self.titles().count('Work'), 4)
+        empty = {'name': 'Empty', 'items': [{'title': 'Only group', 'task_kind': 'group'}]}
+        self.assertEqual(self.client.put(f'{self.base}/templates/{tid}', json=empty).status_code, 422)
+        template = self.client.post(self.base + '/templates', json=empty).json()['id']
+        invalid = {'name': 'Empty group', 'cron': '0 9 * * *', 'template_id': template}
+        self.assertEqual(self.client.post(self.base + '/recurring', json=invalid).status_code, 422)
+        invalid = {'name': 'Direct group', 'cron': '0 9 * * *', 'task_kind': 'group', 'title': 'Folder'}
+        self.assertEqual(self.client.post(self.base + '/recurring', json=invalid).status_code, 422)
+        empty['items'][0]['due_offset'] = 1
+        self.assertEqual(self.client.post(self.base + '/templates', json=empty).status_code, 422)
+
     def test_rule_runs_once_even_after_missed_periods_and_moves_forward(self):
         self.as_user('dev')
         rule = self.make_rule(cron='0 9 * * *', timezone='UTC')

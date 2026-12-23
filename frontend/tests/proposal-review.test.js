@@ -27,3 +27,12 @@ test('sensitive actions require confirmation and query arguments remain reviewab
   assert.deepEqual(result.rows, [{ label: 'Month', value: '2026-02-01' }])
   assert.equal(proposalReview({ name: 'create_task', method: 'POST', path: '/api/projects/3/tasks', body: { title: 'Task' } }, t).confirm, false)
 })
+
+test('type conversion requires confirmation and shows the previous and requested kinds', () => {
+  const action = {name:'set_task_kind', path:'/api/projects/7/tasks/4/kind', method:'PUT',
+    body:{base_kind:'task', task_kind:'group', base_version:2}}
+  const review = proposalReview(action, t)
+  assert.equal(review.confirm, true)
+  assert.deepEqual(review.rows, [{label:'Task type', before:'Regular task', after:'Group'}])
+  assert.equal(proposalExecution(action, 12, 0).kind, 'stored')
+})

@@ -15,6 +15,8 @@ class SensitiveActionTest(unittest.IsolatedAsyncioTestCase):
 
         def local(request):
             local_requests.append((request.method, request.url.path))
+            if request.url.path.endswith("/tasks/8"):
+                return httpx.Response(200, json={"task_kind": "task", "kind_version": 7})
             return httpx.Response(200, json={"role": "admin"})
 
         def provider(request):
@@ -41,6 +43,20 @@ class SensitiveActionTest(unittest.IsolatedAsyncioTestCase):
                                     {"id": 1, "is_admin": True, "can_create": True})
         return result, local_requests, provider_payloads
 
+    async def test_conversion_requires_a_matching_read_and_explicit_approval(self):
+        target = {"project_id": 3, "task_id": 8}
+        body = {"task_kind": "group", "base_kind": "task", "base_version": 7}
+        action = ("set_task_kind", dict(target, body=body))
+        for operations in ([action], [("get_task_detail", target), ("set_task_kind", dict(target, body=dict(body, base_version=6)))]):
+            result, _, _ = await self.run_actions(operations, project_id=3)
+            self.assertFalse(result["proposals"])
+            self.assertFalse(result["receipts"])
+        result, requests, _ = await self.run_actions([("get_task_detail", target), action], project_id=3)
+        self.assertEqual(requests, [("GET", "/api/projects/3/capabilities"), ("GET", "/api/projects/3/tasks/8")])
+        self.assertEqual(result["proposals"], [{"name": "set_task_kind", "method": "PUT",
+                                               "path": "/api/projects/3/tasks/8/kind", "body": body, "query": {}}])
+        self.assertFalse(result["receipts"])
+
     async def test_unlisted_and_nested_fields_are_not_proposed_or_applied(self):
         result, requests, _ = await self.run_actions([
             ("create_project", {"body": {"name": "Demo", "labels": ["Private"]}}),
@@ -53,11 +69,12 @@ class SensitiveActionTest(unittest.IsolatedAsyncioTestCase):
     async def test_project_sensitive_actions_and_csv_stay_with_the_client(self):
         result, requests, payloads = await self.run_actions([
             ("delete_project", {"project_id": 3, "confirm_name": "Project"}),
+            ("delete_task", {"project_id": 3, "task_id": 9}),
             ("update_project_fields", {"project_id": 3, "body": {"public_intake": False}}),
             ("export_tasks", {"project_id": 3}),
         ], project_id=3)
         self.assertEqual(requests, [("GET", "/api/projects/3/capabilities")])
-        self.assertEqual([item["name"] for item in result["proposals"]], ["delete_project", "update_project_fields", "export_tasks"])
+        self.assertEqual([item["name"] for item in result["proposals"]], ["delete_project", "delete_task", "update_project_fields", "export_tasks"])
         self.assertEqual(result["proposals"][-1], {"name": "export_tasks", "method": "GET",
                                                   "path": "/api/projects/3/export/tasks.csv", "body": None, "query": {}})
         self.assertFalse(result["receipts"])

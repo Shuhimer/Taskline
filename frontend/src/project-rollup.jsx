@@ -1,10 +1,11 @@
+import { isGroup, isWorkLeaf, subtaskRanges } from './task-kind'
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { branchInfo } from './boards.jsx'
 import { locale, t } from './i18n.js'
 import { collectPeople, collectRoster, leafMetrics, projectSchedule, projectTasks, taskKey } from './project-rollup-data.js'
 import { textMatcher } from './search.js'
-import { IncludeClosed, Progress, TaskStatus, isClosed, statuses, taskCode } from './ui.jsx'
+import { GroupIcon, IncludeClosed, Progress, TaskStatus, isClosed, statuses, taskCode } from './ui.jsx'
 import { dayPosition, taskBarBounds } from './wbs-period.js'
 import './project-rollup.css'
 
@@ -92,7 +93,7 @@ function TextButton({ children, onClick }) {
 }
 
 function TaskButton({ task, projectId = task.projectId, openTask }) {
-  return <TextButton onClick={() => openTask(projectId, task.id)}>{task.title}</TextButton>
+  return <TextButton onClick={() => openTask(projectId, task.id)}><GroupIcon task={task}/>{task.title}</TextButton>
 }
 
 function Badge({ name }) {
@@ -151,7 +152,7 @@ function Summary({ scopes, project, tasks, openProject }) {
 
 function Kanban({ tasks, openTask }) {
   const columns = Object.fromEntries(statuses.map(({ id }) => [id, []]))
-  for (const task of tasks) if (task.is_leaf && columns[task.status]) columns[task.status].push(task)
+  for (const task of tasks) if (isWorkLeaf(task) && columns[task.status]) columns[task.status].push(task)
   return <div className="project-rollup-board">
     {statuses.map(({ id, label, icon: Icon }) => <section className="project-rollup-panel" key={id}>
       <h3><Icon size={16} aria-hidden="true" /> {label} <small>{columns[id].length}</small></h3>
@@ -181,7 +182,7 @@ function Tree({ scopes, openTask, openProject }) {
             const { depth, number } = positions.get(task.id)
             return <li key={task.id} style={{ '--tree-depth': Math.min(depth, 10) }}>
               <span className="muted">{number}</span><TaskButton task={task} projectId={project.id} openTask={openTask} />
-              <TaskStatus status={task.status} />
+              <TaskStatus task={task} status={task.status} />
             </li>
           })}
         </ul> : <p className="muted">{emptyTasks}</p>}
@@ -190,11 +191,12 @@ function Tree({ scopes, openTask, openProject }) {
   </>
 }
 
-function TimelineBar({ task, start, end, onClick }) {
-  const bounds = taskBarBounds(task, start, end, dayPosition)
+function TimelineBar({ task, range, start, end, onClick }) {
+  const datesForBar = range || task
+  const bounds = taskBarBounds(datesForBar, start, end, dayPosition)
   if (!bounds) return <small className="muted">{t('Unscheduled')}</small>
-  const dates = [task.planned_start, task.due_date].filter(Boolean).join(' – ')
-  return <button type="button" className="project-rollup-bar" data-status={task.status}
+  const dates = [datesForBar.planned_start, datesForBar.due_date].filter(Boolean).join(' – ')
+  return <button type="button" className="project-rollup-bar" data-group={isGroup(task)} data-status={task.status}
     style={{ '--bar-start': (bounds.left - start) / (end - start) * 100 + '%',
       '--bar-width': (bounds.right - bounds.left) / (end - start) * 100 + '%' }}
     title={dates} aria-label={task.title + ' · ' + dates} onClick={onClick} />
@@ -205,7 +207,7 @@ function Timeline({ scopes, openTask, openProject }) {
   const groups = scopes.map(({ project, tasks }) => {
     const { positions } = branchInfo(tasks)
     const visible = tasks.filter(task => includeClosed || !isClosed(task))
-    return { project, visible, positions, bar: { title: project.name, ...projectSchedule(visible) } }
+    return { project, visible, positions, ranges: subtaskRanges(visible), bar: { title: project.name, ...projectSchedule(visible) } }
   })
   const schedule = projectSchedule(groups.map(group => group.bar))
   const start = schedule.planned_start ? dayPosition(schedule.planned_start) : 0
@@ -220,7 +222,7 @@ function Timeline({ scopes, openTask, openProject }) {
           <th scope="col">{schedule.planned_start ? <span className="project-rollup-dates">
             <span>{dayAt(0)}</span>{end - start > 1 && <span>{dayAt(end - start - 1)}</span>}
           </span> : t('Schedule', '일정', '日程')}</th></tr></thead>
-        {groups.map(({ project, visible, positions, bar }) => <tbody key={project.id}>
+        {groups.map(({ project, visible, positions, ranges, bar }) => <tbody key={project.id}>
           <tr className="project-rollup-timeline-group">
             <th scope="row"><TextButton onClick={() => openProject(project.id)}>{project.name}</TextButton></th>
             <td><div className="project-rollup-track"><TimelineBar task={bar} start={start} end={end} onClick={() => openProject(project.id)} /></div></td>
@@ -229,7 +231,7 @@ function Timeline({ scopes, openTask, openProject }) {
             <th scope="row" style={{ '--tree-depth': Math.min(positions.get(task.id).depth + 1, 10) }}>
               <TaskButton task={task} projectId={project.id} openTask={openTask} />
             </th>
-            <td><div className="project-rollup-track"><TimelineBar task={task} start={start} end={end} onClick={() => openTask(project.id, task.id)} /></div></td>
+            <td><div className="project-rollup-track"><TimelineBar task={task} range={isGroup(task) && ranges.get(task.id)} start={start} end={end} onClick={() => openTask(project.id, task.id)} /></div></td>
           </tr>)}
         </tbody>)}
       </table>
@@ -261,7 +263,7 @@ function AllTasks({ scopes, tasks, openTask }) {
           <th scope="col">{t('Assignee')}</th><th scope="col">{t('Due date')}</th></tr></thead>
         <tbody>{shown.map(task => <tr key={taskKey(task)}>
           <th scope="row"><TaskButton task={task} openTask={openTask} /></th><td><Badge name={task.projectName} /></td>
-          <td><TaskStatus status={task.status} /></td><td>{task.assignee_name || '—'}</td>
+          <td><TaskStatus task={task} status={task.status} /></td><td>{task.assignee_name || '—'}</td>
           <td className={task.overdue ? 'late' : undefined}>{task.due_date || '—'}</td>
         </tr>)}</tbody>
       </table>

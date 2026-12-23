@@ -50,7 +50,7 @@ def router_for(main):
             rows = db.execute(f"""
                 WITH visible AS (SELECT * FROM ({DASHBOARD_PROJECTS_SQL}) v WHERE v.role<>'requester'), work AS (
                     SELECT t.* FROM tasks t JOIN visible p ON p.id=t.project_id
-                    WHERE t.status='doing' AND t.assignee_id IS NOT NULL AND NOT EXISTS (
+                    WHERE t.task_kind='task' AND t.status='doing' AND t.assignee_id IS NOT NULL AND NOT EXISTS (
                         SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
                 ), people AS (
                     SELECT m.project_id,m.user_id FROM project_members m JOIN visible p ON p.id=m.project_id
@@ -97,7 +97,7 @@ def router_for(main):
             return db.execute(f"""
                 WITH RECURSIVE visible AS ({DASHBOARD_PROJECTS_SQL}), scoped AS (
                     SELECT t.id, t.project_id, t.parent_id, t.title, t.status, t.due_date, t.assignee_id,
-                        NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id) AS is_leaf
+                        t.task_kind='task' AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id) AS is_leaf
                     FROM tasks t JOIN visible p ON p.id=t.project_id
                     WHERE p.role<>'requester' OR taskline_requester_can_see(t.project_id,t.id,%s)
                 ), open_nodes(id, parent_id) AS (

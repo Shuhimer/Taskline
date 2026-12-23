@@ -60,6 +60,18 @@ class BulkTest(unittest.TestCase):
         self.assertEqual(result, {'changed': 4})
         self.assertEqual({v for v in self.statuses().values()}, {('doing', self.dev)})
 
+    def test_group_tags_allowed_but_even_empty_groups_block_bulk_scheduling_and_claim(self):
+        group = app.create_task(self.project, app.TaskInput(title="Group", task_kind="group"), self.users[self.dev])["id"]
+        targets = [self.tasks[0], group]
+        self.assertEqual(self.run_bulk(self.dev, task_ids=targets, action="tag", tag_id=self.tag), {"changed": 2})
+        for action in ("claim", "due_date"):
+            result = self.run_bulk(self.dev, task_ids=targets, action=action)
+            self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.statuses()[self.tasks[0]], ("todo", None))
+        with app.connect() as db:
+            self.assertIsNotNone(db.execute("SELECT due_date FROM tasks WHERE id=%s", (self.tasks[0],)).fetchone()["due_date"])
+            self.assertIsNone(db.execute("SELECT due_date FROM tasks WHERE id=%s", (group,)).fetchone()["due_date"])
+
     def test_one_refusal_changes_nothing(self):
         app.change_task(self.project, self.tasks[0], app.TaskAction(action='claim'), self.users[self.admin])  # someone else owns it
         response = self.run_bulk(self.dev, task_ids=self.tasks, action='claim')

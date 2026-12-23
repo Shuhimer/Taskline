@@ -1,3 +1,4 @@
+import { isGroup, isWorkLeaf, progressLabel } from './task-kind'
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare, Paperclip, CalendarDays, ListTodo, Clock3, FolderKanban, CloudRain, Cloud, Sun, X } from 'lucide-react'
 import { api } from './api'
@@ -8,11 +9,11 @@ import { t as tr, locale } from './i18n'
 import { useProjectScreen } from './task-screen'
 import { filterIds, filterPeople, matchesLabels } from './project-labels'
 import { LabelList, ProjectLabelFilter, TagMenu, clearFilterLabel } from './project-label-controls'
-import { Empty } from './ui'
+import { Empty, GroupIcon } from './ui'
 const DescriptionView = React.lazy(() => import('./description').then(module => ({ default: module.Description })))
 function Description(props) { return <React.Suspense fallback={null}><DescriptionView {...props} /></React.Suspense> }
 
-const actionLabels = {transfer:tr("Project transfer","프로젝트 이동","プロジェクト間の移動"),create:tr("Created"),delete:tr("Deleted"),status:tr("Status"),assignee:tr("Assignee"),progress:tr("Progress"),reorder:tr("Order"),parent:tr("Parent changed"),schedule:tr("Schedule","일정","日程"),tag:tr("Tags"),relation:tr("Relationship"),comment:tr("Comments"),attachment:tr("Attachments","첨부파일","添付ファイル"),title:tr("Task title","태스크 이름","タスク名"),description:tr("Description"),actual_start:tr("Actual start"),actual_end:tr("Actual end"),legacy_complete:tr("Previously completed")}
+const actionLabels = {task_kind:tr('Task type', '태스크 유형', 'タスクの種類'),transfer:tr("Project transfer","프로젝트 이동","プロジェクト間の移動"),create:tr("Created"),delete:tr("Deleted"),status:tr("Status"),assignee:tr("Assignee"),progress:tr("Progress"),reorder:tr("Order"),parent:tr("Parent changed"),schedule:tr("Schedule","일정","日程"),tag:tr("Tags"),relation:tr("Relationship"),comment:tr("Comments"),attachment:tr("Attachments","첨부파일","添付ファイル"),title:tr("Task title","태스크 이름","タスク名"),description:tr("Description"),actual_start:tr("Actual start"),actual_end:tr("Actual end"),legacy_complete:tr("Previously completed")}
 
 function useRows(path, revision=0) {
   const [state,setState] = useState(null)
@@ -120,10 +121,10 @@ export function TaskControls({task,path,data,refresh,close}) {
         onClick={()=>change(base+'/tags/'+tag.id,task.tag_ids.includes(tag.id)?'DELETE':'PUT').catch(e=>setError(e.message))}>{tag.name}</button>)}</div>
       {!data.tags.length && <p>{tr("Add tags in project settings.")}</p>}
     </section>
-    {admin && task.is_leaf && ['done','rejected'].includes(task.status) && (confirm?<div><p>{tr("Delete this task and its comments and attachments?")}</p>
+    {admin && task.is_leaf && (isGroup(task) || ['done','rejected'].includes(task.status)) && (confirm?<div><p>{tr("Delete this task and its comments and attachments?")}</p>
       <button className="button secondary" onClick={()=>setConfirm(false)}>{tr("Cancel")}</button> <button className="button secondary" onClick={async()=>{
         try {await change(base,'DELETE');close()} catch(e){setError(e.message)}
-      }}>{tr("Confirm deletion")}</button></div>:<button className="date-link" onClick={()=>setConfirm(true)}>{tr("Delete task")}</button>)}
+      }}>{tr("Confirm deletion")}</button></div>:<button className="date-link" onClick={()=>setConfirm(true)}>{isGroup(task) ? tr("Delete group", "그룹 삭제", "グループを削除") : tr("Delete task")}</button>)}
     {error && <p role="alert">{error}</p>}
   </div>
 }
@@ -155,7 +156,7 @@ export function ProjectInsight({path,data,openTask}) {
   const [showGroups,setShowGroups]=useState(false)
   const [showOwners,setShowOwners]=useState(false)
   const {rows,error,loading,retry}=useRows(path+'/trend',data)
-  const leaves=data.tasks.filter(task=>task.is_leaf)
+  const leaves=data.tasks.filter(isWorkLeaf)
   const counts={todo:0,doing:0,done:0,rejected:0}
   const workload=new Map()
   for (const task of leaves) {
@@ -169,7 +170,7 @@ export function ProjectInsight({path,data,openTask}) {
   }
   const owners=[...workload.values()].sort((a,b)=>b.active-a.active || a.name.localeCompare(b.name,locale))
   const groups=data.tasks.filter(task=>task.parent_id==null && !task.is_leaf)
-  const deadlines=data.tasks.filter(task=>task.due_date && ['todo','doing'].includes(task.status))
+  const deadlines=data.tasks.filter(task=>!isGroup(task) && task.due_date && ['todo','doing'].includes(task.status))
     .sort((a,b)=>a.due_date.localeCompare(b.due_date) || a.id-b.id)
   const overdue=deadlines.filter(task=>task.overdue)
   const weekEnd=new Date()
@@ -206,8 +207,8 @@ export function ProjectInsight({path,data,openTask}) {
       <DeadlinePanel title={tr("Overdue tasks","마감 지연 작업","期限超過タスク")} tasks={overdue} openTask={openTask} empty={tr("No overdue tasks.")}/>
       <section><h3>{tr("Top-level group progress")}<small>{groups.length}{tr("","개","件")}</small></h3>
         {groups.length ? <ul className="overview-list">{(showGroups ? groups : groups.slice(0,3)).map(task=><li key={task.id}>
-          <div><button className="card-title" onClick={()=>openTask(task.id)}>{task.title}</button><small>{tr(`${task.completed} of ${task.total} subtasks completed`, `하위 작업 ${task.total}건 중 ${task.completed}건 완료`, `サブタスク${task.total}件中${task.completed}件完了`)}</small></div>
-          <div className="group-progress"><strong>{Math.round(task.progress)}%</strong><progress aria-label={task.title+tr(" progress")} value={task.progress} max="100"/></div>
+          <div><button className="card-title" onClick={()=>openTask(task.id)}><GroupIcon task={task}/>{task.title}</button><small>{tr(`${task.completed} of ${task.total} subtasks completed`, `하위 작업 ${task.total}건 중 ${task.completed}건 완료`, `サブタスク${task.total}件中${task.completed}件完了`)}</small></div>
+          <div className="group-progress"><strong>{progressLabel(task)}</strong>{task.progress != null && <progress aria-label={task.title+tr(" progress")} value={task.progress} max="100"/>}</div>
         </li>)}</ul> : <p className="muted">{tr("No top-level tasks with subtasks.")}</p>}
         {groups.length > 3 && <button type="button" className="date-link summary-expand" aria-expanded={showGroups} onClick={()=>setShowGroups(value=>!value)}>{showGroups ? tr("Show less", "간략히 보기", "表示を減らす") : tr(`Show all ${groups.length} groups`, `전체 ${groups.length}개 보기`, `全${groups.length}件を表示`)}</button>}
       </section>

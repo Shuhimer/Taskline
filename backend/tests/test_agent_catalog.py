@@ -22,6 +22,22 @@ class AgentCatalogTest(unittest.TestCase):
             self.assertIn("title", task["required"])
             self.assertEqual(task["properties"]["title"]["type"], "string")
 
+    def test_group_creation_and_conversion_permissions(self):
+        for role in ("admin", "developer", "viewer", "requester"):
+            tools = catalog(app, {"is_admin": False, "can_create": False}, 4, role)
+            self.assertEqual("set_task_kind" in tools, role == "admin")
+            for name in ("create_task", "import_tasks"):
+                if role == "viewer":
+                    self.assertNotIn(name, tools)
+                    continue
+                fields = tools[name][0]["function"]["parameters"]["properties"]["body"]["properties"]
+                if name == "import_tasks":
+                    fields = fields["tasks"]["items"]["properties"]
+                if role == "requester":
+                    self.assertEqual(fields["task_kind"]["const"], "task")
+                else:
+                    self.assertIn("group", fields["task_kind"]["enum"])
+
     def test_model_cannot_call_credentials_or_itself(self):
         tools = catalog(app, {"is_admin": True, "can_create": True}, None, None)
         for name in ("login", "register", "agent_chat"):

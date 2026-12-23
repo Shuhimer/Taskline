@@ -94,6 +94,24 @@ Personal tokens have `read` or `write` scope. The API defaults to `write` for le
 
 `project_report` summarizes project work. See the knowledge workflows below for document and wiki actions.
 
+## Classification groups
+
+Project administrators and developers can create a group with `POST /api/projects/{project_id}/tasks` and `{"title":"Authentication","task_kind":"group"}`. In MCP, send the same body to `create_task`. Use the returned ID as the next task’s `parent_id`. Omit dates and priority on groups. Public requesters can only create ordinary tasks.
+
+CSV exports and JSON imports use `task_kind` on each row. Omitting the field keeps the default `task`. For a group followed by a child, pass the following body to `POST /api/projects/{project_id}/tasks/import` or `import_tasks`.
+
+```json
+{"tasks":[{"title":"Authentication","task_kind":"group","depth":0},{"title":"Add SSO","task_kind":"task","depth":1}]}
+```
+
+Pass `task_kind=group` or `task_kind=task` to the task list endpoint or `search_tasks` to select a single type. When processing search or detail results, use `is_actionable` for executable leaf work and check permissions and status separately. An empty group can have `is_leaf=true` and `progress=null`. Groups have no deadline and do not count as work. Their displayed progress comes from descendants.
+
+Only a project administrator can convert an item. Read `GET /api/projects/{project_id}/tasks/{task_id}` (`get_task_detail`) first. For `PUT /api/projects/{project_id}/tasks/{task_id}/kind`, send the target `task_kind`, the current `task_kind` as `base_kind`, and the current `kind_version` as `base_version`. A group conversion clears dates and resets priority. On HTTP 409, recheck the task and its eligibility. The assistant requests approval even in automatic mode. In MCP, call `set_task_kind` with a write token and pass `confirm: true` only after confirmation. Replace the example IDs and version with the values read.
+
+```json
+{"project_id":1,"task_id":42,"body":{"task_kind":"group","base_kind":"task","base_version":3},"confirm":true}
+```
+
 ## Project hierarchy
 
 Direct administrators of both projects can link them after confirming inherited administrator access, including restricted documents. Use the parent as `project_id`. A link never moves data. Omit `confirm` on reads. Both link mutations require `confirm: true` over MCP. Only visible active projects participate in the hierarchy. Combined totals count each visible leaf once and exclude rejected work from progress.

@@ -1,4 +1,4 @@
-﻿title,depth,description,priority,planned_start,due_date
-ユーザーアカウント,0,アカウント管理のタスク,normal,2026-12-01,2026-12-10
-ログイン画面,1,メールアドレスでのログインを実装,high,2026-12-01,2026-12-04
-ログアウト,1,ログアウト機能を実装,normal,2026-12-07,2026-12-10
+﻿title,depth,description,priority,planned_start,due_date,task_kind
+ユーザーアカウント,0,アカウント管理のタスク,,,,group
+ログイン画面,1,メールアドレスでのログインを実装,high,2026-12-01,2026-12-04,task
+ログアウト,1,ログアウト機能を実装,normal,2026-12-07,2026-12-10,task

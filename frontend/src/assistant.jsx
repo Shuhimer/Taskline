@@ -22,6 +22,7 @@ const labels = {
   replace_attachment: tr("Replace attachment", "첨부파일 교체", "添付ファイルを差し替え"),
   administrator_permission: tr("Change system administrator permission", "전체 관리자 권한 변경", "システム管理者権限を変更"),
   update_project_fields: tr("Update project settings", "프로젝트 설정 변경", "プロジェクト設定を変更"),
+  set_task_kind: tr('Change task type', '태스크 유형 변경', 'タスクの種類を変更'),
   edit_task_text: tr("Edit task title and description", "태스크 이름과 설명 수정", "タスク名と説明を編集"),
   delete_task: tr("Delete task", "태스크 삭제", "タスクを削除"),
   edit_comment: tr("Edit comment", "댓글 수정", "コメントを編集"),
@@ -95,6 +96,9 @@ function Proposal({ action, changed, record, openToken, logout, applied, onAppli
   }
   const target = action.path + (query.size ? '?' + query.toString() : '')
   const warning = {
+    set_task_kind: action.body?.task_kind === 'group'
+      ? tr('Conversion removes the task’s own schedule and excludes it from workload counts.', '전환하면 자체 일정이 삭제되고 업무 집계에서 제외됩니다.', '変更すると自身の日程が削除され、業務件数から除外されます。')
+      : tr('A regular task follows its subtasks’ deadlines or returns to the queue if empty.', '하위 태스크의 마감일을 따르며, 빈 그룹은 대기 태스크로 바뀝니다.', 'サブタスクの期限に従い、空のグループは未着手タスクになります。'),
     link_project: tr('Parent administrators gain access to this project and its descendants, including administrator-only documents.', '상위 관리자에게 이 프로젝트와 모든 하위 프로젝트의 관리자 전용 문서까지 공개됩니다.', '親の管理者が子孫の管理者専用文書にもアクセスできるようになります。'),
     unlink_project: tr('Only access inherited through this link is removed.', '이 연결을 통해 상속된 권한만 회수합니다.', 'この接続を通じて継承された権限のみが解除されます。'),
     create_task_from_document: tr('Project members can read the new task, even if the source is restricted.', '원본 문서의 공개 범위와 관계없이 프로젝트 멤버가 새 태스크의 내용을 볼 수 있습니다.', '元の文書に制限があってもプロジェクトメンバーが新しいタスクを閲覧できます。'),

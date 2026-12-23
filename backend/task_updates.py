@@ -157,7 +157,9 @@ def router_for(main):
         with main.connect() as db:
             main.require_manager(db,project_id,user)
             task=main.get_task(db,project_id,task_id)
-            if task["status"] not in ("done","rejected") or main.has_children(db,project_id,task_id):
+            if task["task_kind"] == "group" and main.has_children(db, project_id, task_id):
+                raise HTTPException(409, "Only empty groups can be deleted.")
+            if task["task_kind"] != "group" and (task["status"] not in ("done","rejected") or main.has_children(db,project_id,task_id)):
                 raise HTTPException(409,"Only completed or rejected leaf tasks can be deleted.")
             db.execute("DELETE FROM tasks WHERE id=%s",(task_id,))
             main.refresh_due_dates(db, project_id)

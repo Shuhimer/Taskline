@@ -187,13 +187,13 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
             self.db.execute.return_value.fetchall.return_value = [{
                 "id": 8, "parent_id": None, "title": "会議", "description": "",
                 "priority": "normal", "status": "done", "planned_start": None, "due_date": None,
-                "assignee": None, "manual_progress": 100,
+                "assignee": None, "manual_progress": 100, "task_kind": "task",
             }]
             response = await self.rpc("tools/call", {"name": "export_tasks", "arguments": {"project_id": 3}})
             result = response.json()["result"]
             self.assertFalse(result["isError"])
             self.assertTrue(result["content"][0]["text"].startswith("\ufefftitle,depth,"))
-            self.assertIn("会議,0,,normal,,,done,,100", result["content"][0]["text"])
+            self.assertIn("会議,0,,normal,,,done,,100,task", result["content"][0]["text"])
             project.assert_called_once_with(self.db, 3, USER)
             self.db.execute.return_value.fetchall.return_value[0]["description"] = "会" * (CSV_MAX_BYTES // 3)
             response = await self.rpc("tools/call", {"name": "export_tasks", "arguments": {"project_id": 3}})
@@ -209,6 +209,8 @@ class MCPTest(unittest.IsolatedAsyncioTestCase):
         for name, arguments in (
             ("administrator_permission", {"body": {"email": "test@example.com", "allowed": False}}),
             ("delete_project", {"project_id": 3, "confirm_name": "Test"}),
+            ("set_task_kind", {"project_id": 3, "task_id": 5,
+                               "body": {"task_kind": "group", "base_kind": "task", "base_version": 1}}),
             ("transfer_owner", {"project_id": 3, "body": {"user_id": 9}}),
             ("project_settings", {"project_id": 3, "body": {"public_intake": False}}),
             ("set_project_features", {"project_id": 3, "body": {"documents_enabled": True}}),

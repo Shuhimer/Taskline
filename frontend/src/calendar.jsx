@@ -1,3 +1,5 @@
+import { GroupIcon } from './ui'
+import { isGroup, progressLabel } from './task-kind'
 import { t, monthLabel } from './i18n.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { downloadWbsPng } from './wbs-png'
@@ -18,15 +20,17 @@ function rowColors(depth, hue) {
   }
 }
 
-function CalendarBar({ task, start, end, bounds, open }) {
-  if (!bounds) return <small className="cal-note">{task.planned_start || task.due_date ? t("Outside the selected period") : t("Unscheduled")}</small>
+function CalendarBar({ task, dates, start, end, bounds, open }) {
+  if (!bounds) return <small className="cal-note">{dates.planned_start || dates.due_date ? t("Outside the selected period") : t("Unscheduled")}</small>
   const { left, right } = bounds
-  const label = [task.planned_start && t("Start ") + task.planned_start, task.due_date && t("Due ") + task.due_date].filter(Boolean).join(' · ')
-  return <button className={'cal-bar ' + task.status} aria-label={task.title + ' · ' + label} title={label} onClick={open}
+  const label = isGroup(task)
+    ? t('Subtask range', '하위 일정 범위', 'サブタスクの日程') + ' · ' + [...new Set([dates.planned_start, dates.due_date])].join(' – ')
+    : [task.planned_start && t("Start ") + task.planned_start, task.due_date && t("Due ") + task.due_date].filter(Boolean).join(' · ')
+  return <button data-group={isGroup(task)} className={'cal-bar ' + task.status} aria-label={task.title + ' · ' + label} title={label} onClick={open}
     style={{ left: (left - start) / (end - start) * 100 + '%', width: (right - left) / (end - start) * 100 + '%' }} />
 }
 
-export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, toggle, openTask, scopeTaskId, onScreenDetails, screenCommand }) {
+export function WbsCalendar({ ranges, move, groupHues, options, rows, info, collapsed, toggle, openTask, scopeTaskId, onScreenDetails, screenCommand }) {
   const [range, setRange] = useState(() => currentRange(thisYear))
   const [draft, setDraft] = useState(range)
   const [scale,setScale] = useState('year')
@@ -41,7 +45,8 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
       setScale(screenCommand.period_mode)
     }
   }, [screenCommand])
-  const dates = rows.flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
+  const schedule = task => isGroup(task) ? (ranges.get(task.id) ?? {}) : task
+  const dates = rows.map(schedule).flatMap(t=>[t.planned_start,t.due_date]).filter(Boolean).sort()
   const auto = scale==='auto' && dates.length>0
   const periodStart = scale === 'auto' ? (dates[0] ?? null) : range[0]
   const periodEnd = scale === 'auto' ? (dates.at(-1) ?? null) : range[1]
@@ -49,7 +54,7 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
   const monthEnd = monthPosition(range[1]+'-01')+1
   const start = auto ? dayPosition(dates[0]) : monthStart
   const end = auto ? dayPosition(dates.at(-1),true) : monthEnd
-  const bars = new Map(rows.map(task => [task.id, taskBarBounds(task, start, end, auto ? dayPosition : monthPosition)]))
+  const bars = new Map(rows.map(task => [task.id, taskBarBounds(schedule(task), start, end, auto ? dayPosition : monthPosition)]))
   useTaskScreenDetails(onScreenDetails, { period_mode: scale, period_start: periodStart, period_end: periodEnd, scope_task_id: scopeTaskId }, rows,
     { periodTasks: rows.filter(task => bars.get(task.id)) })
   const today = new Date().toISOString().slice(0,10)
@@ -132,11 +137,11 @@ export function WbsCalendar({ move, groupHues, options, rows, info, collapsed, t
               {task.is_leaf ? <span className="cal-branch-slot" aria-hidden="true" /> : <button className="icon-button cal-branch-slot" aria-label={task.title + (collapsed.has(task.id) ? t(" · expand") : t(" · collapse"))} aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                 {collapsed.has(task.id) ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
               </button>}
-              <button className="cal-title" title={task.title + ' · ' + (task.overdue ? t("Overdue · ", "마감 지연 · ", "期限超過 · ") : '') + task.progress + '%'} onClick={() => openTask(task.id)}>
-                <small>{position.number}</small>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label={t("Overdue", "마감 지연", "期限超過")} />}{task.title}
-              </button><span className="cal-percent" aria-label={t("Progress")}>{Math.round(task.progress)}%</span>
+              <button className="cal-title" title={task.title + ' · ' + (task.overdue ? t("Overdue · ", "마감 지연 · ", "期限超過 · ") : '') + progressLabel(task)} onClick={() => openTask(task.id)}>
+                <small>{position.number}</small><GroupIcon task={task}/>{task.overdue && <ClockAlert className="due-icon" size={13} role="img" aria-label={t("Overdue", "마감 지연", "期限超過")} />}{task.title}
+              </button><span className="cal-percent" aria-label={t("Progress")}>{progressLabel(task)}</span>
             </div>
-            <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar bounds={bars.get(task.id)} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
+            <div className="cal-track">{todayRatio!=null && <span className="calendar-today-line" aria-hidden="true"/>}<CalendarBar dates={schedule(task)} bounds={bars.get(task.id)} task={task} start={start} end={end} open={() => openTask(task.id)} /></div>
           </div>
         })}
       </div>

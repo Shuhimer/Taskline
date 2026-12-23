@@ -71,6 +71,48 @@ class ProjectMetricsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({row['id']: row['overdue'] for row in dashboard.json()},
                          {ident: row['overdue'] for ident, row in projects.items()})
 
+    async def test_empty_and_nested_groups_do_not_count_or_break_ancestor_deadlines(self):
+        pid = await self.project('Folders')
+        base = f'/projects/{pid}'
+
+        async def group(parent=None):
+            response = await self.request('POST', base + '/tasks',
+                                          json={'title': 'Group', 'task_kind': 'group', 'parent_id': parent})
+            self.assertEqual(response.status_code, 201, response.text)
+            return response.json()['id']
+
+        empty = await group()
+        project = (await self.listings())[pid]
+        self.assertEqual((project['leaf_count'], project['todo'], project['progress']), (0, 0, None))
+        capability = (await self.request('GET', base + '/capabilities', params={'task_id': empty})).json()['task']
+        self.assertTrue(capability['is_leaf'])
+        self.assertFalse(capability['is_actionable'])
+        self.assertTrue(capability['actions']['delete'])
+        self.assertTrue(capability['actions']['add_child'])
+        for action in ('claim', 'release', 'reopen', 'reject', 'edit_schedule', 'set_progress'):
+            self.assertFalse(capability['actions'][action], action)
+
+        ordinary = self.task(pid)
+        container = await group(await group(await group(ordinary)))
+        leaf = self.task(pid, status='doing', progress=40, overdue=True, parent=container)
+        with app.connect() as db:
+            app.refresh_due_dates(db, pid)
+            app.notifications.send_deadline_reminders(db)
+            app.notifications.send_deadline_reminders(db)
+            reminders = db.execute("SELECT task_id FROM notifications WHERE project_id=%s AND kind='overdue'", (pid,))
+            self.assertEqual([row['task_id'] for row in reminders], [leaf])
+        project = (await self.listings())[pid]
+        self.assertEqual((project['leaf_count'], project['todo'], project['doing'], project['progress']), (1, 0, 1, 40))
+        self.assertEqual(project['overdue'], 2)
+        board = next(row for row in (await self.request('GET', '/dashboard')).json() if row['id'] == pid)
+        self.assertEqual((board['todo'], board['doing'], board['overdue']), (0, 1, 2))
+        self.assertEqual({row['id'] for row in board['deadlines']}, {ordinary, leaf})
+        for route in ('report', 'rollup'):
+            result = await self.request('GET', base + '/' + route)
+            self.assertEqual(result.status_code, 200, result.text)
+            counts = result.json()['totals']
+            self.assertEqual((counts['total'], counts['doing'], counts['overdue']), (1, 1, 1))
+
     async def test_requester_metrics_stay_scoped_when_project_is_archived(self):
         private = await self.project('Private')
         intake = await self.project('Intake', public=True)

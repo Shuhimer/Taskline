@@ -96,9 +96,11 @@ export async function readImport(file) {
       return {
         ...(values.key?.trim() && { key: values.key.trim() }),
         ...(values.depth?.trim() && { depth: Number(values.depth.trim()) }),
+        ...(values.task_kind?.trim() && { task_kind: values.task_kind.trim() }),
         title: readTextCell(values.title),
         parent_key: values.parent_key?.trim() || null,
         description: readTextCell(values.description) || '',
+        ...(values.task_kind?.trim() === 'task' && values.planned_start === '' && values.due_date === '' && {planned_start:null, due_date:null}),
         ...(values.planned_start?.trim() && { planned_start: values.planned_start.trim() }),
         ...(values.due_date?.trim() && { due_date: values.due_date.trim() }),
         priority: values.priority?.trim() || 'normal',
@@ -114,6 +116,12 @@ export function validateImport(tasks) {
     const row = index + 1
     const key = typeof task?.key === 'string' && task.key.trim()
     if (typeof task?.title !== 'string' || !task.title.trim()) throw new Error(t(`Enter a title in row ${row}.`, '데이터 ' + row + '행에 title을 입력하세요.', `${row}行目のtitleを入力してください。`))
+    if (task.task_kind != null && !['task','group'].includes(task.task_kind))
+      throw new Error(t(`Use task or group in row ${row}.`, `${row}행의 task_kind에는 task 또는 group을 입력하세요.`, `${row}行目のtask_kindにはtaskまたはgroupを指定してください。`))
+    if (task.task_kind === 'group' && task.priority && task.priority !== 'normal')
+      throw new Error(t(`Remove the group priority in row ${row}.`, `${row}행은 분류용 그룹이므로 우선순위를 비워주세요.`, `${row}行目はグループのため優先度を空にしてください。`))
+    if (task.task_kind === 'group' && (task.planned_start || task.due_date))
+      throw new Error(t(`Remove the group dates in row ${row}.`, `${row}행은 분류용 그룹이므로 시작일과 마감일을 비워주세요.`, `${row}行目はグループのため開始日と期限を空にしてください。`))
     for (const field of ['planned_start', 'due_date']) {
       const date = task[field]
       if (date == null) continue
@@ -140,15 +148,16 @@ export function validateImport(tasks) {
 }
 
 export function projectSampleCsv(tasks, positions) {
-  const columns = ['title','depth','description','priority','planned_start','due_date']
+  const columns = ['title','depth','description','priority','planned_start','due_date','task_kind']
   const escape = value => {
     const text = String(value ?? '')
     const literal = spreadsheetPrefix.test(text) ? '\u200B' + text : text
     return '"' + literal.replaceAll('"','""') + '"'
   }
   const rows = tasks.slice(0, 5).map(task => {
-    const sample = { ...task, depth: positions.get(task.id).depth }
-    // A group's derived deadline can precede its own start. Import derives it again from the children.
+    const sample = { task_kind: 'task', ...task, depth: positions.get(task.id).depth }
+    if (task.task_kind === 'group') sample.priority = ''
+    // A parent task's derived deadline can precede its own start. Import derives it again from the children.
     if (task.is_leaf === false && task.due_date && task.planned_start > task.due_date) sample.due_date = ''
     return columns.map(column => escape(sample[column])).join(',')
   })

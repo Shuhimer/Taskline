@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
@@ -24,6 +24,7 @@ Offset = Annotated[int, Field(ge=-3650, le=3650)]
 def models(main):
     """Pydantic models built from the app's shared field types."""
     class TemplateItem(BaseModel):
+        task_kind: Literal["task", "group"] = "task"
         title: main.Name
         description: main.Description = ""
         priority: main.Priority = "normal"
@@ -33,6 +34,9 @@ def models(main):
 
         @model_validator(mode="after")
         def ordered_offsets(self):
+            if self.task_kind == "group" and (
+                    self.priority != "normal" or self.start_offset is not None or self.due_offset is not None):
+                raise ValueError("A classification group cannot have a schedule or priority.")
             if None not in (self.start_offset, self.due_offset) and self.start_offset > self.due_offset:
                 raise ValueError("The due offset must not be before the start offset.")
             return self
@@ -58,6 +62,7 @@ def models(main):
         include_dates: bool = True
 
     class RuleFields(BaseModel):
+        task_kind: Literal["task"] = "task"
         name: main.Name
         cron: Annotated[str, Field(min_length=9, max_length=100)]
         timezone: Annotated[str, Field(min_length=1, max_length=64)] = "UTC"
@@ -77,6 +82,7 @@ def models(main):
             return self
 
     class RulePatch(BaseModel):
+        task_kind: Literal["task"] = "task"
         name: main.Name | None = None
         cron: Annotated[str, Field(min_length=9, max_length=100)] | None = None
         timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
@@ -94,16 +100,24 @@ def models(main):
 def instantiate(main, db, project, user_id, items, base, parent_id=None, rule_id=None):
     """Create the template's tasks under ``parent_id``; dates are offsets from ``base``. Returns the new top-level ids."""
     created, roots = [], []
-    for item in items:
+    # Top-level groups organize a template but are not recurring work themselves.
+    work_branches = set()
+    for index, item in enumerate(items):
         parent = created[item["parent"]] if item.get("parent") is not None else parent_id
         start = base + timedelta(days=item["start_offset"]) if item.get("start_offset") is not None else None
         due = base + timedelta(days=item["due_offset"]) if item.get("due_offset") is not None else None
-        data = main.TaskInput(title=item["title"], description=item.get("description", ""), priority=item.get("priority", "normal"),
+        kind = item.get("task_kind", "task")
+        data = main.TaskInput(title=item["title"], description=item.get("description", ""), task_kind=kind,
+                              priority=item.get("priority", "normal"),
                               planned_start=start, due_date=due, parent_id=parent)
         task = main.create_task_in_db(db, project["id"], data, project, user_id)
         created.append(task["id"])
         if item.get("parent") is None:
             roots.append(task["id"])
+        if item.get("parent") in work_branches:
+            work_branches.add(index)
+        elif kind == "task":
+            work_branches.add(index)
             if rule_id is not None:
                 db.execute("UPDATE tasks SET recurring_rule_id=%s WHERE id=%s", (rule_id, task["id"]))
     return roots
@@ -152,8 +166,13 @@ def generate(main, db, rule, now):
             skip = "pause:project_archived"
         elif project is None or project["role"] not in ("admin", "developer"):
             skip = "disable:author_no_access"
-        elif rule["skip_if_open"] and db.execute("""SELECT 1 FROM tasks WHERE recurring_rule_id=%s AND status IN ('todo','doing') LIMIT 1""",
-                                                  (rule["id"],)).fetchone():
+        elif rule["skip_if_open"] and db.execute("""WITH RECURSIVE previous AS (
+                SELECT id, status, task_kind FROM tasks WHERE recurring_rule_id=%s
+                UNION
+                SELECT t.id, t.status, t.task_kind FROM tasks t JOIN previous p ON t.parent_id=p.id
+            )
+            SELECT 1 FROM previous p WHERE p.task_kind='task' AND p.status IN ('todo','doing')
+              AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=p.id) LIMIT 1""", (rule["id"],)).fetchone():
             skip = "pause:previous_open"
     roots = []
     if skip is None:
@@ -246,6 +265,12 @@ def router_for(main):
             raise HTTPException(404, "Template not found.")
         return row
 
+    def require_recurring_work(items):
+        parents = {item.get("parent") for item in items}
+        if not any(index not in parents and item.get("task_kind", "task") == "task"
+                   for index, item in enumerate(items)):
+            raise HTTPException(422, "A recurring template needs at least one actionable task.")
+
     def template_summary(row, project, user):
         return {"id": row["id"], "name": row["name"], "item_count": len(row["items"]), "created_by": row["created_by"],
                 "created_by_name": row.get("created_by_name"), "can_edit": may_change(project, user, row), "updated_at": row["updated_at"]}
@@ -286,8 +311,11 @@ def router_for(main):
             row = template_row(db, project_id, template_id)
             if not may_change(project, user, row):
                 raise HTTPException(403, "Only the template's author or a project owner can change it.")
+            items = dump(data.items)
+            if db.execute("SELECT 1 FROM recurring_rules WHERE template_id=%s LIMIT 1", (template_id,)).fetchone():
+                require_recurring_work(items)
             db.execute("UPDATE task_templates SET name=%s, items=%s::jsonb, updated_at=now() WHERE id=%s",
-                       (data.name, json.dumps(dump(data.items)), template_id))
+                       (data.name, json.dumps(items), template_id))
 
     @router.delete("/api/projects/{project_id}/templates/{template_id}", status_code=204)
     def delete_template(project_id: TaskId, template_id: TaskId, user: User):
@@ -309,18 +337,21 @@ def router_for(main):
                 raise HTTPException(409, "A project can have up to 50 templates.")
             main.get_task(db, project_id, data.task_id)
             rows = db.execute("""WITH RECURSIVE tree AS (
-                    SELECT id,parent_id,title,description,priority,planned_start,due_date,sort_position,0 AS depth FROM tasks WHERE project_id=%s AND id=%s
+                    SELECT id,parent_id,title,description,priority,planned_start,due_date,task_kind,sort_position,0 AS depth FROM tasks WHERE project_id=%s AND id=%s
                   UNION ALL
-                    SELECT c.id,c.parent_id,c.title,c.description,c.priority,c.planned_start,c.due_date,c.sort_position,tree.depth+1
+                    SELECT c.id,c.parent_id,c.title,c.description,c.priority,c.planned_start,c.due_date,c.task_kind,c.sort_position,tree.depth+1
                     FROM tasks c JOIN tree ON c.parent_id=tree.id WHERE c.project_id=%s)
                 SELECT * FROM tree ORDER BY depth,sort_position,id""", (project_id, data.task_id, project_id)).fetchall()
             if len(rows) > MAX_ITEMS:
                 raise HTTPException(422, "A template can have up to 100 tasks.")
             base = rows[0]["planned_start"] or rows[0]["due_date"]
+            if rows[0]["task_kind"] == "group":
+                base = min((d for row in rows if (d := row["planned_start"] or row["due_date"])), default=None)
             position = {row["id"]: index for index, row in enumerate(rows)}
             items = []
             for row in rows:
                 item = {"title": row["title"], "description": row["description"], "priority": row["priority"],
+                        "task_kind": row["task_kind"],
                         "parent": position.get(row["parent_id"]) if row["id"] != data.task_id else None}
                 if data.include_dates and base:
                     item["start_offset"] = (row["planned_start"] - base).days if row["planned_start"] else None
@@ -377,7 +408,7 @@ def router_for(main):
                 raise HTTPException(409, "This project is archived.")
             check_schedule(data.cron, data.timezone)
             if data.template_id is not None:
-                template_row(db, project_id, data.template_id)
+                require_recurring_work(template_row(db, project_id, data.template_id)["items"])
             if db.execute("SELECT count(*) AS n FROM recurring_rules WHERE project_id=%s", (project_id,)).fetchone()["n"] >= MAX_RULES:
                 raise HTTPException(409, "A project can have up to 50 recurring rules.")
             following = cron.Cron(data.cron).next_after(datetime.now(timezone.utc), data.timezone)
@@ -400,7 +431,7 @@ def router_for(main):
             changes = data.model_dump(exclude_unset=True)
             merged = {**row, **changes}
             if "template_id" in changes and changes["template_id"] is not None:
-                template_row(db, project_id, changes["template_id"])
+                require_recurring_work(template_row(db, project_id, changes["template_id"])["items"])
                 merged["title"] = None
             if merged["template_id"] is None and not merged["title"]:
                 raise HTTPException(422, "Choose a template or enter a task title.")

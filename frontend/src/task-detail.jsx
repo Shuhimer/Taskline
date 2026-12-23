@@ -1,8 +1,9 @@
 import React from 'react'
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react'
 import { projectSampleCsv, readImport, validateImport, api } from './api'
+import { isGroup, isWorkLeaf, progressLabel, subtaskRanges } from './task-kind'
 import { t, locale } from './i18n'
-import { ArrowDown, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
+import { ArrowDown, Folder, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
 import { ScheduleFields, TaskRelations } from './task-relations'
 import { TaskAutoSaveForm, TaskSaveProvider } from './task-autosave'
 import { CommentBody, MentionTextarea } from './mentions'
@@ -17,6 +18,8 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
   const [parentId, setParentId] = useState(initialParent ? String(initialParent) : '')
   const info = branchInfo(tasks)
   const isImport = kind === 'import'
+  const [taskKind, setTaskKind] = useState('task')
+  const group = allowParent && taskKind === 'group'
 
   const [preview, setPreview] = useState(null)
   const [attachments, setAttachments] = useState([])
@@ -62,10 +65,12 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
       const body = isImport ? { ...preview } : {
         title: form.get('title'),
         description: form.get('description'),
-        priority: form.get('priority'),
         tag_ids: form.getAll('tag_ids').map(Number),
-        planned_start: form.get('planned_start') || null,
-        due_date: form.get('due_date') || null,
+        ...(group ? { task_kind: 'group' } : {
+          priority: form.get('priority'),
+          planned_start: form.get('planned_start') || null,
+          due_date: form.get('due_date') || null,
+        }),
       }
       if (parentId) body.parent_id = Number(parentId)
       const files = isImport ? [] : attachments
@@ -88,15 +93,27 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
           <a className="inline-link" href={t("/tasks-example.csv")} download><ArrowDown size={16} />{t(" Download sample CSV")}</a>}
           <p className="muted">{t("Only title is required. List parents first and use depth 0 (root), 1 (child), or 2 (grandchild) to create a hierarchy.")}</p>
           <p className="muted">{t("Enter planned_start and due_date as YYYY-MM-DD, for example 2026-12-01. Import up to 500 tasks at a time; each upload creates new tasks.")}</p>
+          <p className="muted">{t('Use task_kind=group for groups and leave both dates blank.', '분류용 그룹은 task_kind에 group을 입력하고 시작일과 마감일은 비워주세요.', 'グループは task_kind に group を指定し、開始日と期限を空にしてください。')}</p>
           <label>{t("CSV or JSON file")}<input name="file" type="file" accept=".csv,.json,text/csv,application/json" required onChange={e => previewFile(e.target.files[0])} /></label>
           {preview && <p role="status" className="import-preview">{t("Importing ")}{preview.tasks.length}{t(" tasks · root tasks in file: ")}{preview.tasks.filter(t => !t.parent_key && !t.depth).length}{t(" · subtasks: ")}{preview.tasks.filter(t => t.parent_key || t.depth).length}{t(" tasks", "건", "件")}</p>}
         </> : <>
+          {allowParent && <fieldset className="task-kind-choice">
+            <legend className="sr-only">{t('Task type', '태스크 유형', 'タスクの種類')}</legend>
+            {['task', 'group'].map(type => <label key={type}>
+              <input type="radio" name="task_kind" value={type} checked={taskKind === type} onChange={() => setTaskKind(type)} />
+              {type === 'group' ? <><Folder size={16} />{t('Group', '분류용 그룹', 'グループ')}</> : t('Regular task', '일반 태스크', '通常タスク')}
+            </label>)}
+          </fieldset>}
+          {group && <small className="muted">{t('A group tracks subtask progress without its own deadline or assignee.', '자체 마감일과 담당자 없이 하위 태스크의 진행률을 집계합니다.', 'グループに期限や担当者はなく、サブタスクの進捗を集計します。')}</small>}
           <label>{t("Task title", "태스크 제목", "タスクのタイトル")}<input name="title" required maxLength="120" placeholder={t("e.g. Implement sign-in screen")} data-initial-focus /></label>
           <label>{t("Description ")}<span className="muted">{t("(optional)")}</span><textarea placeholder={t("Markdown supported", "Markdown 사용 가능", "Markdown 対応")} name="description" rows="3" maxLength="2000" /></label>
-          <ScheduleFields />
+          <fieldset className="task-kind-schedule" hidden={group} disabled={group}>
+            <legend className="sr-only">{t('Schedule and priority', '일정과 우선순위', '日程と優先度')}</legend>
+            <ScheduleFields />
           <label>{t("Priority")}<span className="select-wrap"><select name="priority" defaultValue="normal">
             {Object.entries(priorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select><ChevronDown size={16} /></span></label>
+          </fieldset>
           {!!tags.length && <fieldset className="new-task-tags"><legend>{t("Tags (optional)")}</legend>{tags.map(tag=><label key={tag.id}><input type="checkbox" name="tag_ids" value={tag.id}/>{tag.name}</label>)}</fieldset>}
           <div className="create-attachments"><span>{t('Attachments (optional)', '첨부파일 (선택)', '添付ファイル（任意）')}</span>
             <div className="attachment-picker-row"><label className="button secondary attachment-picker"><Paperclip size={15} />
@@ -123,7 +140,7 @@ export function TaskForm({ tags, tasks, allowParent, kind, initialParent, close,
         {error && <p className="error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="button secondary" onClick={closeSafely} disabled={busy}>{t("Cancel")}</button>
-          <button className="button primary" disabled={busy || (isImport && !preview)}>{busy ? t('Saving…', '저장 중…', '保存中…') : isImport ? t("Import") : t("Create task", "태스크 만들기", "タスクを作成")}</button>
+          <button className="button primary" disabled={busy || (isImport && !preview)}>{busy ? t('Saving…', '저장 중…', '保存中…') : isImport ? t("Import") : group ? t('Create group', '그룹 만들기', 'グループを作成') : t("Create task", "태스크 만들기", "タスクを作成")}</button>
         </div>
       </form>
     </Dialog>
@@ -266,12 +283,30 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
     setSaveNote(null)
     try {
       await api(path+'/tasks/'+task.id+'/'+field,{method:'PUT',body})
-      await refresh()
+      await refresh({ fresh: true, throwOnError: true })
       setSaveNote({text:t("Saved.")})
     } catch(error) { setSaveNote({text:error.message,error:true}) }
     finally {setSaving(false)}
   }
-  const activeLeaf = task.is_leaf && task.status==='doing'
+  const group = isGroup(task)
+  const range = group ? subtaskRanges(tasks).get(task.id) : null
+  const activeLeaf = isWorkLeaf(task) && task.status === 'doing'
+  const mayConvert = !user.guest && data.project.role === 'admin' && !task.recurring_rule_id &&
+    (group || !task.is_leaf || (task.status === 'todo' && !task.assignee_id))
+  function convert() {
+    const prior = [task.planned_start, task.due_date].filter(Boolean).join(' – ')
+    const warning = group
+      ? task.is_leaf
+        ? t('Convert this group to an unscheduled task in the queue?', '이 그룹을 일정이 없는 대기 태스크로 전환할까요?', 'このグループを日程未定の未着手タスクに変更しますか？')
+        : t('Convert to a regular parent task? Its deadline will follow its subtasks.', '일반 상위 태스크로 전환할까요? 하위 태스크에 따라 마감일이 설정됩니다.', '通常の親タスクに変更しますか？サブタスクから期限を設定します。')
+      : t('Convert to a group? This clears its dates and priority and excludes it from workload counts. Subtasks and files will be kept.', '분류용 그룹으로 전환할까요? 자체 일정과 우선순위를 지우고 업무 집계에서 제외합니다. 하위 태스크와 첨부는 유지됩니다.', 'グループに変更しますか？自身の日程と優先度は削除され、業務件数から除外されます。サブタスクと添付は保持されます。')
+    const parent = tasks.find(item => item.id === task.parent_id)
+    const impact = parent && t(`Recalculate the branch under “${parent.title}”.`,
+      `‘${parent.title}’ 아래의 집계를 다시 계산합니다.`, `「${parent.title}」配下を再集計します。`)
+    if (window.confirm([task.title, warning, prior, impact].filter(Boolean).join('\n'))) {
+      void saveField('kind', {task_kind:group ? 'task' : 'group', base_kind:task.task_kind, base_version:task.kind_version})
+    }
+  }
   const [copyStatus, setCopyStatus] = useState('')
   const shareUrl = new URL(path + '?task=' + task.id, location.origin).href
   async function copyLink() {
@@ -288,12 +323,19 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       <div className="detail-labels">
         {copyStatus === 'copied' && <small role="status">{t("Copied.")}</small>}
         {copyStatus === 'manual' && <input aria-label={t("Task sharing link")} readOnly value={shareUrl} autoFocus onFocus={e => e.target.select()} />}
-        <span className="task-code">{taskCode(task.id)}</span><TaskStatus status={task.status} />
+        <span className="task-code">{taskCode(task.id)}</span>
+        {group && <span className="group-badge"><Folder size={15}/>{t('Group', '분류용 그룹', 'グループ')}</span>}
+        <TaskStatus status={task.status} task={task} />
         {actionNotice && !actionNotice.error && <small role="status">{actionNotice.message}</small>}
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
       </div>
       <div className="task-overview">
-      <dl className="task-facts">
+      {group ? <dl className="task-facts group-facts">
+        <div><dt>{t("Progress")}</dt><dd>{task.progress != null && <Progress value={task.progress} label={t("Task progress")} />}{progressLabel(task)}</dd></div>
+        <div><dt>{t('Completed tasks', '완료한 업무', '完了タスク')}</dt><dd>{task.completed} / {task.total}</dd></div>
+        <div><dt>{t('Subtask range', '하위 일정 범위', 'サブタスクの日程')}</dt><dd>{range
+          ? [...new Set([range.planned_start, range.due_date])].join(' – ') : t('Unscheduled', '일정 미정', '未定')}</dd></div>
+      </dl> : <><dl className="task-facts">
         <div><dt>{t("Assignee")}</dt><dd>{activeLeaf && data.project.role==='admin' ? <select aria-label={t("Change assignee")} value={task.assignee_id} disabled={saving}
           onChange={e=>saveField('assignee',{user_id:Number(e.target.value)})}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select> : task.assignee_name || t("Unassigned")}</dd></div>
         {task.status !== 'rejected' && <div><dt>{t("Progress")}</dt><dd><Progress value={task.progress} label={t("Task progress")} />{activeLeaf && !user.guest && task.assignee_id===user.id ?
@@ -311,7 +353,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
           await refresh()
         }}><ScheduleFields task={task} /></TaskAutoSaveForm>
         {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
-      </div>}
+      </div>}</>}
       </div>
       {saveNote && <small role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
@@ -325,7 +367,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         <Attachments user={user} thread={thread} />
         {data.project.documents_enabled && (!user.guest || user.viewer) && <React.Suspense fallback={null}><TaskDocuments key={task.id} path={path} task={task} readOnly={!!user.viewer} /></React.Suspense>}
         {thread.error && <p className="error" role="alert">{thread.error}</p>}
-        <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>
+        {!group && <div className="schedule-summary">{t("Actual start ")}{task.started_at ? commentDate.format(new Date(task.started_at)) : '—'}{t("  · Actual end ")}{task.ended_at ? commentDate.format(new Date(task.ended_at)) : '—'}</div>}
         {!user.guest && <TaskControls task={task} path={path} data={data} refresh={refresh} close={close} />}
         <TaskRelations task={task} tasks={tasks} info={info} openTask={id => { void afterSaves(() => openTask(id)) }} editable={!user.guest} base={path + '/tasks/' + task.id} refresh={refresh} />
         </section>
@@ -337,6 +379,9 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       </div>
       </div>
         <div className="detail-actions">
+          {mayConvert && <button className="date-link convert-kind" disabled={saving || busy} onClick={() => { void afterSaves(convert) }}>
+            {group ? t('Convert to task', '일반 태스크로 전환', '通常タスクに変更') : t('Convert to group', '분류용 그룹으로 전환', 'グループに変更')}
+          </button>}
           {onTransfer && <button className="button secondary" onClick={() => { void afterSaves(() => onTransfer([task.id])) }}>{t('Transfer task', '태스크 이동', 'タスクを移動')}</button>}
           {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => { void afterSaves(() => newTask(task.id)) }}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />

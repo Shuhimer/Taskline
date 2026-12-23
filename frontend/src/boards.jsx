@@ -1,3 +1,4 @@
+import { isGroup, isWorkLeaf, progressLabel, subtaskRanges } from './task-kind'
 import React from 'react'
 import { Plus, Ban, Check, GripVertical, GitBranch, Search, UsersRound, ChevronRight, ClipboardList, ChevronDown } from 'lucide-react'
 import { t } from './i18n'
@@ -6,11 +7,11 @@ import { useState, useRef, useEffect } from 'react'
 import { textMatcher } from './search'
 import { useTaskScreenDetails } from './task-screen'
 import { visibleGroupHues, randomGroupHues } from './wbs-colors'
-import { Avatar, Empty, Progress, TaskStatus, priorityLabels, statuses, taskCode } from './ui'
+import { GroupIcon, Avatar, Empty, Progress, TaskStatus, priorityLabels, statuses, taskCode } from './ui'
 import { Description, WbsCalendar } from './lazy'
 
 export function ActionButtons({ task, user, onAction, busy, detail = false }) {
-  if (!task.is_leaf || user.guest) return null
+  if (!isWorkLeaf(task) || user.guest) return null
   if (task.status === 'todo') {
     return <div className="task-actions">
       <button className="task-action claim" disabled={busy} onClick={() => onAction(task.id, 'claim')}><Plus size={15} />{t(" Claim task")}</button>
@@ -28,7 +29,7 @@ export function ActionButtons({ task, user, onAction, busy, detail = false }) {
 }
 
 export function canDropTask(task, user, status) {
-  if (!task?.is_leaf || user.guest) return false
+  if (!isWorkLeaf(task) || user.guest) return false
   const ownWork = task.status === 'doing' && task.assignee_id === user.id
   return { done: ownWork, todo: ownWork, doing: task.status === 'todo', rejected: task.status === 'todo' || ownWork }[status]
 }
@@ -74,10 +75,10 @@ export function Board({ onScreenDetails, tasks, byId, user, onAction, busyId, op
   const [hoverTarget, setHoverTarget] = useState(null)
   const draggedId = useRef(null)
   const matchesText = textMatcher(search)
-  const leaves = tasks.filter((task) => task.is_leaf && (task.status === 'todo' || task.status === 'doing') && (!mine || task.assignee_id === user.id) &&
+  const leaves = tasks.filter((task) => isWorkLeaf(task) && (task.status === 'todo' || task.status === 'doing') && (!mine || task.assignee_id === user.id) &&
     matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
   const columns = statuses.slice(0, 2).map(status => ({ ...status, cards: leaves.filter(task => task.status === status.id) }))
-  const archive = statuses.slice(2).map(status => ({ ...status, count: tasks.filter(task => task.is_leaf && task.status === status.id).length }))
+  const archive = statuses.slice(2).map(status => ({ ...status, count: tasks.filter(task => isWorkLeaf(task) && task.status === status.id).length }))
   useTaskScreenDetails(onScreenDetails, {
     view: 'board', search: search.slice(0, 500), mine_only: mine,
     ...Object.fromEntries(archive.map(({ id, count }) => [id + '_count', count])),
@@ -200,13 +201,13 @@ export function useBranches(tasks) {
 export function Tree({ onScreenDetails, move, tasks, info, openTask, newTask, filters }) {
   const [leafOnly, setLeafOnly] = useState(false)
   const { collapsed, toggle, hidden } = useBranches(tasks)
-  const rows = tasks.filter(task => leafOnly ? task.is_leaf : !hidden.has(task.id))
+  const rows = tasks.filter(task => leafOnly ? isWorkLeaf(task) : !hidden.has(task.id))
   useTaskScreenDetails(onScreenDetails, { view: 'tree', leaf_only: leafOnly }, rows)
   return (
     <>
       <div className="view-heading"><div><h2>{t("Task tree")}</h2><p>{t("Organize work into a hierarchy and add subtasks.")}</p></div><div className="inline-filters">{filters}<label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={e => setLeafOnly(e.target.checked)} />{t("Leaf tasks only")}</label></div></div>
-      {!tasks.length && <Empty icon={GitBranch} title={t("No tasks to display.")} text={t("Add a task or include done and rejected tasks.")} />}
-      <div className="tree-list" role="region" aria-label={t("Task hierarchy")} tabIndex={0}>{tasks.filter(task => task.parent_id === null).map((root) => (
+      {!rows.length && <Empty icon={GitBranch} title={t("No tasks to display.")} text={t("Add a task or include done and rejected tasks.")} />}
+      <div className="tree-list" role="region" aria-label={t("Task hierarchy")} tabIndex={0}>{tasks.filter(task => task.parent_id === null && (!leafOnly || rows.some(row => info.positions.get(row.id).root === task.id))).map((root) => (
         <section key={root.id} className="tree-group" aria-label={root.title}>
           {rows.filter(task => info.positions.get(task.id).root === root.id).map((task) => {
             const { depth } = info.positions.get(task.id)
@@ -214,15 +215,16 @@ export function Tree({ onScreenDetails, move, tasks, info, openTask, newTask, fi
               <div {...orderProps(task,tasks,move)} data-overdue={task.overdue} key={task.id} className={'tree-row' + (depth === 0 ? ' tree-root' : '')} style={{ '--indent': leafOnly ? 0 : Math.min(depth, 8) }}>
                 <div className="tree-name">
                   {move && <GripVertical className="order-grip" size={15} aria-hidden="true" />}
-                  {task.is_leaf ? <span className="tree-leaf"><ClipboardList size={17} /></span> :
+                  {task.is_leaf ? <span className="tree-leaf">{isGroup(task) ? <GroupIcon task={task}/> : <ClipboardList size={17} />}</span> :
                     <button className="icon-button tree-toggle" aria-label={task.title + (collapsed.has(task.id) ? t(" Expand") : t(" Collapse"))}
                       aria-expanded={!collapsed.has(task.id)} onClick={() => toggle(task.id)}>
                       {collapsed.has(task.id) ? <ChevronRight size={19} /> : <ChevronDown size={19} />}
                     </button>}
+                  {!task.is_leaf && <GroupIcon task={task}/>}
                   <button className="card-title" onClick={() => openTask(task.id)}>{task.title}</button>
                 </div>
                 <div className="tree-meta"><Badges task={task} />
-                  <TaskStatus status={task.status} /><span className="tree-percent">{task.progress}%</span>
+                  <TaskStatus task={task} status={task.status} /><span className="tree-percent">{progressLabel(task)}</span>
                   <button className="icon-button add-child" title={t("Add subtask")} aria-label={task.title + t(" Add subtask")} disabled={!newTask || (task.is_leaf && ['doing', 'rejected'].includes(task.status))} onClick={() => newTask(task.id)}><Plus size={18} /></button>
                 </div>
               </div>
@@ -267,14 +269,14 @@ export function Wbs({ move, tasks, info, openTask, filters, onScreenDetails, scr
           {tasks.filter((task) => !task.is_leaf).map((task) => <option key={task.id} value={task.id}>{info.positions.get(task.id).number} · {task.title}</option>)}
         </select><ChevronDown size={16} /></span></label></div>
   )
-  return <React.Suspense fallback={<p role="status" className="muted">{t('Loading…', '불러오는 중…', '読み込み中…')}</p>}><WbsCalendar groupHues={groupHues} move={move} options={options} rows={rows} info={info} scopeTaskId={selected?.id ?? null} onScreenDetails={onScreenDetails} screenCommand={screenCommand}
+  return <React.Suspense fallback={<p role="status" className="muted">{t('Loading…', '불러오는 중…', '読み込み中…')}</p>}><WbsCalendar ranges={subtaskRanges(scoped)} groupHues={groupHues} move={move} options={options} rows={rows} info={info} scopeTaskId={selected?.id ?? null} onScreenDetails={onScreenDetails} screenCommand={screenCommand}
     collapsed={collapsed} toggle={toggle} openTask={openTask} /></React.Suspense>
 }
 
 export function Team({ onScreenDetails, tasks, members, user, openTask, filters }) {
   const byUser = new Map()
   for (const task of tasks) {
-    if (!task.is_leaf || task.status === 'todo') continue
+    if (!isWorkLeaf(task) || task.status === 'todo') continue
     const active = byUser.get(task.assignee_id) ?? []
     active.push(task)
     byUser.set(task.assignee_id, active)

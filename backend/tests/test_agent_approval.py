@@ -77,6 +77,25 @@ class ApprovalPostgresTest(unittest.TestCase):
         self.assertEqual(self.task_count(), 1)
         self.assertEqual(app.get_agent_history(self.users[1], self.project)[0]["applied"], [0])
 
+    def test_group_conversion_rechecks_current_administrator_on_apply(self):
+        item = app.create_task(self.project, app.TaskInput(title="Category"), self.users[1])
+        detail = app.get_task_detail(self.project, item["id"], self.users[1])
+        proposal = {"name": "set_task_kind", "method": "PUT",
+                    "path": f"/api/projects/{self.project}/tasks/{item['id']}/kind",
+                    "body": {"task_kind": "group", "base_kind": "task", "base_version": detail["kind_version"]}}
+        with app.connect() as db:
+            db.execute("UPDATE agent_history SET payload=jsonb_set(payload, '{proposals}', %s::jsonb) WHERE id=%s",
+                       (json.dumps([proposal]), self.entry))
+        self.assertEqual(self.apply().status_code, 404)
+        with app.connect() as db:
+            db.execute("UPDATE project_members SET role='admin' WHERE project_id=%s AND user_id=%s",
+                       (self.project, self.ids[1]))
+        response = self.apply()
+        self.assertEqual(response.status_code, 200, response.text)
+        updated = app.get_task_detail(self.project, item["id"], self.users[1])
+        self.assertEqual(updated["task_kind"], "group")
+        self.assertIsNone(updated["due_date"])
+
     def test_pending_reservation_prevents_a_second_dispatch(self):
         with app.connect() as db:
             db.execute("INSERT INTO agent_approvals VALUES (%s,0,'pending')", (self.entry,))

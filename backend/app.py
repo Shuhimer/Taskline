@@ -95,7 +95,15 @@ class ScheduleUpdate(TaskSchedule):
     base_due_date: date | None = None
 
 
+class TaskKindChange(BaseModel):
+    task_kind: Literal['task', 'group']
+    base_kind: Literal['task', 'group']
+    base_version: int = Field(ge=1)
+
+
 class TaskFields(TaskSchedule):
+    task_kind: Literal['task', 'group'] = 'task'
+
     @model_validator(mode="after")
     def valid_interval(self):
         if self.planned_start and self.due_date and self.planned_start > self.due_date:
@@ -104,6 +112,10 @@ class TaskFields(TaskSchedule):
 
     @model_validator(mode="after")
     def default_new_schedule(self):
+        if self.task_kind == 'group':
+            if self.planned_start or self.due_date or self.priority != 'normal':
+                raise ValueError("Groups cannot have a schedule or priority.")
+            return self
         if not self.model_fields_set.intersection({"planned_start", "due_date"}):
             self.planned_start = self.due_date = date.today()
         return self
@@ -461,7 +473,7 @@ def scope_sql(project="t.project_id", task="t.id"):
 
 def get_task(db, project_id, task_id):
     task = db.execute(
-        "SELECT id, status, assignee_id FROM tasks t WHERE project_id = %s AND id = %s" + scope_sql(),
+        "SELECT id, status, assignee_id, task_kind, kind_version, recurring_rule_id FROM tasks t WHERE project_id = %s AND id = %s" + scope_sql(),
         (project_id, task_id),
     ).fetchone()
     if task is None:
@@ -480,7 +492,7 @@ def prepare_parent(db, project_id, parent_id):
     if parent_id is None:
         return
     parent = get_task(db, project_id, parent_id)
-    if has_children(db, project_id, parent_id):
+    if parent["task_kind"] == "group" or has_children(db, project_id, parent_id):
         return
     if parent["status"] == "doing":
         raise HTTPException(409, "Complete or release the active task first.")
@@ -495,9 +507,9 @@ def refresh_due_dates(db, project_id):
 
 def insert_task(db, project_id, parent_id, data, created_by=None):
     return db.execute(
-        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position, created_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s,(SELECT coalesce(max(sort_position),0)+1 FROM tasks WHERE project_id=%s),%s) RETURNING id""",
-        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date, project_id, created_by),
+        """INSERT INTO tasks (project_id, parent_id, title, description, priority, planned_start, due_date, sort_position, created_by, task_kind)
+        VALUES (%s, %s, %s, %s, %s, %s, %s,(SELECT coalesce(max(sort_position),0)+1 FROM tasks WHERE project_id=%s),%s,%s) RETURNING id""",
+        (project_id, parent_id, data.title, data.description, data.priority, data.planned_start, data.due_date, project_id, created_by, data.task_kind),
     ).fetchone()
 
 
@@ -513,17 +525,28 @@ def summarize(tasks):
         ordered.append(task)
         stack.extend(reversed(children[task["id"]]))
 
+    # Pass sums and counts through groups. A normal branch contributes one
+    # value to its parent regardless of how many tasks it contains.
+    contributions = {}
+    work_leaves = {}
     for task in reversed(ordered):
         subtasks = children[task["id"]]
         task["is_leaf"] = not subtasks
-        if subtasks:
+        group = task.get("task_kind") == "group"
+        task["is_actionable"] = not group and not subtasks
+        leaves = sum(work_leaves[c["id"]] for c in subtasks) if subtasks else int(not group)
+        work_leaves[task["id"]] = leaves
+        if subtasks or group:
             task["total"] = sum(child["total"] for child in subtasks)
             task["completed"] = sum(child["completed"] for child in subtasks)
             task["active"] = sum(child["active"] for child in subtasks)
             task["assignee_id"] = task["assignee_name"] = None
             task["started_at"] = min((c["started_at"] for c in subtasks if c["started_at"]), default=None)
-            task["ended_at"] = max(c["ended_at"] for c in subtasks) if all(c["ended_at"] for c in subtasks) else None
-            if task["total"] == 0:
+            ends = [c["ended_at"] for c in subtasks if work_leaves[c["id"]]]
+            task["ended_at"] = max(ends) if ends and all(ends) else None
+            if not leaves:
+                task["status"] = "todo"
+            elif task["total"] == 0:
                 task["status"] = "rejected"
             elif task["completed"] == task["total"]:
                 task["status"] = "done"
@@ -535,21 +558,28 @@ def summarize(tasks):
             task["total"] = int(task["status"] != "rejected")
             task["completed"] = int(task["status"] == "done")
             task["active"] = int(task["status"] == "doing")
-        if subtasks:
-            children_in_scope = [child for child in subtasks if child["total"]]
-            task["progress"] = sum(child["progress"] for child in children_in_scope) / len(children_in_scope) if children_in_scope else 0
+        if subtasks or group:
+            value = sum(contributions[c["id"]][0] for c in subtasks)
+            weight = sum(contributions[c["id"]][1] for c in subtasks)
+            task["progress"] = value / weight if weight else (None if group else 0)
+            if group:
+                contributions[task["id"]] = (value, weight)
         else:
             task["progress"] = 100 if task["status"] == "done" else task["manual_progress"] if task["status"] == "doing" else 0
+        if not group:
+            contributions[task["id"]] = (task["progress"], 1) if task["total"] else (0, 0)
         for key in ("comment_count", "attachment_count"):
             task[key] += sum(child[key] for child in subtasks)
         task["overdue"] = bool(task["due_date"] and task["due_date"] < date.today() and task["status"] in ("todo","doing"))
 
     roots = children[None]
     totals = {key: sum(root[key] for root in roots) for key in ("total", "completed", "active")}
-    active_roots = [task for task in roots if task["total"]]
-    totals["progress"] = round(sum(task["progress"] for task in active_roots) / len(active_roots), 1) if active_roots else 0
+    value = sum(contributions[root["id"]][0] for root in roots)
+    weight = sum(contributions[root["id"]][1] for root in roots)
+    totals["progress"] = round(value / weight, 1) if weight else 0
     for task in ordered:
-        task["progress"] = round(task["progress"], 1)
+        if task["progress"] is not None:
+            task["progress"] = round(task["progress"], 1)
     return ordered, totals
 
 
@@ -563,7 +593,7 @@ def lookup_task_rows(db, project_id, ids):
             UNION ALL SELECT s.root_id,t.id FROM subtree s JOIN tasks t ON t.parent_id=s.id
         ), nodes AS (SELECT DISTINCT id FROM subtree),
         leaves AS (
-            SELECT t.id,t.parent_id,t.status,t.manual_progress,t.started_at,t.ended_at
+            SELECT t.id,t.parent_id,t.task_kind,t.status,t.manual_progress,t.started_at,t.ended_at
             FROM nodes n JOIN tasks t ON t.id=n.id
             WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id)
         ), leaf_up(id,leaf_id) AS (
@@ -571,21 +601,31 @@ def lookup_task_rows(db, project_id, ids):
             UNION ALL SELECT p.id,u.leaf_id FROM leaf_up u JOIN tasks t ON t.id=u.id
                 JOIN nodes p ON p.id=t.parent_id
         ), stats AS (
-            SELECT u.id, count(*) FILTER (WHERE l.status<>'rejected') AS total,
+            SELECT u.id, count(*) FILTER (WHERE l.task_kind='task') AS work_leaves,
+                count(*) FILTER (WHERE l.task_kind='task' AND l.status<>'rejected') AS total,
                 count(*) FILTER (WHERE l.status='done') AS completed,
                 count(*) FILTER (WHERE l.status='doing') AS active,
                 min(l.started_at) AS started_at,
-                CASE WHEN count(*) FILTER (WHERE l.ended_at IS NULL)=0 THEN max(l.ended_at) END AS ended_at
+                CASE WHEN count(*) FILTER (WHERE l.ended_at IS NULL AND l.task_kind='task')=0 THEN max(l.ended_at) END AS ended_at
             FROM leaf_up u JOIN leaves l ON l.id=u.leaf_id GROUP BY u.id
+        ), contributors(parent_id) AS (
+            -- Each active ordinary branch contributes to its parent and
+            -- through any intervening classification groups.
+            SELECT t.parent_id FROM tasks t JOIN stats s ON s.id=t.id
+            WHERE t.task_kind='task' AND s.total>0
+            UNION ALL
+            SELECT t.parent_id FROM contributors c JOIN tasks t ON t.id=c.parent_id
+            JOIN nodes n ON n.id=t.id WHERE t.task_kind='group'
         ), child_counts AS (
-            SELECT t.parent_id, count(*) AS active_children FROM nodes n JOIN tasks t ON t.id=n.id
-            JOIN stats s ON s.id=t.id AND s.total>0 GROUP BY t.parent_id
+            SELECT parent_id, count(*) AS active_children FROM contributors GROUP BY parent_id
         ), weights(root_id,id,weight) AS (
             SELECT id,id,1.0::double precision FROM tasks WHERE project_id=%s AND id=ANY(%s)
             UNION ALL
-            SELECT w.root_id,t.id,w.weight/cc.active_children FROM weights w
+            SELECT w.root_id,t.id,w.weight/cc.active_children *
+                CASE WHEN t.task_kind='group' THEN nested.active_children ELSE 1 END FROM weights w
             JOIN child_counts cc ON cc.parent_id=w.id JOIN tasks t ON t.parent_id=w.id
             JOIN stats s ON s.id=t.id AND s.total>0
+            LEFT JOIN child_counts nested ON nested.parent_id=t.id
         ), progress AS (
             SELECT w.root_id, sum(w.weight * CASE WHEN l.status='done' THEN 100
                 WHEN l.status='doing' THEN l.manual_progress ELSE 0 END) AS value
@@ -596,9 +636,9 @@ def lookup_task_rows(db, project_id, ids):
             FROM subtree s GROUP BY s.root_id
         )
         SELECT t.id,t.parent_id,t.title,t.description,t.priority,t.group_hue,t.manual_progress,t.sort_position,
-            t.planned_start,t.due_date,
+            t.planned_start,t.due_date,t.task_kind,t.kind_version,t.recurring_rule_id,
             NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) AS is_leaf,
-            CASE WHEN ns.total=0 THEN 'rejected' WHEN ns.completed=ns.total THEN 'done'
+            CASE WHEN ns.work_leaves=0 THEN 'todo' WHEN ns.total=0 THEN 'rejected' WHEN ns.completed=ns.total THEN 'done'
                  WHEN ns.completed>0 OR ns.active>0 THEN 'doing' ELSE 'todo' END AS status,
             CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN t.assignee_id END AS assignee_id,
             CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN u.name END AS assignee_name,
@@ -618,21 +658,24 @@ def lookup_task_rows(db, project_id, ids):
         links[edge['first_id']].append(edge['second_id'])
         links[edge['second_id']].append(edge['first_id'])
     for row in rows:
-        row['progress'] = round(row['progress'], 1)
+        row['is_actionable'] = row['is_leaf'] and row['task_kind'] == 'task'
+        row['progress'] = None if row['task_kind'] == 'group' and not row['total'] else round(row['progress'], 1)
         row['related_ids'] = links[row['id']]
         row['overdue'] = bool(row['due_date'] and row['due_date'] < date.today() and row['status'] in ('todo', 'doing'))
     return [by_id[task_id] for task_id in ids if task_id in by_id]
 
 
-def require_task_creator(project, parent_id):
+def require_task_creator(project, parent_id, task_kind="task"):
     if not permissions.can_create_task(project["role"]):
         raise HTTPException(403, "Project requester access is required to create tasks.")
+    if task_kind == "group" and not permissions.can_edit(project["role"]):
+        raise HTTPException(403, "Project developer access is required to create groups.")
     if project["role"] == "requester" and parent_id is not None:
         raise HTTPException(403, "Public submissions must be top-level tasks.")
 
 
 def create_task_in_db(db, project_id, data, project, user_id=None):
-    require_task_creator(project, data.parent_id)
+    require_task_creator(project, data.parent_id, data.task_kind)
     prepare_parent(db, project_id, data.parent_id)
     task = insert_task(db, project_id, data.parent_id, data, user_id)
     if project["role"] == "requester":
@@ -745,7 +788,7 @@ def check_attachment_access(project_id, task_id, user):
 def check_task_creation_access(project_id, data, user):
     if attachments_external():
         with connect() as db:
-            require_task_creator(get_project(db, project_id, user), data.parent_id)
+            require_task_creator(get_project(db, project_id, user), data.parent_id, data.task_kind)
 
 
 def stage_attachment(content):

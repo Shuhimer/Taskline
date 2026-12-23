@@ -1,4 +1,4 @@
-﻿title,depth,description,priority,planned_start,due_date
-User accounts,0,Account management tasks,normal,2026-12-01,2026-12-10
-Sign-in screen,1,Implement email sign-in,high,2026-12-01,2026-12-04
-Sign out,1,Implement sign-out,normal,2026-12-07,2026-12-10
+﻿title,depth,description,priority,planned_start,due_date,task_kind
+User accounts,0,Account management tasks,,,,group
+Sign-in screen,1,Implement email sign-in,high,2026-12-01,2026-12-04,task
+Sign out,1,Implement sign-out,normal,2026-12-07,2026-12-10,task

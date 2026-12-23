@@ -123,7 +123,7 @@ def router_for(main):
                 AND taskline_project_role(id,%s) IN ('admin','developer','viewer')
             ), leaves AS (
                 SELECT t.* FROM tasks t JOIN scope s ON s.id=t.project_id
-                WHERE NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id)
+                WHERE t.task_kind='task' AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id)
             )
             SELECT s.id,s.name,count(l.id) AS total,
                 count(*) FILTER(WHERE l.status='todo') AS todo,

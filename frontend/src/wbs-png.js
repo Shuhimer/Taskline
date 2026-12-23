@@ -46,7 +46,7 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
     fill('#d8dfe6',0,top,width,1)
     const x = parseFloat(getComputedStyle(label).paddingLeft) + 4
     const number = title.querySelector('small').textContent
-    const caption = number+'  '+title.textContent.slice(number.length) + '  ' + row.querySelector('.cal-percent').textContent
+    const caption = number+'  '+(title.querySelector('.group-folder') ? '▱ ' : '')+title.textContent.slice(number.length) + '  ' + row.querySelector('.cal-percent').textContent
     ctx.save()
     ctx.beginPath()
     ctx.rect(x,top,labelWidth-x-5,h)
@@ -63,8 +63,14 @@ export async function downloadWbsPng(container, {period, monthCount, ticks, mont
     const bar = row.querySelector('.cal-bar')
     if (bar) {
       const trackWidth = width-labelWidth
-      fill(getComputedStyle(bar).backgroundColor,labelWidth+trackWidth*parseFloat(bar.style.left)/100,
-        middle-7,Math.max(2,trackWidth*parseFloat(bar.style.width)/100),14)
+      const left = labelWidth + trackWidth * parseFloat(bar.style.left) / 100
+      const span = Math.max(2, trackWidth * parseFloat(bar.style.width) / 100)
+      if (bar.dataset.group === 'true') {
+        const color = getComputedStyle(bar).borderTopColor
+        fill(color, left, middle - 4, span, 2)
+        fill(color, left, middle - 4, 2, 9)
+        fill(color, left + span - 2, middle - 4, 2, 9)
+      } else fill(getComputedStyle(bar).backgroundColor, left, middle - 7, span, 14)
     } else text(row.querySelector('.cal-note')?.textContent || '',labelWidth+6,middle)
     top += h
   })

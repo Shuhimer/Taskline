@@ -26,7 +26,25 @@ Review the workload on a card, then select the project name to open its Kanban b
 
 ![New task form with title, schedule, tags, and parent selection](images/user-guide/en/new-task.webp)
 
-The planned start and due dates default to today. To add work under a group, select it in **Parent task** at the bottom.
+Regular tasks default to today's date for both planned start and deadline. To add work under a group, select it in **Parent task** at the bottom.
+
+### Organize work without a deadline
+
+Choose **New task → Group** to organize work such as “Identity and access”. Give the group a title and select **Create group**. Project developers and administrators can add groups. Public requests create regular tasks.
+
+![Creating a group without schedule or priority controls](images/user-guide/en/group-create.webp)
+
+Use **Add subtask** to place tasks or nested groups in the folder. An empty group stays in the tree and shows a dash for progress. Groups never become Kanban cards or count towards workload, late work or deadline reminders. Comments, mentions, attachments and tags still work.
+
+![The folder stays neutral while a late child is highlighted](images/user-guide/en/group-tree.webp)
+
+The WBS bracket spans visible subtask dates. It does not set a group deadline. Regular parents above a group still inherit the latest deadline from the work below it. Grouping two of three sibling tasks at 20%, 40% and 90% shows 30% for the first two and keeps overall progress at 50%.
+
+![Subtask date ranges shown as brackets in WBS](images/user-guide/en/group-wbs.webp)
+
+**Existing tasks stay regular.** A project administrator can open an unassigned task in the queue or a regular parent and select **Convert to group**. Confirm to clear its own schedule and reset priority. This preserves the ID, children, files and discussion. Tasks linked to recurring rules cannot be converted. **Convert to task** restores the usual parent deadline calculation, or creates an unscheduled queue item if the group is empty. Previous dates are available in history.
+
+For CSV, use `task_kind=group` with blank dates and priority. Use `task` for regular work. Older files without the column still create regular tasks.
 
 ## Importing tasks from a file
 
@@ -38,7 +56,7 @@ The planned start and due dates default to today. To add work under a group, sel
 
 Check the destination and counts before importing. The example adds one top-level task and two children.
 
-Only `title` is required. A top-level row has `depth` 0; place each child after its parent at one level deeper. Omitted depth defaults to top level. Enter `planned_start` and `due_date` as YYYY-MM-DD, such as `2026-12-01`. If both dates are blank in a CSV, the import date is used. In an empty project, **Download sample CSV** contains three parent and child tasks with start and due dates. In an existing project it contains up to five tasks in tree order, including titles, hierarchy, descriptions, priorities, and planned dates. Importing it again creates new tasks. A file can contain up to 500 tasks.
+Only `title` is required. A top-level row has `depth` 0; place each child after its parent at one level deeper. Omitted depth defaults to top level. Enter `planned_start` and `due_date` as YYYY-MM-DD, such as `2026-12-01`. If both dates are blank, legacy CSV rows without a type use the import date. Explicitly typed rows keep both dates blank. In an empty project, **Download sample CSV** contains one group and two scheduled tasks. In an existing project it contains up to five tasks in tree order, including titles, hierarchy, descriptions, priorities, and planned dates. Importing it again creates new tasks. A file can contain up to 500 tasks.
 
 ## Practice with the sample
 
@@ -105,11 +123,11 @@ Type `@` in a comment and pick a name to notify someone who can see the task, ev
 Use the arrow to the left of a group to expand its children. Enable **Leaf tasks only** to see executable work.
 
 - In **Task tree**, collapse or expand parents and check child status. Enable **Include done and rejected** in the tree, WBS, or work status to see closed work.
-- In **WBS**, use the arrow by a number to collapse or expand child rows. Select a task title or schedule bar to edit its **Planned start**. Leaf tasks can also have their **Due date** edited directly. A parent's **Due date · based on subtasks** is the latest child due date, including completed and rejected work. It propagates through multiple levels; if all child due dates are blank, it is unspecified.
+- In **WBS**, use the arrow by a number to collapse or expand child rows. Select a task title or schedule bar to edit its **Planned start**. Leaf tasks can also have their **Due date** edited directly. A regular parent's **Due date · based on subtasks** is the latest child due date, including completed and rejected work. It propagates through multiple levels; if all child due dates are blank, it is unspecified.
 - Actual start is recorded when work is claimed, and actual end when it is completed or rejected. Releasing or returning to the queue resets the current cycle's actual times while retaining planned dates. Historical actual times on existing tasks appear when recorded.
 - Set the WBS **Scope** to **All tasks** for project totals, or select a parent to see progress for that subtree.
 - The assignee can save an in-progress leaf task's progress in 10% increments. Saving 100% completes it and records the actual end time. Releasing or returning it to the queue resets progress to 0%.
-- Parent progress is the **arithmetic mean of its direct children's progress**, excluding rejected children. If Design is 100% and Development is 40%, the parent is 70%, even if the groups contain different numbers of leaf tasks. Project progress averages top-level groups in the same way.
+- Parent progress is the **arithmetic mean of its direct children's progress**, excluding rejected children. If Design is 100% and Development is 40%, the parent is 70%, even if the groups contain different numbers of leaf tasks. Project progress averages the top-level regular tasks, counting through classification groups.
 - A parent automatically completes when all included children are complete. If all children are rejected, the parent is also shown as rejected.
 
 ## Annual and multi-year schedules and task relationships
@@ -244,7 +262,7 @@ New projects default to **Approved members only**. With public intake, a signed-
 
 ## Assignees, permissions, and availability
 
-Project administrators can change the assignee of an in-progress leaf task to another project member. Delete is available only on completed or rejected leaf tasks. Developer and administrator roles can be changed in **Project settings**. When an owner or global administrator transfers ownership to an existing member, the new owner receives the administrator role.
+Project administrators can change the assignee of an in-progress leaf task to another project member. Administrators can delete completed or rejected leaf tasks and empty groups. Developer and administrator roles can be changed in **Project settings**. When an owner or global administrator transfers ownership to an existing member, the new owner receives the administrator role.
 
 Set personal daily availability through `PUT /api/availability/me`. The default is 100% on weekdays and 0% on weekends. Saved values appear in the **Work schedule** of projects where it is enabled.
 

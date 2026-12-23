@@ -315,7 +315,7 @@ function Workspace({ openLink, selectProject, wikiNavigation, screenCommand, rep
             {summaryOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{t("Project summary · Progress ")}{data.totals.progress}%
           </button>
           <div id="workspace-summary" hidden={!summaryOpen}>{data.project.description && <Description>{data.project.description}</Description>}{t("Leaf tasks: ", "최하위 태스크: ", "末端タスク: ")}{data.totals.total}{t(" · In progress: ")}{data.totals.active}{t(" · Done: ")}{data.totals.completed}{t(" items")}
-            <div>{t("Progress averages each task’s non-rejected children equally, then averages the top-level tasks.", "진행률은 반려되지 않은 각 하위 태스크를 동일하게 평균한 후 최상위 태스크의 평균을 계산합니다.", "進捗率は却下されていない各子タスクを均等に平均し、その後、最上位タスクを平均します。")}</div></div></>}
+            <div>{t("Progress averages non-rejected subtasks at each level. Groups pass their subtasks through without adding weight.", "각 단계에서 반려되지 않은 하위 태스크의 평균을 구합니다. 분류용 그룹은 건수에 넣지 않고 그 안의 태스크를 계산합니다.", "各階層で却下を除くサブタスクの平均を求めます。グループ自体を数えず、その中のタスクで計算します。")}</div></div></>}
           </div>
 
           {includeDescendants ? <React.Suspense fallback={<p role="status">{t('Loading projects.')}</p>}>

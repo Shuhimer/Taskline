@@ -1,3 +1,4 @@
+import { isGroup, isWorkLeaf } from './task-kind'
 import { t } from './i18n'
 import './task-list-layout.css'
 import { useState, useRef, useLayoutEffect, useEffect } from 'react'
@@ -5,7 +6,7 @@ import { textMatcher } from './search'
 import { useTaskScreenDetails } from './task-screen'
 import { Search, ClipboardList, Plus } from 'lucide-react'
 import { Badges } from './insights'
-import { Avatar, Empty, TaskStatus, isClosed, statuses, taskCode } from './ui'
+import { GroupIcon, Avatar, Empty, TaskStatus, isClosed, statuses, taskCode } from './ui'
 
 export function TaskListTags({ task, tagNames, selectedTags, setTagIds }) {
   const ids = task.tag_ids.filter(id => tagNames.has(id))
@@ -58,14 +59,15 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
   useEffect(() => { setSelected(ids => ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))) }, [tasks])
   const matchesText = textMatcher(search)
   const tagNames = new Map(tags.map(tag => [tag.id, tag.name]))
-  const matches = tasks.filter((task) => (!leafOnly || task.is_leaf)
+  const matches = tasks.filter((task) => (!leafOnly || isWorkLeaf(task))
     && (filter === 'all' || (filter ? task.status === filter : !isClosed(task)))
     && matchesText(task.title, task.description, task.assignee_name, taskCode(task.id), byId.get(task.parent_id)?.title))
     .sort((a, b) => b.id - a.id)
   useTaskScreenDetails(onScreenDetails, { view: 'tasks', search: search.slice(0, 500) }, matches,
     { selectedIds: selected.filter(id => byId.has(id)) })
 
-  const showActions = onAction && matches.some(task => task.is_leaf && isClosed(task))
+  const groupCount = matches.filter(isGroup).length
+  const showActions = onAction && matches.some(task => isWorkLeaf(task) && isClosed(task))
   const visibleIds = new Set(matches.map(task => task.id))
   const hiddenSelection = selected.filter(id => !visibleIds.has(id)).length
 
@@ -88,7 +90,7 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
           <button key={id} ref={filter === id ? activeStatusFilter : undefined} className={'button secondary filter' + (filter === id ? ' filter-on' : '')} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
-      <div className="inline-filters"><span role="status" className="result-count">{matches.length}{t(" tasks", "개 태스크", "件のタスク")}</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />{t("Leaf tasks only")}</label></div>
+      <div className="inline-filters"><span role="status" className="result-count">{matches.length - groupCount}{t(" tasks", "개 태스크", "件のタスク")}{groupCount > 0 && t(` · Groups ${groupCount}`, ` · 그룹 ${groupCount}개`, ` · グループ ${groupCount}件`)}</span><label className="leaf-filter"><input type="checkbox" checked={leafOnly} onChange={(event) => setLeafOnly(event.target.checked)} />{t("Leaf tasks only")}</label></div>
     </div>
     {matches.length ? <div className="table-card task-list-card" role="region" aria-label={t("All tasks")} tabIndex={0}>
       <table className="task-list-table">
@@ -96,13 +98,13 @@ export function TaskList({ user, onScreenDetails, tasks, tags, selectedTags, set
         <tbody>{matches.map((task) => (
           <tr key={task.id} data-overdue={task.overdue}>
             <td><div className="task-list-name">{onTransfer && <label><input type="checkbox" aria-label={t('Select task: ', '태스크 선택: ', 'タスクを選択: ') + task.title} checked={selected.includes(task.id)} onChange={e => { const checked = e.target.checked; setSelected(ids => checked ? [...ids, task.id] : ids.filter(id => id !== task.id)) }} /></label>}<span className="task-code">{taskCode(task.id)}</span>
-              <button className="card-title" title={task.title} ref={node => { if (node) taskButtons.current.set(task.id,node); else taskButtons.current.delete(task.id) }} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
-            <td><TaskStatus status={task.status} /></td>
-            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : task.is_leaf ? t("Unassigned") : '—'}</td>
+              <GroupIcon task={task}/><button className="card-title" title={task.title} ref={node => { if (node) taskButtons.current.set(task.id,node); else taskButtons.current.delete(task.id) }} onClick={() => openTask(task.id)}>{task.title}</button><Badges task={task} /></div></td>
+            <td><TaskStatus task={task} status={task.status} /></td>
+            <td>{task.assignee_name ? <div className="assignee"><Avatar name={task.assignee_name} id={task.assignee_id} /><span className="task-list-cell-text" title={task.assignee_name}>{task.assignee_name}</span></div> : isWorkLeaf(task) ? t("Unassigned") : '—'}</td>
             <td><span className="task-list-cell-text" title={byId.get(task.parent_id)?.title || t("None")}>{byId.get(task.parent_id)?.title || t("None")}</span></td>
             <td><TaskListTags task={task} tagNames={tagNames} selectedTags={selectedTags} setTagIds={setTagIds} /></td>
-            {showActions && <td>{task.is_leaf && isClosed(task) && <button className="date-link" aria-label={t("Return to queue") + ' · ' + task.title} ref={node => { if (node) reopenButtons.current.set(task.id,node); else reopenButtons.current.delete(task.id) }} disabled={busyId !== null} onClick={event => {
-              const candidates = matches.filter(row => row.is_leaf && isClosed(row))
+            {showActions && <td>{isWorkLeaf(task) && isClosed(task) && <button className="date-link" aria-label={t("Return to queue") + ' · ' + task.title} ref={node => { if (node) reopenButtons.current.set(task.id,node); else reopenButtons.current.delete(task.id) }} disabled={busyId !== null} onClick={event => {
+              const candidates = matches.filter(row => isWorkLeaf(row) && isClosed(row))
               const index = candidates.findIndex(row => row.id === task.id)
               reopenControl.current = {button:event.currentTarget, hadFocus:document.activeElement === event.currentTarget, taskId:task.id,
                 nextIds:[...candidates.slice(index + 1), ...candidates.slice(0,index).reverse()].map(row => row.id)}

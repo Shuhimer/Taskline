@@ -1,3 +1,4 @@
+import { isGroup } from './task-kind'
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { Pause, Play, Plus, Repeat, Trash2 } from 'lucide-react'
 import { api } from './api'
@@ -43,6 +44,7 @@ function Templates({ path, tasks, onChanged, say, notice }) {
   const [using, setUsing] = useState(null)
   const [startDate, setStartDate] = useState(today())
   const [source, setSource] = useState('')
+  const sourceIsGroup = isGroup(tasks.find(task => String(task.id) === source))
   const [name, setName] = useState('')
   const [includeDates, setIncludeDates] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -56,7 +58,7 @@ function Templates({ path, tasks, onChanged, say, notice }) {
   const create = event => { event.preventDefault(); run(async () => { const result = await api(path + '/templates/from-task', { method: 'POST', body: { name, task_id: +source, include_dates: includeDates } }); setName(''); setSource(''); return result },
     () => t('Template saved.', '템플릿을 저장했습니다.', 'テンプレートを保存しました。')) }
   const apply = (item, event) => { event.preventDefault(); run(async () => { const result = await api(path + '/templates/' + item.id + '/apply', { method: 'POST', body: { start_date: startDate } }); setUsing(null); onChanged(); return result },
-    result => t('Created tasks: ', '만든 작업: ', '作成したタスク: ') + item.item_count) }
+    result => t('Items created ', '생성한 항목 ', '作成した項目 ') + item.item_count) }
   async function rename(item) {
     const next = window.prompt(t('New template name', '새 템플릿 이름', '新しいテンプレート名'), item.name)?.trim()
     if (!next || next === item.name) return
@@ -71,7 +73,7 @@ function Templates({ path, tasks, onChanged, say, notice }) {
     <ul className="rec-list">
       {list?.map(item => <li key={item.id} className="rec-item">
         <div className="rec-main"><strong>{item.name}</strong>
-          <small>{item.item_count}{t(' tasks', '개 작업', '件のタスク')}{item.created_by_name ? ' · ' + item.created_by_name : ''}</small></div>
+          <small>{item.item_count}{t(' items', '개 항목', '件の項目')}{item.created_by_name ? ' · ' + item.created_by_name : ''}</small></div>
         <div className="rec-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={() => { setUsing(using === item.id ? null : item.id); setStartDate(today()) }} aria-expanded={using === item.id}>{t('Create tasks', '작업 만들기', 'タスクを作成')}</button>
           {item.can_edit && <><button type="button" className="button secondary" disabled={busy} onClick={() => rename(item)} aria-label={t('Rename ', '이름 변경: ', '名前変更: ') + item.name}>{t('Rename', '이름 변경', '名前変更')}</button>
@@ -88,10 +90,12 @@ function Templates({ path, tasks, onChanged, say, notice }) {
       <h3>{t('Save a task as a template', '작업을 템플릿으로 저장', 'タスクをテンプレートとして保存')}</h3>
       <label>{t('Task', '작업', 'タスク')}<select required value={source} onChange={e => { setSource(e.target.value); if (!name) setName(tasks.find(task => String(task.id) === e.target.value)?.title || '') }}>
         <option value="">{t('Choose a task', '작업 선택', 'タスクを選択')}</option>
-        {tasks.map(task => <option key={task.id} value={task.id}>{(task.is_leaf ? '' : '▸ ') + task.title}</option>)}</select></label>
+        {tasks.map(task => <option key={task.id} value={task.id}>{(isGroup(task) ? t('[Group] ', '[그룹] ', '[グループ] ') : task.is_leaf ? '' : '▸ ') + task.title}</option>)}</select></label>
       <p className="muted">{t('Its subtasks are included. ▸ marks tasks that have subtasks.', '하위 작업도 함께 저장됩니다. ▸는 하위 작업이 있는 작업입니다.', 'サブタスクも含まれます。▸はサブタスクを持つタスクです。')}</p>
       <label>{t('Template name', '템플릿 이름', 'テンプレート名')}<input required maxLength={120} value={name} onChange={e => setName(e.target.value)} /></label>
-      <label className="rec-check"><input type="checkbox" checked={includeDates} onChange={e => setIncludeDates(e.target.checked)} />{t('Keep the schedule as days from the top task’s start', '일정을 최상위 작업 시작일 기준 일수로 유지', 'スケジュールを最上位タスクの開始日からの日数で保持')}</label>
+      <label className="rec-check"><input type="checkbox" checked={includeDates} onChange={e => setIncludeDates(e.target.checked)} />{sourceIsGroup
+        ? t('Keep offsets from the earliest subtask date', '가장 이른 하위 일정 기준으로 날짜 간격 유지', '最も早いサブタスクの日付を基準に日程を保持')
+        : t('Keep the schedule as days from the top task’s start', '일정을 최상위 작업 시작일 기준 일수로 유지', 'スケジュールを最上位タスクの開始日からの日数で保持')}</label>
       <button className="button primary" disabled={busy || !source || !name.trim()}>{t('Save template', '템플릿 저장', 'テンプレートを保存')}</button>
     </form>
   </div>

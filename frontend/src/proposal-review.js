@@ -1,5 +1,6 @@
 // Produce data for a readable review without executing or changing the proposal.
 const fieldLabels = {
+  task_kind: ['Task type', '태스크 유형', 'タスクの種類'],
   task_id: ['Task ID', '태스크 ID', 'タスク ID'], source_document_id: ['Source document ID', '원본 문서 ID', '元文書 ID'],
   source_revision: ['Source revision', '원본 버전', '元のバージョン'], expected_version: ['Draft edit version', '초안 수정 버전', '下書き編集バージョン'],
   expected_current_version: ['Current version ID', '현재 버전 ID', '現在のバージョン ID'],
@@ -18,11 +19,12 @@ const fieldLabels = {
   tasks: ['Tasks', '태스크', 'タスク'], documents_enabled: ['Documents', '문서', '文書'], enabled: ['Enabled', '활성화', '有効'],
 }
 const markdownActions = ['create_markdown_document', 'create_wiki_draft', 'create_document_version_markdown', 'update_wiki_draft']
-const dangerous = new Set([...markdownActions, 'regenerate_wiki', 'retry_document_index', 'link_document_task', 'unlink_document_task', 'create_task_from_document', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
+const dangerous = new Set([...markdownActions, 'set_task_kind', 'regenerate_wiki', 'retry_document_index', 'link_document_task', 'unlink_document_task', 'create_task_from_document', 'reset_roster_month', 'toggle_roster_batch', 'transfer_tasks', 'transfer_owner', 'administrator_permission',
   'creation_permission', 'viewer_permission', 'project_access', 'update_project_fields', 'project_settings', 'assign_member', 'remove_member', 'member_role',
   'link_project', 'unlink_project', 'delete_task', 'delete_project_tag', 'delete_project', 'set_project_features'])
 const actions = { claim: ['Claim', '가져오기', '引き受け'], release: ['Release', '반납', '担当解除'], complete: ['Complete', '완료', '完了'], reject: ['Reject', '반려', '却下'], reopen: ['Return to queue', '대기열로 복귀', '待機列に戻す'] }
 const enumValues = {
+  task_kind: { task: ['Regular task', '일반 태스크', '通常タスク'], group: ['Group', '분류용 그룹', 'グループ'] },
   priority: { high: ['High', '높음', '高'], normal: ['Normal', '보통', '通常'], low: ['Low', '낮음', '低'] },
   role: { admin: ['Project administrator', '프로젝트 관리자', 'プロジェクト管理者'], developer: ['Developer', '개발자', '開発者'], viewer: ['Viewer', '조회자', '閲覧者'], requester: ['Requester', '요청자', '依頼者'] },
 }
@@ -66,7 +68,9 @@ export function proposalReview(action, translate) {
     return String(value)
   }
   const rows = []
-  if (action.name === 'schedule_task') {
+  if (action.name === 'set_task_kind' && action.body?.base_kind) {
+    rows.push({ label: translate(...fieldLabels.task_kind), before: format(action.body.base_kind, 'task_kind'), after: format(action.body.task_kind, 'task_kind') })
+  } else if (action.name === 'schedule_task') {
     const schedule = action.schedule_values
     const body = action.body || {}
     const hasBase = schedule?.old != null || body.has_base === true

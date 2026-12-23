@@ -95,7 +95,7 @@ def router_for(main):
     def export_tasks(project_id: TaskId, user: User):
         with main.connect() as db:
             main.get_project(db, project_id, user)
-            rows = db.execute("""SELECT t.id,t.parent_id,t.title,t.description,t.priority,t.status,t.planned_start,t.due_date,
+            rows = db.execute("""SELECT t.id,t.parent_id,t.title,t.description,t.task_kind,t.priority,t.status,t.planned_start,t.due_date,
                     t.manual_progress,u.name AS assignee FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id
                 WHERE t.project_id=%s""" + main.scope_sql() + " ORDER BY t.sort_position,t.id", (project_id,)).fetchall()
             ops.audit(db, user["id"], "tasks_exported", project_id=project_id, rows=len(rows))
@@ -106,13 +106,16 @@ def router_for(main):
         out = io.StringIO()
         out.write("﻿")
         writer = csv.writer(out)
-        writer.writerow(["title", "depth", "description", "priority", "planned_start", "due_date", "status", "assignee", "progress"])
+        writer.writerow(["title", "depth", "description", "priority", "planned_start", "due_date", "status", "assignee", "progress", "task_kind"])
         stack = [(row, 0) for row in reversed(children.get(None, []))]
         while stack:
             row, depth = stack.pop()
-            writer.writerow([spreadsheet_safe(row["title"]), depth, spreadsheet_safe(row["description"]), row["priority"],
-                             row["planned_start"] or "", row["due_date"] or "", row["status"], spreadsheet_safe(row["assignee"]),
-                             row["manual_progress"] if row["manual_progress"] is not None else ""])
+            # Group storage defaults are not user-entered work or schedule values.
+            group = row["task_kind"] == "group"
+            writer.writerow([spreadsheet_safe(row["title"]), depth, spreadsheet_safe(row["description"]),
+                             "" if group else row["priority"], row["planned_start"], row["due_date"],
+                             "" if group else row["status"], spreadsheet_safe(row["assignee"]),
+                             "" if group else row["manual_progress"], row["task_kind"]])
             stack.extend((child, depth + 1) for child in reversed(children.get(row["id"], [])))
         filename = "tasks-" + str(project_id) + ".csv"
         return Response(out.getvalue(), media_type="text/csv; charset=utf-8", headers={

@@ -1,3 +1,5 @@
+import { isGroup, progressLabel } from './task-kind'
+import { GroupIcon } from './ui'
 import React from 'react'
 import { ClipboardList, Plus } from 'lucide-react'
 import { useTaskScreenDetails } from './task-screen'
@@ -22,11 +24,11 @@ export function MyRequests({ onScreenDetails, tasks, openTask, newTask, canCreat
           <th scope="col">{t('Assignee', '담당자', '担当')}</th><th scope="col">{t('Due', '마감일', '期限')}</th><th scope="col">{t('Progress')}</th>
         </tr></thead>
         <tbody>{rows.map(task => <tr key={task.id}>
-          <th scope="row"><button type="button" className="date-link" onClick={() => openTask(task.id)}>{task.title}</button></th>
+          <th scope="row"><button type="button" className="date-link" onClick={() => openTask(task.id)}><GroupIcon task={task} />{task.title}</button></th>
           <td><span className={'status-pill status-' + task.status}>{statusLabel[task.status] || task.status}</span></td>
-          <td>{task.assignee_name || t('Not assigned yet', '아직 배정 전', '未割り当て')}</td>
+          <td>{isGroup(task) ? '—' : task.assignee_name || t('Not assigned yet', '아직 배정 전', '未割り当て')}</td>
           <td>{task.due_date || '—'}</td>
-          <td>{Math.round(task.progress ?? 0)}%</td>
+          <td>{progressLabel(task)}</td>
         </tr>)}</tbody>
       </table>}
   </section>

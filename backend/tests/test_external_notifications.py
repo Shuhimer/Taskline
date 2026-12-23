@@ -103,6 +103,22 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.statuses(), [('sent', 1, None)])
         self.assertEqual(ext.run_once(app.connect), 0)
 
+    def test_pending_reminder_is_rechecked_after_conversion_without_hiding_mentions(self):
+        self.save()
+        with app.connect() as db:
+            task_id = db.execute("""INSERT INTO tasks(project_id,title,created_by,assignee_id,status,due_date,sort_position)
+                VALUES (%s,'Work',%s,%s,'doing',current_date-1,0) RETURNING id""",
+                (self.pid, self.uid, self.uid)).fetchone()['id']
+            app.notifications.send_deadline_reminders(db)
+            db.execute("""UPDATE tasks SET status='todo',assignee_id=NULL,due_date=NULL,task_kind='group'
+                WHERE id=%s""", (task_id,))
+            app.notifications.notify(db, self.uid, 'mention', actor_id=None, project_id=self.pid, task_id=task_id, title='Work')
+        self.assertEqual(ext.run_once(app.connect), 2)
+        self.assertEqual(self.statuses(), [('skipped', 1, None), ('sent', 1, None)])
+        self.assertEqual(len(Receiver.received), 1)
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM notifications WHERE kind='overdue'").fetchone()['n'], 1)
+
     def test_kind_filter_and_disabled_channels_queue_nothing(self):
         self.save(kinds=['comment'])
         self.notify('assigned')

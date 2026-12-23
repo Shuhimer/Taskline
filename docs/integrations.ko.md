@@ -84,6 +84,24 @@ MCP는 자격증명·세션 조작과 바이너리 첨부파일 전송을 제공
 
 토큰을 설정 파일, 소스 코드, 채팅 또는 로그에 넣지 말고 비밀 저장소에서 관리하세요. 토큰을 재발급하거나 폐기하면 이전 토큰은 즉시 무효화됩니다.
 
+## 분류용 그룹
+
+프로젝트 관리자와 개발자는 `POST /api/projects/{project_id}/tasks`에 `{"title":"인증","task_kind":"group"}`을 보내 그룹을 만듭니다. MCP에서는 `create_task`에 같은 본문을 전달합니다. 반환된 ID를 하위 업무의 `parent_id`에 넣으세요. 그룹은 일정과 우선순위를 생략합니다. 공개 접수 사용자는 일반 태스크만 만들 수 있습니다.
+
+CSV 내보내기와 JSON 가져오기는 각 행에 `task_kind`를 사용합니다. 생략하면 일반 태스크인 `task`가 기본값입니다. 그룹과 하위 업무를 함께 만들려면 `POST /api/projects/{project_id}/tasks/import` 또는 `import_tasks`에 다음 본문을 전달합니다.
+
+```json
+{"tasks":[{"title":"인증","task_kind":"group","depth":0},{"title":"SSO 연동","task_kind":"task","depth":1}]}
+```
+
+태스크 목록 API 또는 `search_tasks`에 `task_kind=group`이나 `task_kind=task`를 지정해 유형별로 검색할 수 있습니다. 검색과 상세 조회 결과에서 수행 가능한 최하위 업무는 `is_actionable`로 구분하고 권한과 상태를 별도로 확인합니다. 빈 그룹은 `is_leaf=true`, `progress=null`일 수 있습니다. 그룹에는 마감일이 없고 업무 건수에도 포함되지 않습니다. 진행률은 하위 업무를 기준으로 계산합니다.
+
+유형 변경은 프로젝트 관리자만 가능합니다. 먼저 `GET /api/projects/{project_id}/tasks/{task_id}` 또는 `get_task_detail`로 조회하세요. `PUT /api/projects/{project_id}/tasks/{task_id}/kind`의 본문에 변경할 `task_kind`, 현재 유형인 `base_kind`, 현재 `kind_version`을 담은 `base_version`을 전달합니다. 그룹으로 전환하면 일정이 지워지고 우선순위가 초기화됩니다. HTTP 409 응답 시 현재 상태와 전환 조건을 다시 확인하세요. 내장 도우미는 자동 모드에서도 승인을 요청합니다. MCP에서는 쓰기 토큰으로 `set_task_kind`를 호출하며 사용자 확인 후에만 `confirm: true`를 지정합니다. 아래 ID와 버전은 실제 조회 값으로 바꾸세요.
+
+```json
+{"project_id":1,"task_id":42,"body":{"task_kind":"group","base_kind":"task","base_version":3},"confirm":true}
+```
+
 ## 프로젝트 계층
 
 양쪽 프로젝트의 직접 관리자가 관리자 전용 문서 등 접근 권한 상속을 확인한 뒤 연결할 수 있습니다. 상위 프로젝트를 `project_id`로 지정합니다. 데이터는 이동하지 않습니다. MCP 연결 및 해제에는 `confirm: true`가 필요합니다. 계층에는 볼 수 있는 활성 프로젝트만 포함합니다. 통합 집계는 최하위 태스크를 중복 없이 계산하며 진행률에서 반려를 제외합니다.

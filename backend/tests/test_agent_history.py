@@ -330,6 +330,11 @@ class StoredChatLimitsTest(StoredChatTest):
         proposals = [{'name': name, 'method': 'POST'} for name in
                      ('delete_task', 'create_task', 'import_tasks', 'add_comment')]
         proposals.append({'name': 'create_task', 'method': 'POST', 'body': {'parent_id': 42}})
+        proposals.extend([
+            {"name": "create_task", "method": "POST", "body": {"task_kind": "group"}},
+            {"name": "import_tasks", "method": "POST", "body": {"tasks": [{"task_kind": "group"}]}},
+            {"name": "set_task_kind", "method": "PUT"},
+        ])
         args = (self.users[1], 'Create', 'requester-key', self.project)
         first, _ = self.chat(*args, result={'message': 'Review', 'proposals': proposals})
         app.mark_agent_applied(first['history_id'], app.AgentApplied(index=1), self.users[1])

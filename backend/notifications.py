@@ -79,7 +79,7 @@ def send_deadline_reminders(db):
                to_char(t.due_date,'YYYY-MM-DD'),
                CASE WHEN t.due_date < current_date THEN 'overdue' ELSE 'due_soon' END || ':' || t.id || ':' || current_date
         FROM tasks t JOIN projects p ON p.id=t.project_id AND p.archived_at IS NULL
-        WHERE t.status='doing' AND t.assignee_id IS NOT NULL AND t.due_date IS NOT NULL AND t.due_date <= current_date + 1
+        WHERE t.task_kind='task' AND t.status='doing' AND t.assignee_id IS NOT NULL AND t.due_date IS NOT NULL AND t.due_date <= current_date + 1
           AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)
         ON CONFLICT DO NOTHING""")
 

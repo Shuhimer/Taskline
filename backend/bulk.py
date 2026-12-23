@@ -40,7 +40,9 @@ def router_for(main):
         elif data.action in ("tag", "untag"):
             main.tag_in(db, project_id, task_id, data.tag_id, user, remove=data.action == "untag")
         else:
-            main.get_task(db, project_id, task_id)
+            task = main.get_task(db, project_id, task_id)
+            if task["task_kind"] == "group":
+                raise HTTPException(409, "Groups cannot have a schedule or priority.")
             if main.has_children(db, project_id, task_id):
                 raise HTTPException(409, "Only leaf tasks have their own due date.")
             row = db.execute("SELECT planned_start FROM tasks WHERE id=%s", (task_id,)).fetchone()

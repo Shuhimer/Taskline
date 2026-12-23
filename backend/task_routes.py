@@ -17,7 +17,7 @@ import json
 import re
 from fastapi import APIRouter
 
-EXPORTS = ['add_comment', 'change_task', 'change_task_in', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
+EXPORTS = ['set_task_kind', 'add_comment', 'change_task', 'change_task_in', 'create_task', 'create_task_with_attachments', 'edit_comment', 'edit_task_text', 'get_task_detail', 'import_tasks', 'link_tasks', 'move_task', 'preview_task_transfer', 'project_workspace', 'schedule_task', 'search_tasks', 'task_discussion', 'task_mentionable', 'transfer_tasks', 'unlink_tasks']
 
 
 def router_for(main):
@@ -57,7 +57,7 @@ def router_for(main):
                     return Response(status_code=304, headers=etag_headers)
             tasks = db.execute(
                 """SELECT t.id, t.parent_id, t.title, t.description, t.priority, t.status,
-                t.group_hue, t.manual_progress, t.sort_position,
+                t.group_hue, t.manual_progress, t.sort_position, t.task_kind, t.kind_version, t.recurring_rule_id,
                 (SELECT count(*) FROM task_comments c WHERE c.task_id=t.id) AS comment_count,
                 (SELECT count(*) FROM task_attachments a WHERE a.task_id=t.id) AS attachment_count,
                 ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids,
@@ -96,6 +96,7 @@ def router_for(main):
     def search_tasks(project_id: main.TaskId, user: main.User, task_id: main.TaskId | None = None,
                      q: Annotated[str | None, Query(max_length=120)] = None,
                      status: Literal['todo', 'doing', 'done', 'rejected'] | None = None,
+                     task_kind: Literal['task','group'] | None = None,
                      assignee_id: main.TaskId | None = None, tag_id: main.TaskId | None = None,
                      parent_id: main.TaskId | None = None, root_only: bool = False,
                      due_from: date | None = None, due_to: date | None = None,
@@ -106,7 +107,7 @@ def router_for(main):
         filters = ["t.project_id=%s", main.scope_sql()[5:]]
         params = [project_id]
         for condition, value in (
-            ("t.id=%s", task_id), ("strpos(lower(t.title),lower(%s))>0", q),
+            ("t.task_kind=%s", task_kind), ("t.id=%s", task_id), ("strpos(lower(t.title),lower(%s))>0", q),
             ("t.assignee_id=%s", assignee_id), ("t.parent_id=%s", parent_id),
             ("t.due_date >= %s", due_from), ("t.due_date <= %s", due_to),
         ):
@@ -126,16 +127,17 @@ def router_for(main):
             # The ordered index scan can stop as soon as a page of matches is found.
             derived_status = """CASE WHEN (SELECT 1 FROM tasks c WHERE c.parent_id=t.id LIMIT 1) IS NULL
                 THEN t.status ELSE (
-                    WITH RECURSIVE descendants(id,status) AS (
-                        SELECT t.id,t.status
-                        UNION ALL SELECT child.id,child.status FROM descendants d
+                    WITH RECURSIVE descendants(id,status,task_kind) AS (
+                        SELECT t.id,t.status,t.task_kind
+                        UNION ALL SELECT child.id,child.status,child.task_kind FROM descendants d
                             JOIN tasks child ON child.parent_id=d.id
                     ) SELECT CASE
+                        WHEN count(*)=0 THEN 'todo'
                         WHEN count(*) FILTER (WHERE d.status<>'rejected')=0 THEN 'rejected'
                         WHEN count(*) FILTER (WHERE d.status<>'rejected')=count(*) FILTER (WHERE d.status='done') THEN 'done'
                         WHEN count(*) FILTER (WHERE d.status IN ('done','doing'))>0 THEN 'doing'
                         ELSE 'todo' END
-                    FROM descendants d WHERE (SELECT 1 FROM tasks c WHERE c.parent_id=d.id LIMIT 1) IS NULL
+                    FROM descendants d WHERE d.task_kind='task' AND (SELECT 1 FROM tasks c WHERE c.parent_id=d.id LIMIT 1) IS NULL
                 ) END"""
             if status:
                 filters.append(derived_status + "=%s")
@@ -213,7 +215,8 @@ def router_for(main):
         ids = {}
         with main.connect() as db:
             project = main.get_project(db, project_id, user, lock=True)
-            main.require_task_creator(project, data.parent_id)
+            kind = 'group' if any(item.task_kind == 'group' for item in ordered) else 'task'
+            main.require_task_creator(project, data.parent_id, kind)
             main.prepare_parent(db, project_id, data.parent_id)
             for task in ordered:
                 parent_id = data.parent_id if task.parent_key is None else ids[task.parent_key]
@@ -353,11 +356,30 @@ def router_for(main):
                        (project_id, first, second))
 
 
+    @router.put("/api/projects/{project_id}/tasks/{task_id}/kind")
+    def set_task_kind(project_id: main.TaskId, task_id: main.TaskId, data: main.TaskKindChange, user: main.User):
+        with main.connect() as db:
+            main.require_manager(db, project_id, user)
+            task = main.get_task(db, project_id, task_id)
+            if (task["task_kind"], task["kind_version"]) != (data.base_kind, data.base_version):
+                raise HTTPException(409, "Someone else changed this task first.")
+            if task["task_kind"] != data.task_kind:
+                if task["status"] != "todo" or task["assignee_id"] or task["recurring_rule_id"] is not None:
+                    raise HTTPException(409, "Only unassigned, non-recurring tasks can become groups.")
+                db.execute("""UPDATE tasks SET task_kind=%s, priority='normal', planned_start=NULL, due_date=NULL,
+                              started_at=NULL, ended_at=NULL, manual_progress=0 WHERE id=%s""",
+                           (data.task_kind, task_id))
+                main.refresh_due_dates(db, project_id)
+            return db.execute("SELECT task_kind,kind_version FROM tasks WHERE id=%s", (task_id,)).fetchone()
+
+
     @router.put("/api/projects/{project_id}/tasks/{task_id}/schedule")
     def schedule_task(project_id: main.TaskId, task_id: main.TaskId, data: main.ScheduleUpdate, user: main.User):
         with main.connect() as db:
             main.require_task_editor(db, project_id, user)
-            main.get_task(db, project_id, task_id)
+            task = main.get_task(db, project_id, task_id)
+            if task["task_kind"] == "group":
+                raise HTTPException(409, "Groups cannot have a schedule or priority.")
             current = db.execute("SELECT planned_start, due_date FROM tasks WHERE id=%s FOR UPDATE", (task_id,)).fetchone()
             has_children = main.has_children(db, project_id, task_id)
             if getattr(data, "has_base", False) and (current["planned_start"] != data.base_planned_start or
@@ -386,7 +408,7 @@ def router_for(main):
     def change_task_in(db, project_id, task_id, action, user):
         """Apply a status action to one task inside the caller's transaction."""
         task = main.get_task(db, project_id, task_id)
-        if main.has_children(db, project_id, task_id):
+        if task["task_kind"] == "group" or main.has_children(db, project_id, task_id):
             raise HTTPException(409, "Only leaf task status can be changed.")
 
         status, owner = task["status"], task["assignee_id"]

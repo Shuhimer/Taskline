@@ -215,6 +215,24 @@ ALTER TABLE tasks
 UPDATE tasks SET sort_position=id WHERE sort_position IS NULL;
 ALTER TABLE tasks ALTER COLUMN sort_position SET NOT NULL;
 
+ALTER TABLE tasks
+    ADD COLUMN IF NOT EXISTS task_kind text NOT NULL DEFAULT 'task'
+        CHECK (task_kind IN ('task','group') AND (task_kind='task' OR
+            (planned_start IS NULL AND due_date IS NULL AND assignee_id IS NULL
+             AND manual_progress=0 AND priority='normal' AND status='todo' AND started_at IS NULL AND ended_at IS NULL))),
+    ADD COLUMN IF NOT EXISTS kind_version bigint NOT NULL DEFAULT 1;
+
+-- Reject conversions based on a stale view of the schedule or execution state.
+CREATE OR REPLACE FUNCTION taskline_kind_version() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD IS DISTINCT FROM NEW THEN
+        NEW.kind_version := OLD.kind_version + 1;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER task_kind_version BEFORE UPDATE ON tasks
+FOR EACH ROW EXECUTE FUNCTION taskline_kind_version();
+
 CREATE TABLE IF NOT EXISTS project_tags (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id bigint NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -290,7 +308,7 @@ BEGIN
         PERFORM taskline_history(OLD.project_id,OLD.id,'delete',to_jsonb(OLD));
     ELSE
         FOR entry IN SELECT * FROM (VALUES
-            ('status', 'status'),('assignee_id','assignee'),('manual_progress','progress'),
+            ('task_kind','task_kind'),('status', 'status'),('assignee_id','assignee'),('manual_progress','progress'),
             ('sort_position','reorder'),('parent_id','parent'),('planned_start','schedule'),
             ('due_date','schedule'),('title','title'),('description','description'),
             ('started_at','actual_start'),('ended_at','actual_end')) AS fields(col,kind) LOOP
@@ -353,8 +371,8 @@ END $$;
 UPDATE users SET roster_managed=true WHERE roster_managed IS NULL;
 ALTER TABLE users ALTER COLUMN roster_managed SET DEFAULT true, ALTER COLUMN roster_managed SET NOT NULL;
 
--- Group deadlines are derived from all descendant leaves, including closed tasks.
--- A group that becomes a leaf retains its last derived deadline as its own.
+-- Ordinary parent deadlines are derived from all descendant leaves, including closed tasks.
+-- Classification groups pass dates through without storing a deadline.
 CREATE OR REPLACE FUNCTION taskline_refresh_due_dates(target_project bigint DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $$
     WITH RECURSIVE descendants(project_id, id, parent_id, due_date) AS (
@@ -372,7 +390,7 @@ RETURNS void LANGUAGE sql AS $$
         GROUP BY d.project_id, d.id
     )
     UPDATE tasks t SET due_date=d.due_date
-    FROM deadlines d WHERE t.project_id=d.project_id AND t.id=d.id
+    FROM deadlines d WHERE t.project_id=d.project_id AND t.id=d.id AND t.task_kind='task'
       AND t.due_date IS DISTINCT FROM d.due_date;
 $$;
 SELECT taskline_refresh_due_dates();

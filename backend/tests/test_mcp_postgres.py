@@ -84,6 +84,62 @@ class MCPPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(packet['error']['code'], -32602)
         self.assertEqual(await self.call('owner', 'delete_project', confirm=True, **arguments), {'ok': True})
 
+    async def test_group_conversion_is_admin_only_confirmed_and_version_bound(self):
+        pid = (await self.call("owner", "create_project", body={"name": "Groups", "public_intake": True}))["id"]
+        await self.call("owner", "assign_member", project_id=pid, confirm=True,
+                        body={"email": "dev@example.test", "role": "developer"})
+        group = {"title": "Security", "task_kind": "group"}
+        for name, body in (("create_task", group), ("import_tasks", {"tasks": [group]})):
+            error, output = await self.rpc("outsider", name, {"project_id": pid, "body": body})
+            self.assertTrue(error)
+            self.assertEqual(output["status"], 403)
+        tid = (await self.call("dev", "create_task", project_id=pid, body=group))["id"]
+        target = {"project_id": pid, "task_id": tid}
+        row = await self.call("owner", "get_task_detail", **target)
+        self.assertEqual(row["task_kind"], "group")
+        self.assertTrue(row["is_leaf"])
+        self.assertFalse(row["is_actionable"])
+        self.assertIsNone(row["progress"])
+        self.assertIsNone(row["due_date"])
+        for name, body in (("change_task", {"action": "claim"}), ("schedule_task", {"due_date": "2030-01-01"}),
+                           ("set_progress", {"percent": 40})):
+            error, output = await self.rpc("dev", name, dict(target, body=body))
+            self.assertTrue(error)
+            self.assertEqual(output["status"], 409)
+        args = dict(target, body={"task_kind": "task", "base_kind": "group", "base_version": row["kind_version"]})
+        self.assertEqual((await self.rpc_packet("owner", "set_task_kind", args))["error"]["code"], -32602)
+        args["confirm"] = True
+        error, output = await self.rpc("dev", "set_task_kind", args)
+        self.assertTrue(error)
+        self.assertEqual(output["status"], 403)
+        changed = await self.call("owner", "set_task_kind", **args)
+        self.assertEqual(changed["task_kind"], "task")
+        self.assertGreater(changed["kind_version"], row["kind_version"])
+        error, output = await self.rpc("owner", "set_task_kind", args)
+        self.assertTrue(error)
+        self.assertEqual(output["status"], 409)
+
+    async def test_group_import_and_csv_preserve_kind_depth_and_blank_group_schedule(self):
+        import csv
+        import io
+        pid = (await self.call("owner", "create_project", body={"name": "Classification"}))["id"]
+        tasks = [{"title": "Category", "depth": 0, "task_kind": "group"},
+                 {"title": "Work", "depth": 1, "planned_start": "2026-04-01", "due_date": "2026-04-30"}]
+        await self.call("owner", "import_tasks", project_id=pid, body={"tasks": tasks})
+        packet = await self.rpc_packet("owner", "export_tasks", {"project_id": pid})
+        text = packet["result"]["content"][0]["text"].lstrip("\ufeff")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual([(r["title"], r["depth"], r["task_kind"]) for r in rows],
+                         [("Category", "0", "group"), ("Work", "1", "task")])
+        for key in ("planned_start", "due_date", "priority", "status", "progress"):
+            self.assertEqual(rows[0][key], "")
+        self.assertEqual(rows[1]["due_date"], tasks[1]["due_date"])
+        for kind, title in (("group", "Category"), ("task", "Work")):
+            results = await self.call("owner", "search_tasks", project_id=pid, task_kind=kind)
+            self.assertEqual([(t["task_kind"], t["title"]) for t in results["tasks"]], [(kind, title)])
+            if kind == "group":
+                self.assertIsNone(results["tasks"][0]["due_date"])
+
     async def test_schedule_partial_updates_match_rest_and_protect_against_stale_edits(self):
         pid = (await self.call("owner", "create_project", body={"name": "Planning"}))["id"]
         initial = {"planned_start": "2026-10-05", "due_date": "2026-10-10"}

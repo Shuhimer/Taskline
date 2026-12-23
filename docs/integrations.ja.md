@@ -84,6 +84,24 @@ MCP は認証情報・セッションの操作とバイナリ添付の転送を�
 
 トークンは秘密情報ストアで管理し、設定ファイル、ソースコード、チャット、ログに入れないでください。再発行または無効化すると以前のトークンは即座に無効になります。
 
+## 分類用グループ
+
+プロジェクト管理者と開発者は `POST /api/projects/{project_id}/tasks` に `{"title":"認証","task_kind":"group"}` を送信してグループを作成します。MCP では `create_task` に同じ本文を渡します。取得した ID を子タスクの `parent_id` に設定します。グループの日付と優先度は省略します。公開受付の依頼者が作成できるのは通常のタスクのみです。
+
+CSV 出力と JSON 取込では各行に `task_kind` を指定します。省略時は通常のタスクを表す `task` です。グループと子タスクを一括で作成するには `POST /api/projects/{project_id}/tasks/import` または `import_tasks` に次の本文を渡します。
+
+```json
+{"tasks":[{"title":"認証","task_kind":"group","depth":0},{"title":"SSO 連携","task_kind":"task","depth":1}]}
+```
+
+一覧 API または `search_tasks` で `task_kind=group` や `task_kind=task` を指定すると種類で絞り込めます。検索や詳細の結果では `is_actionable` で実行できる末端タスクを識別し、権限と状態を別途確認します。空のグループでは `is_leaf=true`、`progress=null` の場合があります。グループには期限がなく、作業件数にも含まれません。進捗率は配下の作業から計算します。
+
+種類の変更はプロジェクト管理者のみ可能です。まず `GET /api/projects/{project_id}/tasks/{task_id}` または `get_task_detail` で詳細を取得します。`PUT /api/projects/{project_id}/tasks/{task_id}/kind` の本文に変更先の `task_kind`、現在の種類を `base_kind`、現在の `kind_version` を `base_version` として指定します。グループに変更すると日付は消去され、優先度は初期化されます。HTTP 409 の場合は現在の状態と変更条件を再確認してください。内蔵アシスタントは自動モードでも承認を求めます。MCP では書き込みトークンで `set_task_kind` を呼び出し、利用者の確認後のみ `confirm: true` を指定してください。次の ID とバージョンは取得した値に置き換えてください。
+
+```json
+{"project_id":1,"task_id":42,"body":{"task_kind":"group","base_kind":"task","base_version":3},"confirm":true}
+```
+
 ## プロジェクト階層
 
 両方のプロジェクトの直接の管理者が管理者限定文書を含む権限継承を確認してからリンクします。親を `project_id` に指定します。データは移動しません。MCP のリンクと解除には `confirm: true` が必要です。閲覧可能な有効なプロジェクトだけを対象とし、末端タスクの重複を除き、却下を進捗率から除外します。

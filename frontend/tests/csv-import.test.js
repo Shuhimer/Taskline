@@ -48,3 +48,21 @@ test('group deadlines derived before their own start still yield an importable s
   assert.equal(tasks[1].due_date, child.due_date)
   assert.equal(tasks[0].planned_start, group.planned_start)
 })
+
+test('CSV groups retain their kind without a deadline or an inferred schedule', async () => {
+  const group = {id:1, title:'Access', task_kind:'group', planned_start:null, due_date:null}
+  const sample = projectSampleCsv([group], new Map([[1,{depth:0}]]))
+  const {tasks} = await readImport(csv(sample))
+  validateImport(tasks)
+  assert.equal(tasks[0].task_kind,'group')
+  assert.equal(tasks[0].due_date,undefined)
+  assert.throws(() => validateImport([{...group,due_date:'2027-01-01'}]), /group dates/)
+  assert.throws(() => validateImport([{...group,task_kind:'misc'}]), /task or group/)
+})
+
+test('typed CSV imports keep an explicitly unscheduled task undated', async () => {
+  const {tasks} = await readImport(csv('title,planned_start,due_date,task_kind\nLater,,,task\n'))
+  assert.equal(tasks[0].planned_start, null)
+  assert.equal(tasks[0].due_date, null)
+  assert.throws(() => validateImport([{title:'Team',task_kind:'group',priority:'high'}]), /group priority/)
+})

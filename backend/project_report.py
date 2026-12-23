@@ -28,7 +28,7 @@ def router_for(main):
                            t.status IN ('todo', 'doing') AS is_open,
                            t.status IN ('todo', 'doing') AND t.due_date < s.today AS is_overdue
                     FROM tasks t CROSS JOIN settings s
-                    WHERE t.project_id=%(project_id)s {main.scope_sql()}
+                    WHERE t.project_id=%(project_id)s AND t.task_kind='task' {main.scope_sql()}
                       AND (s.due_from IS NULL OR t.due_date >= s.due_from)
                       AND (s.due_to IS NULL OR t.due_date <= s.due_to)
                       AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id AND c.project_id=t.project_id)

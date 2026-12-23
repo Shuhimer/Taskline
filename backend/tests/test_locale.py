@@ -52,6 +52,16 @@ class LocaleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(language('ja;q=0, fr'), 'en')
         self.assertEqual(language('ko;q=0.4,ja;q=0.8'), 'ja')
 
+    def test_classification_tools_and_errors_are_localized(self):
+        from backend.tool_calls import DESCRIPTIONS
+        for lang in ("ko", "ja"):
+            for name in ("create_task", "get_task_detail", "import_tasks", "search_tasks", "set_task_kind", "delete_task", "schedule_task"):
+                message = DESCRIPTIONS[name]
+                self.assertNotEqual(translate(message, lang), message)
+            for message in ("Groups cannot have a schedule or priority.", "Only empty groups can be deleted.",
+                            "Project developer access is required to create groups."):
+                self.assertNotEqual(translate(message, lang), message)
+
     def test_wiki_conflicts_are_localized(self):
         message = 'The page changed; reload before editing.'
         self.assertEqual(translate(message, 'ko'), '페이지가 변경되었습니다. 새로 고친 후 수정하세요.')

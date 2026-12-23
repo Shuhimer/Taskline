@@ -82,6 +82,7 @@ def router_for(main):
     @router.get("/api/projects")
     def projects(user: main.User, include_metrics: bool = False):
         # As in the dashboard, open leaves propagate through visible ancestors only.
+        # Keep groups in the recursive walk, but only work leaves can seed open paths.
         open_nodes = """, open_nodes(project_id, id, parent_id) AS (
             SELECT project_id, id, parent_id FROM scoped WHERE is_leaf AND status IN ('todo','doing')
             UNION
@@ -109,7 +110,7 @@ def router_for(main):
                     WHERE r.role IS NOT NULL
                 ), scoped AS (
                     SELECT t.project_id, t.id, t.parent_id, t.status, t.manual_progress, t.due_date,
-                        NOT EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id) AS is_leaf
+                        t.task_kind='task' AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.project_id=t.project_id AND c.parent_id=t.id) AS is_leaf
                     FROM tasks t JOIN visible p ON p.id=t.project_id
                     WHERE p.read_role<>'requester' OR (t.project_id,t.id) IN (
                         SELECT project_id,id FROM taskline_own_tasks(%(actor)s)
@@ -195,7 +196,7 @@ def router_for(main):
                 "project": {
                     "view": True, "create_top_level_task": main.permissions.can_create_task(role),
                     "view_all_tasks": main.permissions.sees_all_tasks(role),
-                    "create_subtask": editor, "import_under_existing_parent": editor,
+                    "create_subtask": editor, "create_group": editor, "import_under_existing_parent": editor,
                     "edit_tasks": editor, "transfer_tasks": editor,
                     "manage_settings_members_tags": manager,
                     "transfer_ownership": bool(manager and project["direct_admin"] and (owner or user["is_admin"])),
@@ -210,25 +211,33 @@ def router_for(main):
             if task_id is not None:
                 task = main.get_task(db, project_id, task_id)
                 leaf = not main.has_children(db, project_id, task_id)
+                kind = task.get("task_kind", "task")
+                actionable = leaf and kind == "task"
+                can_convert = (manager and task.get("recurring_rule_id") is None
+                               and task["status"] == "todo" and task["assignee_id"] is None)
                 if not leaf:
                     task = main.lookup_task_rows(db, project_id, [task_id])[0]
                 status, mine = task["status"], task["assignee_id"] == user["id"]
                 result["task"] = {
                     "id": task_id, "status": status, "is_leaf": leaf,
-                    "assigned_to_me": mine,
+                    "assigned_to_me": mine, "task_kind": kind, "is_actionable": actionable,
+                    "kind_version": task.get("kind_version"),
                     "actions": {
-                        "edit_text_schedule_tags_relationships": editor,
-                        "add_child": editor and (not leaf or status not in ("doing", "rejected")),
-                        "schedule_due_date_is_derived": not leaf,
+                        "change_kind": can_convert,
+                        "edit_text_schedule_tags_relationships": editor and kind == "task",
+                        "edit_text_tags_relationships": editor,
+                        "edit_schedule": editor and kind == "task",
+                        "add_child": editor and (not actionable or status not in ("doing", "rejected")),
+                        "schedule_due_date_is_derived": not leaf and kind == "task",
                         "transfer": editor,
-                        "claim": editor and leaf and (status == "todo" or (status == "doing" and mine)),
-                        "complete": editor and leaf and mine and status in ("doing", "done"),
-                        "reject": editor and leaf and (status in ("todo", "rejected") or (status == "doing" and mine)),
-                        "release": editor and leaf and (status == "todo" or (status == "doing" and mine)),
-                        "reopen": editor and leaf and status in ("todo", "done", "rejected"),
-                        "set_progress": editor and leaf and mine and status == "doing",
-                        "reassign": manager and leaf and status == "doing",
-                        "delete": manager and leaf and status in ("done", "rejected"),
+                        "claim": editor and actionable and (status == "todo" or (status == "doing" and mine)),
+                        "complete": editor and actionable and mine and status in ("doing", "done"),
+                        "reject": editor and actionable and (status in ("todo", "rejected") or (status == "doing" and mine)),
+                        "release": editor and actionable and (status == "todo" or (status == "doing" and mine)),
+                        "reopen": editor and actionable and status in ("todo", "done", "rejected"),
+                        "set_progress": editor and actionable and mine and status == "doing",
+                        "reassign": manager and actionable and status == "doing",
+                        "delete": manager and leaf and (kind == "group" or status in ("done", "rejected")),
                         "comment_and_attach": main.permissions.can_participate(role),
                     },
                 }

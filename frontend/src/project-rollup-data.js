@@ -1,3 +1,5 @@
+import { isWorkLeaf } from './task-kind.js'
+
 export const taskKey = task => task.projectId + ':' + task.id
 
 export function projectTasks(scopes) {
@@ -10,7 +12,7 @@ export function leafMetrics(tasks) {
   const metrics = { total: 0, todo: 0, doing: 0, done: 0, rejected: 0, overdue: 0, progress: 0 }
   let progress = 0
   for (const task of tasks) {
-    if (!task.is_leaf) continue
+    if (!isWorkLeaf(task)) continue
     metrics.total++
     metrics[task.status]++
     if (task.overdue) metrics.overdue++
@@ -47,7 +49,7 @@ export function collectPeople(scopes) {
     }
     for (const member of members) person(member.id, member.name)
     for (const task of tasks) {
-      if (!task.is_leaf || task.status !== 'doing' || task.assignee_id == null) continue
+      if (!isWorkLeaf(task) || task.status !== 'doing' || task.assignee_id == null) continue
       const row = person(task.assignee_id, task.assignee_name)
       row.tasks.push({ ...task, projectId: project.id, projectName: project.name })
       if (task.overdue) row.overdue++

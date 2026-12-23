@@ -183,3 +183,99 @@ class DueDatesTest(unittest.TestCase):
             self.assertEqual(client.get(base + '/' + str(task)).status_code, 404)
         finally:
             app.app.dependency_overrides.pop(app.current_user, None)
+
+    def group(self, parent=None):
+        data = app.TaskInput(title='Folder', parent_id=parent, task_kind='group')
+        return app.create_task(self.project, data, self.user)['id']
+
+    def test_nested_groups_pass_through_dates_and_progress_without_own_deadlines(self):
+        yesterday = date(2001, 1, 1)
+        root = self.create('Root')
+        group = self.group(root)
+        nested = self.group(group)
+        empty = self.group(nested)
+        leaves = [self.create(str(i), parent, yesterday) for i, parent in enumerate([nested, group, root])]
+        with app.connect() as db:
+            for task, value in zip(leaves, [20, 40, 90]):
+                db.execute("UPDATE tasks SET status='doing', manual_progress=%s, assignee_id=%s WHERE id=%s",
+                           (value, self.user['id'], task))
+            db.execute("SELECT taskline_refresh_due_dates()")
+        workspace = app.project_workspace(self.project, self.user)
+        self.assertEqual(workspace['totals'], dict(total=3, active=3, completed=0, progress=50))
+        rows = {r['id']: r for r in workspace['tasks']}
+        self.assertEqual(rows[root]['due_date'], yesterday)
+        self.assertTrue(rows[root]['overdue'])
+        self.assertEqual(rows[group]['progress'], 30)
+        self.assertEqual(rows[nested]['progress'], 20)
+        self.assertIsNone(rows[empty]['progress'])
+        for key in (group, nested, empty):
+            self.assertFalse(rows[key]['is_actionable'] or rows[key]['overdue'])
+            self.assertIsNone(rows[key]['planned_start'])
+            self.assertIsNone(rows[key]['due_date'])
+        self.assertEqual(rows, {r['id']: r for r in app.search_tasks(self.project, self.user)['tasks']})
+        for key in rows:
+            self.assertEqual(rows[key], app.get_task_detail(self.project, key, self.user))
+        app.move_task(self.project, group, app.ParentChange(parent_id=None), self.user)
+        self.assertEqual(app.project_workspace(self.project, self.user)['totals']['progress'], 50)
+        app.move_task(self.project, leaves[0], app.ParentChange(parent_id=root), self.user)
+        app.delete_task(self.project, empty, self.user)
+        self.assertIsNone(self.dates()[nested])
+        app.delete_task(self.project, nested, self.user)
+
+    def test_group_conversion_permissions_history_and_concurrent_edits(self):
+        from fastapi.testclient import TestClient
+        task = self.create('Convert', due=date(2026, 7, 1))
+        base = f'/api/projects/{self.project}/tasks'
+        path = f'{base}/{task}'
+        with app.connect() as db:
+            dev = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Dev','dev@test.com','x') RETURNING id").fetchone()
+            guest = db.execute("INSERT INTO users(name,email,password_hash) VALUES('Guest','guest@test.com','x') RETURNING id").fetchone()
+            db.execute("INSERT INTO project_members VALUES(%s,%s,'developer')", (self.project, dev['id']))
+            db.execute("UPDATE projects SET public_intake=true WHERE id=%s", (self.project,))
+        actor = dict(guest, is_admin=False)
+        app.app.dependency_overrides[app.current_user] = lambda: actor
+        self.addCleanup(app.app.dependency_overrides.pop, app.current_user)
+        client = TestClient(app.app)
+        self.addCleanup(client.close)
+        body = dict(title='Folder', task_kind='group')
+        self.assertEqual(client.post(base, json=body).status_code, 403)
+        self.assertEqual(client.post(base+'/import', json={'tasks':[body]}).status_code, 403)
+        actor = dict(dev, is_admin=False)
+        self.assertEqual(client.post(base, json=body).status_code, 201)
+        self.assertEqual(client.post(base, json=dict(body, due_date='2026-01-01')).status_code, 422)
+        change = dict(base_kind='task', task_kind='group', base_version=client.get(path).json()['kind_version'])
+        self.assertEqual(client.put(path+'/kind', json=change).status_code, 403)
+        actor = self.user
+        self.assertTrue(client.put(path+'/schedule', json={'due_date':'2026-07-02'}).is_success)
+        self.assertEqual(client.put(path+'/kind', json=change).status_code, 409)
+        change['base_version'] = client.get(path).json()['kind_version']
+        converted = client.put(path+'/kind', json=change)
+        self.assertEqual(converted.status_code, 200, converted.text)
+        self.assertEqual(client.put(path+'/kind', json=change).status_code, 409)
+        self.assertIsNone(self.dates()[task])
+        self.assertEqual(client.patch(path, json={'action':'claim'}).status_code, 409)
+        self.assertEqual(client.put(path+'/schedule', json={'due_date':'2026-01-01'}).status_code, 409)
+        child = self.create('Child', task, date(2027, 5, 2))
+        self.assertEqual(client.delete(path).status_code, 409)
+        restore = dict(base_kind='group', task_kind='task', base_version=client.get(path).json()['kind_version'])
+        self.assertEqual(client.put(path+'/kind', json=restore).status_code, 200)
+        self.assertEqual(self.dates()[task], self.dates()[child])
+        with app.connect() as db:
+            log = db.execute("SELECT detail->>'to' AS kind FROM task_history WHERE task_id=%s AND action='task_kind' ORDER BY id", (task,))
+            self.assertEqual([r['kind'] for r in log], ['group', 'task'])
+
+    def test_group_rejects_incompatible_work_and_survives_migration(self):
+        task = self.create('Active')
+        app.change_task(self.project, task, app.TaskAction(action='claim'), self.user)
+        active = app.get_task_detail(self.project, task, self.user)
+        change = app.TaskKindChange(task_kind='group', base_kind='task', base_version=active['kind_version'])
+        with self.assertRaises(HTTPException) as error:
+            app.set_task_kind(self.project, task, change, self.user)
+        self.assertEqual(error.exception.status_code, 409)
+        empty = self.group()
+        with app.connect() as db:
+            db.execute(Path(app.__file__).with_name('schema.sql').read_text())
+            with self.assertRaises(psycopg.errors.CheckViolation), db.transaction():
+                db.execute('UPDATE tasks SET due_date=current_date WHERE id=%s', (empty,))
+        self.assertIsNone(self.dates()[empty])
+        self.assertEqual(app.project_workspace(self.project, self.user)['totals']['total'], 1)

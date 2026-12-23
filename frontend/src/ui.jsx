@@ -1,5 +1,6 @@
+import { isGroup } from './task-kind'
 import { t } from './i18n'
-import { Circle, Clock3, CheckCircle2, Ban, X, MessageSquare, Ellipsis } from 'lucide-react'
+import { Folder, Circle, Clock3, CheckCircle2, Ban, X, MessageSquare, Ellipsis } from 'lucide-react'
 import { useId, useRef, useLayoutEffect, useState, useEffect } from 'react'
 
 export const statuses = [
@@ -23,7 +24,14 @@ export function Avatar({ name, id }) {
   return <span className={'avatar tone-' + ((id ?? 0) % 6)} aria-hidden="true">{initial}</span>
 }
 
-export function TaskStatus({ status }) {
+export function GroupIcon({ task }) {
+  return isGroup(task) ? <Folder size={15} role="img" aria-label={t('Group', '분류용 그룹', 'グループ')} className="group-folder" /> : null
+}
+
+export function TaskStatus({ status, task }) {
+  if (isGroup(task) && task.progress == null && status === 'todo') {
+    return <span className="status-pill">{t('Empty group', '빈 그룹', '空のグループ')}</span>
+  }
   const item = statuses.find(({ id }) => id === status)
   return <span className={'status-pill ' + status}><item.icon size={13} />{item.label}</span>
 }

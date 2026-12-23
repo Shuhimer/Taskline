@@ -9,6 +9,52 @@ from playwright.sync_api import expect, sync_playwright
 import accessibility
 
 
+def check_groups(page, request):
+    from datetime import date, timedelta
+
+    pid = request.post("/api/projects", data={"name": "Grouped work"}).json()["id"]
+    page.goto(f"/projects/{pid}")
+    button = lambda name: page.get_by_role("button", name=name, exact=True)
+    button("New task").click()
+    page.get_by_role("radio", name="Group", exact=True).check()
+    expect(page.locator("input[name=due_date]")).to_be_hidden()
+    page.locator("input[name=title]").fill("Identity services")
+    with page.expect_response(lambda r: r.url.endswith(f"/projects/{pid}/tasks") and r.request.method == "POST") as save:
+        button("Create group").click()
+    assert save.value.status == 201, save.value.text()
+    gid = save.value.json()["id"]
+    expect(page.locator(".task-entry-form")).to_have_count(0)
+    expect(button("Convert to task")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(button("Identity services")).to_have_count(0)
+    button("Task tree").click()
+    button("Identity services").click()
+    expect(button("Convert to task")).to_be_visible()
+    expect(page.locator(".group-badge")).to_be_visible()
+    errors = accessibility.audit(page)
+    button("Convert to task").click()
+    expect(button("Convert to group")).to_be_visible()
+    button("Convert to group").click()
+    expect(button("Convert to task")).to_be_visible()
+    page.keyboard.press("Escape")
+    yesterday = str(date.today() - timedelta(days=1))
+    base = f"/api/projects/{pid}/tasks"
+    result = request.post(base, data={"title": "Identity review", "parent_id": gid,
+                                     "planned_start": yesterday, "due_date": yesterday})
+    assert result.status == 201, result.text()
+    assert request.get(f"{base}/{gid}").json()["due_date"] is None
+    page.reload()
+    expect(page.locator('.tree-row[data-overdue=true]')).to_have_count(1)
+    expect(page.locator('.tree-row[data-overdue=true]')).to_contain_text("Identity review")
+    button("Gantt chart (WBS)").click()
+    page.locator("select:has(option[value=auto])").select_option("auto")
+    expect(page.locator('.cal-bar[data-group=true]')).to_have_count(1)
+    button("Kanban board").click()
+    expect(button("Identity review")).to_be_visible()
+    expect(button("Identity services")).to_have_count(0)
+    assert not errors, errors
+
+
 def exercise(url, backend):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("TASKLINE_BROWSER_CHROMIUM"))
@@ -131,7 +177,12 @@ def exercise(url, backend):
         expect(page.locator(".map-card[data-state=selected]")).to_have_count(0)
         shared.dblclick()
         expect(page).to_have_url(f"{url}/projects/{child}")
-        page.go_back()
+        # History navigation reuses the current document. Its networkidle
+        # state may already be satisfied before the graph refresh has started.
+        with page.expect_response("**/api/projects?include_metrics=true") as refreshed:
+            page.go_back()
+        assert refreshed.value.ok
+        assert any(row["id"] == child for row in refreshed.value.json())
         expect(page.locator(".map-card[data-state=selected]")).to_have_count(1)
         expect(button("SVG")).to_be_enabled()
         page.wait_for_load_state("networkidle")
@@ -146,6 +197,7 @@ def exercise(url, backend):
         expect(page.locator(".map-error")).to_contain_text("Project data or access changed")
         expect(page.locator(".map-card")).to_have_count(3)
         assert not downloads
+        check_groups(page, request)
         browser.close()
         assert not errors, errors
 
@@ -163,4 +215,4 @@ if __name__ == "__main__":
             accessibility.run()
         finally:
             db.execute(f"DROP SCHEMA {schema} CASCADE")
-    print("PASS project relationships, hierarchy, dashboard, eight combined views, task navigation and independent unlink")
+    print("PASS task groups, project relationships, hierarchy, dashboard, eight combined views, task navigation and independent unlink")
