@@ -1,7 +1,7 @@
 import React from 'react'
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react'
 import { projectSampleCsv, readImport, validateImport, api } from './api'
-import { isGroup, isWorkLeaf, progressLabel, subtaskRanges } from './task-kind'
+import { isGroup, isWorkLeaf, progressLabel } from './task-kind'
 import { t, locale } from './i18n'
 import { ArrowDown, Folder, ChevronDown, Paperclip, X, Upload, MessageSquare, Link2, Plus } from 'lucide-react'
 import { ScheduleFields, TaskRelations } from './task-relations'
@@ -262,16 +262,16 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
   const thread = useDiscussion(path + '/tasks/' + task.id, refresh)
   const saveRegistry = useRef(new Set())
   const closing = useRef(false)
-  async function afterSaves(action) {
+  async function afterSaves(action, leaving = true) {
     if (closing.current) return
     const comment = document.querySelector('.comment-form textarea')
-    if (comment?.value.trim() && !window.confirm(t('Discard your unposted comment?', '작성 중인 댓글을 버릴까요?', '未投稿のコメントを破棄しますか？'))) return
+    if (leaving && comment?.value.trim() && !window.confirm(t('Discard your unposted comment?', '작성 중인 댓글을 버릴까요?', '未投稿のコメントを破棄しますか？'))) return
     closing.current = true
     try {
       for (const flush of [...saveRegistry.current]) {
         if (!await flush()) return
       }
-      action()
+      await action()
     } finally { closing.current = false }
   }
   const closeSafely = () => { void afterSaves(close) }
@@ -289,11 +289,41 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
     finally {setSaving(false)}
   }
   const group = isGroup(task)
-  const range = group ? subtaskRanges(tasks).get(task.id) : null
+  const [review, setReview] = useState(null)
+  const reviewing = review && review.task_kind === task.task_kind
+  const kindPath = path + '/tasks/' + task.id
   const activeLeaf = isWorkLeaf(task) && task.status === 'doing'
   const mayConvert = !user.guest && data.project.role === 'admin' && !task.recurring_rule_id &&
     (group || !task.is_leaf || (task.status === 'todo' && !task.assignee_id))
-  function convert() {
+  async function changeKind() {
+    setSaving(true)
+    setSaveNote(null)
+    try {
+      // A pending edit can advance kind_version during the flush. Only submit
+      // the version whose consequences the administrator has reviewed.
+      if (!reviewing) {
+        const latest = await api(kindPath, { fresh: true })
+        if (latest.task_kind !== task.task_kind) {
+          await refresh({ fresh: true, throwOnError: true })
+          setSaveNote({error:true, text:t('Someone else changed this task first.')})
+          return
+        }
+        setReview(latest)
+        return
+      }
+      await api(kindPath + '/kind', { method:'PUT', body:{
+        task_kind: group ? 'task' : 'group', base_kind:review.task_kind, base_version:review.kind_version,
+      } })
+      setReview(null)
+      await refresh({ fresh: true, throwOnError: true })
+      setSaveNote({text:t("Saved.")})
+    } catch (error) {
+      setReview(null)
+      if (error.status === 409) await refresh({ fresh:true })
+      setSaveNote({error:true, text:error.message})
+    } finally { setSaving(false) }
+  }
+  function conversionMessage(task) {
     const prior = [task.planned_start, task.due_date].filter(Boolean).join(' – ')
     const warning = group
       ? task.is_leaf
@@ -303,9 +333,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
     const parent = tasks.find(item => item.id === task.parent_id)
     const impact = parent && t(`Recalculate the branch under “${parent.title}”.`,
       `‘${parent.title}’ 아래의 집계를 다시 계산합니다.`, `「${parent.title}」配下を再集計します。`)
-    if (window.confirm([task.title, warning, prior, impact].filter(Boolean).join('\n'))) {
-      void saveField('kind', {task_kind:group ? 'task' : 'group', base_kind:task.task_kind, base_version:task.kind_version})
-    }
+    return [task.title, warning, prior, impact].filter(Boolean).join(' · ')
   }
   const [copyStatus, setCopyStatus] = useState('')
   const shareUrl = new URL(path + '?task=' + task.id, location.origin).href
@@ -328,13 +356,21 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         <TaskStatus status={task.status} task={task} />
         {actionNotice && !actionNotice.error && <small role="status">{actionNotice.message}</small>}
         {data.tags.filter(tag => task.tag_ids.includes(tag.id)).map(tag => <span className="detail-tag" key={tag.id}>{tag.name}</span>)}
+        {mayConvert && !reviewing && <button type="button" className="button secondary convert-kind"
+          disabled={saving || busy} onClick={() => { void afterSaves(changeKind, false) }}>
+          {group ? t('Convert to task', '일반 태스크로 전환', '通常タスクに変更') : t('Convert to group', '분류용 그룹으로 전환', 'グループに変更')}
+        </button>}
       </div>
+      {mayConvert && reviewing && <div className="kind-review">
+        <span role="status">{conversionMessage(review)}</span>
+        <button type="button" className="button secondary" disabled={saving} onClick={() => setReview(null)}>{t('Cancel')}</button>
+        <button type="button" className="button primary" disabled={saving || busy}
+          onClick={() => { void afterSaves(changeKind, false) }}>{t('Confirm conversion', '전환 확인', '変更を確定')}</button>
+      </div>}
       <div className="task-overview">
       {group ? <dl className="task-facts group-facts">
         <div><dt>{t("Progress")}</dt><dd>{task.progress != null && <Progress value={task.progress} label={t("Task progress")} />}{progressLabel(task)}</dd></div>
         <div><dt>{t('Completed tasks', '완료한 업무', '完了タスク')}</dt><dd>{task.completed} / {task.total}</dd></div>
-        <div><dt>{t('Subtask range', '하위 일정 범위', 'サブタスクの日程')}</dt><dd>{range
-          ? [...new Set([range.planned_start, range.due_date])].join(' – ') : t('Unscheduled', '일정 미정', '未定')}</dd></div>
       </dl> : <><dl className="task-facts">
         <div><dt>{t("Assignee")}</dt><dd>{activeLeaf && data.project.role==='admin' ? <select aria-label={t("Change assignee")} value={task.assignee_id} disabled={saving}
           onChange={e=>saveField('assignee',{user_id:Number(e.target.value)})}>{data.members.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select> : task.assignee_name || t("Unassigned")}</dd></div>
@@ -355,7 +391,7 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
         {task.overdue && <small>{t("Overdue", "마감 지연", "期限超過")}</small>}
       </div>}</>}
       </div>
-      {saveNote && <small role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
+      {saveNote && <small className={saveNote.error ? 'error' : undefined} role={saveNote.error ? 'alert' : 'status'}>{saveNote.text}</small>}
       <div className="task-detail-layout"><section className="details detail-main" aria-label={t("Task information")} tabIndex={0}>
         <h3>{t("Description")}</h3>
         <Description className="detail-description">{task.description || t("No description provided.")}</Description>
@@ -379,9 +415,6 @@ export function TaskDetails({ data, tasks, info, openTask, refresh, task, user, 
       </div>
       </div>
         <div className="detail-actions">
-          {mayConvert && <button className="date-link convert-kind" disabled={saving || busy} onClick={() => { void afterSaves(convert) }}>
-            {group ? t('Convert to task', '일반 태스크로 전환', '通常タスクに変更') : t('Convert to group', '분류용 그룹으로 전환', 'グループに変更')}
-          </button>}
           {onTransfer && <button className="button secondary" onClick={() => { void afterSaves(() => onTransfer([task.id])) }}>{t('Transfer task', '태스크 이동', 'タスクを移動')}</button>}
           {!user.guest && (!task.is_leaf || task.status !== 'rejected') && <button className="button secondary" disabled={task.is_leaf && task.status === 'doing'} onClick={() => { void afterSaves(() => newTask(task.id)) }}><Plus size={16} />{t(" Add subtask")}</button>}
           <ActionButtons task={task} user={user} onAction={onAction} busy={busy} detail />

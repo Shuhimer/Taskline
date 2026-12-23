@@ -577,7 +577,11 @@ def summarize(tasks):
     value = sum(contributions[root["id"]][0] for root in roots)
     weight = sum(contributions[root["id"]][1] for root in roots)
     totals["progress"] = round(value / weight, 1) if weight else 0
+    # Keep derived times available until ordinary ancestors have aggregated
+    # their children. Classification groups expose no execution dates.
     for task in ordered:
+        if task.get("task_kind") == "group":
+            task["started_at"] = task["ended_at"] = None
         if task["progress"] is not None:
             task["progress"] = round(task["progress"], 1)
     return ordered, totals
@@ -642,7 +646,9 @@ def lookup_task_rows(db, project_id, ids):
                  WHEN ns.completed>0 OR ns.active>0 THEN 'doing' ELSE 'todo' END AS status,
             CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN t.assignee_id END AS assignee_id,
             CASE WHEN NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id=t.id) THEN u.name END AS assignee_name,
-            ns.total,ns.completed,ns.active,ns.started_at,ns.ended_at,
+            ns.total,ns.completed,ns.active,
+            CASE WHEN t.task_kind='task' THEN ns.started_at END AS started_at,
+            CASE WHEN t.task_kind='task' THEN ns.ended_at END AS ended_at,
             coalesce(p.value,0) AS progress,c.comment_count,c.attachment_count,
             ARRAY(SELECT tag_id FROM task_tags tt WHERE tt.task_id=t.id ORDER BY tag_id) AS tag_ids
         FROM tasks t JOIN stats ns ON ns.id=t.id JOIN counts c ON c.root_id=t.id
