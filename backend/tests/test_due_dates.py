@@ -222,6 +222,33 @@ class DueDatesTest(unittest.TestCase):
         self.assertIsNone(self.dates()[nested])
         app.delete_task(self.project, nested, self.user)
 
+    def test_converting_a_completed_parent_clears_only_its_own_dates(self):
+        root = self.create("Root")
+        branch = self.create("Parent", root)
+        leaf = self.create("Work", branch, date(2026, 6, 2))
+        for action in ("claim", "complete"):
+            app.change_task(self.project, leaf, app.TaskAction(action=action), self.user)
+
+        def convert(kind):
+            row = app.get_task_detail(self.project, branch, self.user)
+            data = app.TaskKindChange(task_kind=kind, base_kind=row["task_kind"], base_version=row["kind_version"])
+            app.set_task_kind(self.project, branch, data, self.user)
+
+        convert("group")
+        rows = {r["id"]: r for r in app.project_workspace(self.project, self.user, include_closed=True)["tasks"]}
+        self.assertEqual(rows[branch]["task_kind"], "group")
+        self.assertEqual(rows[branch]["progress"], 100)
+        self.assertEqual(rows[branch], app.get_task_detail(self.project, branch, self.user))
+        for field in ("planned_start", "due_date", "started_at", "ended_at"):
+            self.assertIsNone(rows[branch][field])
+        convert("task")
+        restored = app.get_task_detail(self.project, branch, self.user)
+        self.assertEqual(restored["task_kind"], "task")
+        for field in ("due_date", "started_at", "ended_at"):
+            self.assertIsNotNone(rows[leaf][field])
+            self.assertEqual(rows[root][field], rows[leaf][field])
+            self.assertEqual(restored[field], rows[leaf][field])
+
     def test_group_conversion_permissions_history_and_concurrent_edits(self):
         from fastapi.testclient import TestClient
         task = self.create('Convert', due=date(2026, 7, 1))

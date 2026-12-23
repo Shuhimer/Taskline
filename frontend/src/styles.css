@@ -1202,12 +1202,10 @@ dialog:has(.project-members-table) {width:min(62rem,calc(100% - 2rem))}
 .task-kind-schedule:not([hidden]) { display:contents; }
 .group-badge { display:inline-flex; align-items:center; gap:.3rem; color:var(--c-t-2d5794); font-weight:650; }
 .group-folder { flex-shrink:0; color:var(--c-t-2d5794); vertical-align:text-bottom; margin-inline-end:.25rem; }
-.task-facts.group-facts { grid-template-columns:1fr 1fr 2fr; }
-.detail-actions .convert-kind { margin-inline-end:auto; }
-@media(max-width:650px) {
-  .task-facts.group-facts { grid-template-columns:1fr 1fr; }
-  .group-facts > :last-child { grid-column:1 / -1; }
-}
+.task-facts.group-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.detail-labels .convert-kind { margin-inline-start: auto; }
+.kind-review { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding-block: .6rem; }
+.kind-review span { flex: 1 1 18rem; font-size: .87rem; overflow-wrap: anywhere; }
 .cal-track .cal-bar[data-group=true],
 .project-rollup-track .project-rollup-bar[data-group=true] {
   background:transparent;
